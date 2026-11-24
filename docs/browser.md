@@ -303,3 +303,10 @@ After a navigation the monitor is installed again in the new document; the
 navigation itself is not sampled. Changes coalesced into one observer delivery
 produce one sample. `onState` does not run again on the replays that explain a
 divergence.
+
+`text(css, parse?)` reads text content from one matching element in the main
+document. A binding samples its CSS fields together in one browser command.
+Use `role`, `testId` or a function for Playwright locators. The replay-cost
+pilot runs both adapters against the same editor and projected plan, counting
+outgoing Playwright frame commands, including individual locator reads.
+Run `npm run test:cost` in `examples/pilots` with the built CLI on PATH or in `ZIN_BIN`.
