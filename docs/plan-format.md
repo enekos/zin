@@ -152,6 +152,16 @@ fresh implementation and append one line:
 - otherwise `the shortest path to the same specification state does not
   reproduce the original mismatch`.
 
+### Restored starts
+
+With `zin plan --restore`, the file declares `plan/2` so older runners reject
+it before replay. A test's optional `from` indexes the canonical state to seed
+(default zero, the ordinary initial state). The JS runner calls
+`adapter.restore(state)` before the first observation of a nonzero start.
+Scenarios, witnesses and pair tours retain their normal setup. Other tours may
+start at any outstanding obligation. With `--observe` the planner also checks
+the restored start against behaviorally distinguishable look-alikes.
+
 ## `check/1`
 
 Written by `zin check --format json`.

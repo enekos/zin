@@ -8,6 +8,8 @@ type Action = { invoke(args: Record<string, Scalar>): Awaitable<unknown> }["invo
 export interface Adapter {
   /** One function per action; arguments arrive as an object keyed by parameter name. Return `false` or throw a rejection to refuse. */
   actions: Record<string, Action>;
+  /** Put the implementation directly into `state`, for tests planned with `restore: true` that start there. */
+  restore?: (state: Observed) => Awaitable<void>;
   /** Return true only when all these actions would refuse without side effects. Otherwise replay them individually. */
   refusals?: (calls: Plan["calls"]) => Awaitable<boolean>;
   /** Which thrown errors mean "the implementation refused this action". */
@@ -34,13 +36,14 @@ export interface SpecLocation {
 
 export interface PlanTest {
   name: string;
+  from?: number;
   kind: "scenario" | "witness" | "tour" | "identify";
   /** `[call, to]`; `to` is -1 when the call must be rejected. */
   steps: [number, number][];
 }
 
 export interface Plan {
-  zin: "plan/1";
+  zin: "plan/1" | "plan/2";
   system: string;
   fingerprint: string;
   /** Included files by path relative to the specification, each with its FNV-1a 64 hash. */
@@ -84,6 +87,7 @@ export type Cover = "transitions" | "states" | "actions" | "scenarios" | "pairs"
 export interface PlanOptions {
   cover?: Cover;
   observe?: string[];
+  restore?: boolean;
   /** A pre-derived plan file to use instead of running `zin plan`. */
   plan?: string | URL;
   /** Path of the `zin` binary; defaults to `$ZIN_BIN`, then `zin` on PATH. */

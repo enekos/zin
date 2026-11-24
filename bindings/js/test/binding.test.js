@@ -361,3 +361,15 @@ test("the Playwright coverage reporter counts final attempts and names repeated 
   assert.match(lines.find((line) => line.includes("chromium")), /, 0 failed/);
   assert.ok(lines.every((line) => /^Zin Bank \[/.test(line)), lines.join("\n"));
 });
+
+test("restore seeds the requested model state and compares it before any action", async () => {
+  const plan = loadPlan(ACCOUNT, { restore: true, maxSteps: 2 });
+  const item = plan.tests.find(test => test.from > 0);
+  assert.ok(item);
+  await assert.rejects(runTest(plan, item, adapter()), /needs adapter.restore/);
+  let restored;
+  await assert.rejects(runTest(plan, item, () => ({
+    actions: {}, restore(state) { restored = state; }, observe: () => ({ balance: -100 }),
+  })), /after restoring state, balance/);
+  assert.deepEqual(restored, plan.states[item.from]);
+});

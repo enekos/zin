@@ -27,7 +27,7 @@ usage:
                                         state satisfying the always/never properties keeps them;
                                         --fix applies each fix a diagnostic is sure of
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
-           [--component NAME] [--observe FIELDS]
+           [--component NAME] [--observe FIELDS] [--restore]
                                         derive the conformance test plan (JSON);
                                         --component NAME tests one block of a composition;
                                         --observe a,b adds tests that confirm each state
@@ -593,7 +593,7 @@ fn explain(args: &[String]) -> Result<Output> {
 }
 
 fn plan(args: &[String]) -> Result<Output> {
-    let arguments = Arguments::parse(
+    let arguments = Arguments::parse_with_flags(
         args,
         &[
             "out",
@@ -604,8 +604,12 @@ fn plan(args: &[String]) -> Result<Output> {
             "component",
             "observe",
         ],
+        &["restore"],
     )?;
-    let mut options = PlanOptions::default();
+    let mut options = PlanOptions {
+        restore: arguments.flag("restore"),
+        ..PlanOptions::default()
+    };
     if let Some(cover) = arguments.option("cover") {
         options.cover = Cover::parse(cover)?;
     }
