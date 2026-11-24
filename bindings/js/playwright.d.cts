@@ -39,6 +39,10 @@ export interface VerifyOptions<Fixtures> extends PlanOptions {
   test?: TestType<any, any>;
   /** Fixtures the factory receives; default `["page"]`. */
   fixtures?: (keyof Fixtures & string)[];
+  /** Run once per visited canonical state in a test, after its observation matches. */
+  onState?: (state: Observed, page: Page, info: { id: number; testInfo: TestInfo }) => Awaitable<void>;
+  /** Synchronous observation evaluated in the document at DOM mutation delivery boundaries. */
+  monitor?: () => Observed;
   /** Attach operation coverage for zin-verify/playwright-reporter or a merged blob report. */
   coverage?: boolean;
   /** Fail a test on an ungated API request and seed `Math.random` on every page of the test's context. The suite blocks service workers. */
