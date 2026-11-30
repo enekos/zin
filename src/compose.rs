@@ -1,11 +1,11 @@
-//! Composition: several `system` blocks in one file, checked as one system.
+//! Composition: the `component` blocks of a system, checked as one system.
 //!
-//! Components share no state. An action declared in several components is
-//! one synchronized step: it is enabled when every component's `requires`
-//! holds, and it applies every component's assignments at once. Parameters
-//! with the same name are the same value, so a shared action passes data
-//! between components. An action declared in one component interleaves with
-//! everything else.
+//! Components share no state. An action a `share` declares between several
+//! components is one synchronized step: it is enabled when every
+//! participant's `only when` holds, and it applies every participant's
+//! assignments at once. Its parameters are the same values in each
+//! participant, so a shared action passes data between components. An action
+//! declared in one component interleaves with everything else.
 
 use crate::ast::{Action, BinaryOperator, Condition, Expr, Field, Span, Spec, TypeDecl};
 use crate::explain::Code;
@@ -195,7 +195,15 @@ fn foreign_name<'a>(
                 pending.extend(entries.iter().map(|(_, v)| v));
                 pending.extend(default.as_deref());
             }
-            Expr::Member { base, .. } | Expr::Checked { value: base, .. } => pending.push(base),
+            Expr::Member { base, .. } | Expr::Matches { value: base, .. } => pending.push(base),
+            Expr::Call { base, argument, .. } => {
+                pending.push(base);
+                pending.extend(argument.as_deref());
+            }
+            Expr::In { item, collection } => {
+                pending.push(item);
+                pending.push(collection);
+            }
             Expr::Literal(_) => {}
             Expr::Name { name, span } => {
                 if let Some(owner) = foreign(name) {
@@ -228,8 +236,8 @@ fn foreign_name<'a>(
             Expr::Record(members) | Expr::Case { members, .. } => {
                 pending.extend(members.iter().map(|(_, value)| value))
             }
-            Expr::Items(items) => pending.extend(items),
-            Expr::Every(_) => {}
+            Expr::Set(items) | Expr::List(items) => pending.extend(items),
+            Expr::Each => {}
         }
     }
     None

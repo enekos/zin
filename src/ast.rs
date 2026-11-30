@@ -238,8 +238,8 @@ impl Property {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignment {
     /// What is assigned: a state field, or a path into one built from map
-    /// keys (`at of w`, `m[a][b]`), members (`status of order`) and
-    /// `of every <type>` ([`Expr::Every`] as a key).
+    /// keys (`m[a][b]`), members (`order.status`) and `[each]`
+    /// ([`Expr::Each`] as a key).
     pub place: Expr,
     pub value: Expr,
     pub source: String,
@@ -256,21 +256,11 @@ pub enum Fairness {
     /// No promise: a call may be ignored forever.
     #[default]
     Unfair,
-    /// `fair`: a call that stays enabled is eventually taken.
+    /// `if it stays enabled`: a call that stays enabled is eventually taken.
     Weak,
-    /// `strongly fair`: a call that is enabled again and again is eventually taken.
+    /// `if enabled infinitely often`: a call that is enabled again and again
+    /// is eventually taken.
     Strong,
-}
-
-impl Fairness {
-    #[must_use]
-    pub fn keyword(self) -> &'static str {
-        match self {
-            Self::Unfair => "",
-            Self::Weak => "fair",
-            Self::Strong => "strongly fair",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -410,21 +400,16 @@ pub fn is_reserved_word(name: &str) -> bool {
             | "or"
             | "implies"
             | "is"
-            | "equals"
-            | "plus"
-            | "minus"
-            | "times"
-            | "divided"
-            | "of"
             | "in"
+            | "matches"
             | "if"
             | "then"
             | "else"
             | "every"
             | "some"
+            | "each"
             | "satisfies"
             | "where"
-            | "eventually"
             | "nothing"
     )
 }
@@ -442,26 +427,118 @@ impl fmt::Display for Value {
     }
 }
 
+/// A built-in operation on a set or a list, written `base.name(...)`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Shape {
-    Set,
-    List,
-    Scalar,
-    Variant,
+pub enum Method {
+    /// `c.size()`: how many members or items `c` holds.
+    Size,
+    /// `l.first()`: the first item of a list.
+    First,
+    /// `l.last()`: the last item of a list.
+    Last,
+    /// `l.rest()`: a list without its first item.
+    Rest,
+    /// `s.add(x)`: the set `s` and also the value `x`.
+    Add,
+    /// `s.remove(x)`: the set `s` except the value `x`.
+    Remove,
+    /// `s.union(t)`: every member of either set.
+    Union,
+    /// `s.difference(t)`: the members of `s` that `t` does not hold.
+    Difference,
+    /// `l.append(x)`: the list `l` with `x` at the end.
+    Append,
+    /// `l.remove_all(x)`: the list `l` without the items equal to `x`.
+    RemoveAll,
+}
+
+impl Method {
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Size,
+        Self::First,
+        Self::Last,
+        Self::Rest,
+        Self::Add,
+        Self::Remove,
+        Self::Union,
+        Self::Difference,
+        Self::Append,
+        Self::RemoveAll,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::First => "first",
+            Self::Last => "last",
+            Self::Rest => "rest",
+            Self::Add => "add",
+            Self::Remove => "remove",
+            Self::Union => "union",
+            Self::Difference => "difference",
+            Self::Append => "append",
+            Self::RemoveAll => "remove_all",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|method| method.name() == name)
+    }
+
+    /// Whether the method is written with one argument rather than none.
+    #[must_use]
+    pub fn takes_argument(self) -> bool {
+        !matches!(self, Self::Size | Self::First | Self::Last | Self::Rest)
+    }
+
+    /// Whether a set (`on_sets`) or else a list has the method.
+    pub(crate) fn applies_to(self, on_sets: bool) -> bool {
+        match self {
+            Self::Size => true,
+            Self::Add | Self::Remove | Self::Union | Self::Difference => on_sets,
+            Self::First | Self::Last | Self::Rest | Self::Append | Self::RemoveAll => !on_sets,
+        }
+    }
+
+    /// The method as a call is written, such as `add(x)` or `size()`.
+    pub(crate) fn usage(self) -> String {
+        let argument = if self.takes_argument() { "x" } else { "" };
+        format!("{}({argument})", self.name())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
+    /// `base.name`: a member of a record or of a case.
     Member {
         base: Box<Expr>,
         name: String,
         span: Span,
-        method: bool,
     },
-    Checked {
-        shape: Shape,
+    /// `base.method()` or `base.method(argument)`. The parser gives a method
+    /// an argument exactly when [`Method::takes_argument`].
+    Call {
+        base: Box<Expr>,
+        method: Method,
+        argument: Option<Box<Expr>>,
+        /// The method name.
+        span: Span,
+    },
+    /// `item in collection`: whether the set or list holds `item`.
+    In {
+        item: Box<Expr>,
+        collection: Box<Expr>,
+    },
+    /// `value matches case`: whether `value` is in `case`, whatever members
+    /// the case carries.
+    Matches {
         value: Box<Expr>,
+        case: String,
+        /// The case name.
+        span: Span,
     },
+    /// `map {key: value, each: default}`.
     Map {
         entries: Vec<(String, Expr)>,
         default: Option<Box<Expr>>,
@@ -484,10 +561,12 @@ pub enum Expr {
         members: Vec<(String, Expr)>,
         span: Span,
     },
-    /// `[a, b, ...]`: the items of a list or the members of a set.
-    Items(Vec<Expr>),
-    /// `every <type>` as a key in an assignment target: all keys at once.
-    Every(String),
+    /// `set {a, b, ...}`.
+    Set(Vec<Expr>),
+    /// `[a, b, ...]`.
+    List(Vec<Expr>),
+    /// `each` as a key in an assignment target: all keys at once.
+    Each,
     Unary {
         operator: UnaryOperator,
         value: Box<Expr>,
@@ -544,23 +623,19 @@ pub enum BinaryOperator {
     Subtract,
     Multiply,
     Divide,
-    /// `s has x`: whether the set or list `s` holds `x`.
-    Has,
-    /// `s with x`: `s` and also `x`, a value or a set; for a list, `x`
-    /// appended at the end.
-    With,
-    /// `s without x`: `s` except `x`, a value or a set; for a list, every
-    /// item equal to `x` removed.
-    Without,
 }
 
 impl Expr {
     /// Direct operands, in source evaluation order.
     pub(crate) fn children_mut(&mut self) -> Vec<&mut Expr> {
         match self {
-            Self::Literal(_) | Self::Name { .. } | Self::Every(_) => vec![],
+            Self::Literal(_) | Self::Name { .. } | Self::Each => vec![],
             Self::Member { base, .. } => vec![base],
-            Self::Checked { value, .. } | Self::Unary { value, .. } => vec![value],
+            Self::Call { base, argument, .. } => std::iter::once(&mut **base)
+                .chain(argument.as_deref_mut())
+                .collect(),
+            Self::In { item, collection } => vec![item, collection],
+            Self::Matches { value, .. } | Self::Unary { value, .. } => vec![value],
             Self::Subscript { base, key } => vec![base, key],
             Self::OrElse { value, default } => vec![value, default],
             Self::Binary { left, right, .. } => vec![left, right],
@@ -573,7 +648,7 @@ impl Expr {
             Self::Record(members) | Self::Case { members, .. } => {
                 members.iter_mut().map(|(_, v)| v).collect()
             }
-            Self::Items(items) => items.iter_mut().collect(),
+            Self::Set(items) | Self::List(items) => items.iter_mut().collect(),
             Self::Map { entries, default } => entries
                 .iter_mut()
                 .map(|(_, v)| v)

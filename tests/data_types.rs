@@ -354,7 +354,7 @@ fn set_type_errors() {
     let has = error(&ROOMS.replace("only when w in inside", "only when w in open"));
     assert_eq!(
         has.message,
-        "'has' needs a set on its left, found a true/false value"
+        "'in' needs a set or a list on its right, found a true/false value"
     );
     let element = error(&ROOMS.replace("only when w in inside", "only when 1 in inside"));
     assert!(
@@ -365,13 +365,23 @@ fn set_type_errors() {
     );
     let literal = error(&ROOMS.replace("not open and inside is not set {}", "[] is []"));
     assert!(
-        literal.message.starts_with("a [...] literal needs a set"),
+        literal.message.starts_with("[...] needs a list"),
         "{literal}"
     );
     let property = error(&ROOMS.replace("inside.size() <= 2", "inside.first() <= 2"));
     assert!(
         property.message.starts_with("a set has no first"),
         "{property}"
+    );
+    let list = error(&ROOMS.replace("inside is not set {}", "inside is not []"));
+    assert_eq!(
+        list.message,
+        "[...] writes a list, and a set is needed here"
+    );
+    let merged = error(&ROOMS.replace("inside.remove(w)", "inside.difference(w)"));
+    assert!(
+        merged.message.starts_with("difference combines"),
+        "{merged}"
     );
 }
 
@@ -486,11 +496,19 @@ fn list_faults_and_type_errors() {
             .starts_with("this list holds ping or pong, not a number"),
         "{item}"
     );
-    let property = error(&CHANNEL.replace("log.size() is sent", "log.unknown() is sent"));
-    assert!(
-        property.message.starts_with("a list has no unknown"),
-        "{property}"
+    let property = error(&CHANNEL.replace("log.size() is sent", "log.add(ping).size() is sent"));
+    assert_eq!(
+        property.message,
+        "a list has no add; its methods are size(), first(), last(), rest(), append(x), remove_all(x)"
     );
+    let unknown =
+        parse(&CHANNEL.replace("log.size() is sent", "log.length() is sent")).unwrap_err();
+    assert!(
+        unknown.message.starts_with("unknown method length"),
+        "{unknown}"
+    );
+    let arity = parse(&CHANNEL.replace("log.size() is sent", "log.size(1) is sent")).unwrap_err();
+    assert_eq!(arity.message, "size takes no argument: write size()");
 }
 
 #[test]

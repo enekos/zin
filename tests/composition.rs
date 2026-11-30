@@ -221,3 +221,57 @@ component Painter
         "{hues:#?}"
     );
 }
+
+#[test]
+fn an_enum_case_keeps_its_meaning_beside_a_field_of_the_same_name() {
+    let source = r#"system "Signal"
+share send(value: boolean) between Sender and Receiver
+component Sender
+  state
+    phase: one of idle, busy initially idle
+  on send(value)
+    phase becomes busy
+component Receiver
+  state
+    busy: boolean initially false
+  on send(value)
+    busy becomes value
+always Sender.phase is idle or Sender.phase is busy
+can reach Receiver.busy and Sender.phase is busy
+"#;
+    let verification = check(source).unwrap();
+    assert!(
+        transitions(&verification)
+            .iter()
+            .any(|edge| edge.contains("Receiver.busy=true") && edge.contains("phase=busy")),
+        "{:#?}",
+        transitions(&verification)
+    );
+}
+
+#[test]
+fn a_component_may_share_the_name_of_its_system() {
+    let source = r#"system "Signal"
+share send(value: boolean) between Signal and Receiver
+define agreed as Signal.active is Receiver.active
+component Signal
+  state
+    active: boolean initially false
+  on send(value)
+    active becomes value
+component Receiver
+  state
+    active: boolean initially false
+  on send(value)
+    active becomes value
+always agreed
+"#;
+    check(source).unwrap();
+    let error = failure(&source.replace("active becomes value", "active becomes agreed"));
+    assert!(
+        error
+            .message
+            .contains("Signal cannot access agreed, which the system defines outside it"),
+        "{error}"
+    );
+}

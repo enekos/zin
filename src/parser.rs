@@ -1,7 +1,7 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    Field, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Shape, Span, Spec, TypeDecl,
-    TypeExpr, UnaryOperator, Value, is_reserved_word,
+    Field, Method, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Span, Spec,
+    TypeDecl, TypeExpr, UnaryOperator, Value, is_reserved_word,
 };
 use crate::{Error, Result};
 use std::collections::BTreeMap;
@@ -33,9 +33,6 @@ enum Token {
     Minus,
     Star,
     Slash,
-    Equal,
-    EqualEqual,
-    NotEqual,
     Less,
     LessEqual,
     Greater,
@@ -301,13 +298,15 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
                 if action.fairness != Fairness::Unfair {
                     return Err(Error::at(line.number, "duplicate fairness assumption"));
                 }
-                action.fairness = match promise {
+                let promise: Vec<&str> = promise.split_whitespace().collect();
+                action.fairness = match promise.join(" ").as_str() {
                     "each call eventually runs if it stays enabled" => Fairness::Weak,
                     "each call eventually runs if enabled infinitely often" => Fairness::Strong,
                     _ => {
                         return Err(Error::at(
                             line.number,
-                            "unknown per-call fairness assumption",
+                            "unknown fairness assumption: write 'assume each call eventually \
+                             runs if it stays enabled' or '... if enabled infinitely often'",
                         ));
                     }
                 };
@@ -1016,10 +1015,6 @@ impl Tokens {
                 if self.peek_word(0) == Some("or") && self.peek_word(1) == Some("nothing") {
                     break;
                 }
-                if self.eat_word("or") {
-                    cases.push(self.take_case(name)?);
-                    continue;
-                }
                 if parameter_list && self.parameter_boundary() {
                     break;
                 }
@@ -1096,7 +1091,7 @@ impl Tokens {
         }
     }
 
-    /// An enumeration value, with `with (members)` when it carries data.
+    /// A case of a `one of` type, with `(members)` when it carries data.
     fn take_case(&mut self, name: &str) -> Result<(String, Vec<Field>)> {
         let (case, _) = self.take_name()?;
         if self.peek() == Some(&Token::LeftParen) {
@@ -1161,9 +1156,6 @@ fn token_name(token: &Token) -> String {
         Token::Minus => "-",
         Token::Star => "*",
         Token::Slash => "/",
-        Token::Equal => "=",
-        Token::EqualEqual => "==",
-        Token::NotEqual => "!=",
         Token::Less => "<",
         Token::LessEqual => "<=",
         Token::Greater => ">",
@@ -1217,9 +1209,20 @@ fn lex(source: &str, at: At) -> Result<(Vec<Token>, Vec<Span>)> {
             '-' => (Token::Minus, 1),
             '*' => (Token::Star, 1),
             '/' => (Token::Slash, 1),
-            '=' if followed_by_equal => (Token::EqualEqual, 2),
-            '=' => (Token::Equal, 1),
-            '!' if followed_by_equal => (Token::NotEqual, 2),
+            '=' | '!' => {
+                let (width, word) = match (character, followed_by_equal) {
+                    ('!', true) => (2, "'is not' tests that two values differ"),
+                    ('!', false) => (1, "'not' negates a condition"),
+                    (_, true) => (2, "'is' tests that two values are equal"),
+                    (_, false) => (1, "'is' compares and 'becomes' assigns"),
+                };
+                let found: String = characters.iter().skip(index).take(width).collect();
+                return Err(fail(
+                    index,
+                    width,
+                    format!("'{found}' is not an operator: {word}"),
+                ));
+            }
             '<' if followed_by_equal => (Token::LessEqual, 2),
             '<' => (Token::Less, 1),
             '>' if followed_by_equal => (Token::GreaterEqual, 2),
@@ -1339,7 +1342,10 @@ fn parse_comparison(tokens: &mut Tokens) -> Result<Expr> {
         tokens.index += 1;
     }
     if tokens.eat_word("in") {
-        let membership = binary(BinaryOperator::Has, parse_additive(tokens)?, left);
+        let membership = Expr::In {
+            item: Box::new(left),
+            collection: Box::new(parse_additive(tokens)?),
+        };
         return Ok(if negated {
             Expr::Unary {
                 operator: UnaryOperator::Not,
@@ -1350,12 +1356,12 @@ fn parse_comparison(tokens: &mut Tokens) -> Result<Expr> {
         });
     }
     if tokens.eat_word("matches") {
-        let (case, _) = tokens.take_name()?;
-        return Ok(binary(
-            BinaryOperator::Equal,
-            checked(Shape::Variant, left),
-            Expr::Literal(Value::Symbol(case)),
-        ));
+        let (case, span) = tokens.take_name()?;
+        return Ok(Expr::Matches {
+            value: Box::new(left),
+            case,
+            span,
+        });
     }
     let operator = if tokens.eat(&Token::LessEqual) {
         Some(BinaryOperator::LessEqual)
@@ -1483,7 +1489,7 @@ fn parse_atom(tokens: &mut Tokens) -> Result<Expr> {
             "nothing" => Ok(Expr::Literal(Value::Nothing)),
             "map" if tokens.eat(&Token::LeftBrace) => parse_map(tokens),
             "set" if tokens.eat(&Token::LeftBrace) => {
-                Ok(checked(Shape::Set, parse_items(tokens, Token::RightBrace)?))
+                Ok(Expr::Set(parse_items(tokens, &Token::RightBrace)?))
             }
             "if" => {
                 let condition = parse_expression(tokens)?;
@@ -1513,34 +1519,31 @@ fn parse_atom(tokens: &mut Tokens) -> Result<Expr> {
             parse_subscripts(tokens, expression)
         }
         Some(Token::LeftBrace) => parse_record(tokens),
-        Some(Token::LeftBracket) => Ok(checked(
-            Shape::List,
-            parse_items(tokens, Token::RightBracket)?,
-        )),
+        Some(Token::LeftBracket) => Ok(Expr::List(parse_items(tokens, &Token::RightBracket)?)),
         _ => Err(tokens.previous_error("expected a value, name, or parenthesized expression")),
     }
 }
 
-/// The left side of an assignment: `name`, `name[key]...`, `name of every
-/// <type>`, or `name of <target>`, which may itself be a path.
+/// The left side of an assignment: a field, or a path into one through
+/// `[key]`, `[each]` and `.member`.
 fn parse_target(tokens: &mut Tokens) -> Result<Expr> {
     let (name, span) = tokens.take_word()?;
     let place = Expr::Name { name, span };
     parse_subscripts(tokens, place)
 }
 
-fn parse_items(tokens: &mut Tokens, end: Token) -> Result<Expr> {
+fn parse_items(tokens: &mut Tokens, end: &Token) -> Result<Vec<Expr>> {
     let mut items = Vec::new();
-    if !tokens.eat(&end) {
+    if !tokens.eat(end) {
         loop {
             items.push(parse_expression(tokens)?);
             if !tokens.eat(&Token::Comma) {
                 break;
             }
         }
-        tokens.expect(&end)?;
+        tokens.expect(end)?;
     }
-    Ok(Expr::Items(items))
+    Ok(items)
 }
 
 fn parse_map(tokens: &mut Tokens) -> Result<Expr> {
@@ -1571,19 +1574,12 @@ fn parse_map(tokens: &mut Tokens) -> Result<Expr> {
     Ok(Expr::Map { entries, default })
 }
 
-fn checked(shape: Shape, value: Expr) -> Expr {
-    Expr::Checked {
-        shape,
-        value: Box::new(value),
-    }
-}
-
 fn parse_subscripts(tokens: &mut Tokens, mut base: Expr) -> Result<Expr> {
     let mut depth = 0;
     loop {
         if tokens.eat(&Token::LeftBracket) {
             let key = if tokens.eat_word("each") {
-                Expr::Every(String::new())
+                Expr::Each
             } else {
                 parse_expression(tokens)?
             };
@@ -1594,46 +1590,15 @@ fn parse_subscripts(tokens: &mut Tokens, mut base: Expr) -> Result<Expr> {
             };
         } else if tokens.eat(&Token::Dot) {
             let (name, span) = tokens.take_word()?;
-            let method = tokens.eat(&Token::LeftParen);
-            if method && !tokens.eat(&Token::RightParen) {
-                let arg = parse_expression(tokens)?;
-                tokens.expect(&Token::RightParen)?;
-                let (shape, op, argument) = match name.as_str() {
-                    "append" => (Shape::List, BinaryOperator::With, arg),
-                    "remove_all" => (Shape::List, BinaryOperator::Without, arg),
-                    "add" => (
-                        Shape::Set,
-                        BinaryOperator::With,
-                        checked(Shape::Scalar, arg),
-                    ),
-                    "remove" => (
-                        Shape::Set,
-                        BinaryOperator::Without,
-                        checked(Shape::Scalar, arg),
-                    ),
-                    "union" => (Shape::Set, BinaryOperator::With, checked(Shape::Set, arg)),
-                    "difference" => (
-                        Shape::Set,
-                        BinaryOperator::Without,
-                        checked(Shape::Set, arg),
-                    ),
-                    _ => {
-                        return Err(Error::at(
-                            span.line,
-                            format!("unknown one-argument method {name}"),
-                        )
-                        .spanned(span));
-                    }
-                };
-                base = binary(op, checked(shape, base), argument);
+            base = if tokens.eat(&Token::LeftParen) {
+                parse_method(tokens, base, &name, span)?
             } else {
-                base = Expr::Member {
+                Expr::Member {
                     base: Box::new(base),
                     name,
                     span,
-                    method,
-                };
-            }
+                }
+            };
         } else {
             break;
         }
@@ -1643,6 +1608,47 @@ fn parse_subscripts(tokens: &mut Tokens, mut base: Expr) -> Result<Expr> {
         }
     }
     Ok(base)
+}
+
+/// The rest of `base.name(`, after the opening parenthesis.
+fn parse_method(tokens: &mut Tokens, base: Expr, name: &str, span: Span) -> Result<Expr> {
+    let Some(method) = Method::named(name) else {
+        let known: Vec<String> = Method::ALL.into_iter().map(Method::usage).collect();
+        return Err(Error::at(
+            span.line,
+            format!(
+                "unknown method {name}; the methods are {}",
+                known.join(", ")
+            ),
+        )
+        .spanned(span)
+        .suggest_closest(name, Method::ALL.into_iter().map(Method::name)));
+    };
+    let argument = if tokens.eat(&Token::RightParen) {
+        None
+    } else {
+        let argument = parse_expression(tokens)?;
+        tokens.expect(&Token::RightParen)?;
+        Some(Box::new(argument))
+    };
+    if argument.is_some() != method.takes_argument() {
+        let expected = if method.takes_argument() {
+            "one argument"
+        } else {
+            "no argument"
+        };
+        return Err(Error::at(
+            span.line,
+            format!("{name} takes {expected}: write {}", method.usage()),
+        )
+        .spanned(span));
+    }
+    Ok(Expr::Call {
+        base: Box::new(base),
+        method,
+        argument,
+        span,
+    })
 }
 
 fn parse_record(tokens: &mut Tokens) -> Result<Expr> {

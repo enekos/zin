@@ -1,6 +1,6 @@
 //! Resolve explicit component agreements before building the synchronized product.
 use super::{Line, Token, Tokens, after_keyword, body, parse_action, split_at_word};
-use crate::ast::{Action, Expr, ScenarioStep, Spec};
+use crate::ast::{Action, Expr, ScenarioStep, Spec, TypeExpr};
 use crate::explain::Code;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -176,19 +176,13 @@ pub(super) fn parse(lines: Vec<Line>) -> Result<Spec> {
         }
     }
     let mut originals = parts.clone();
-    let mut names = Names::new(&parts, &shares);
-    names.fields.insert(
-        root.name.clone(),
-        root.definitions
-            .keys()
-            .map(|n| (n.clone(), n.clone()))
-            .collect(),
-    );
+    let names = Names::new(&root, &parts, &shares);
     for part in &mut parts {
         names.resolve(part, false)?;
     }
     names.resolve(&mut root, true)?;
-    let system = root.name.clone();
+    // No component can be called this, so one may share the system's name.
+    let system = std::mem::replace(&mut root.name, "the system".to_owned());
     parts.insert(0, root);
     let mut spec = crate::compose::compose(parts)?;
     spec.name = system;
@@ -205,7 +199,7 @@ pub(super) fn parse(lines: Vec<Line>) -> Result<Spec> {
         part.properties.clear();
         part.terminal = None;
         part.scenarios.clear();
-        Names::new(std::slice::from_ref(part), &BTreeMap::new()).resolve(part, false)?;
+        Names::local(part).resolve(part, false)?;
     }
     spec.component_specs = originals.into();
     for action in &mut spec.actions {
@@ -220,14 +214,62 @@ pub(super) fn parse(lines: Vec<Line>) -> Result<Spec> {
 // A projected component always retains its own local names.
 type Namespace = BTreeMap<String, BTreeMap<String, String>>;
 struct Names {
+    /// Each component's fields and definitions, by local name.
     fields: Namespace,
+    /// Each component's actions, by local name.
     actions: Namespace,
+    /// What the system defines outside any component. It is no component's to read,
+    /// and it is kept apart so a component may share the system's name.
+    system: BTreeSet<String>,
+    /// Every enum case in the system. A bare case never names another component's field.
+    cases: BTreeSet<String>,
+}
+
+/// Collects the enum cases a type introduces, however deeply nested.
+fn cases(kind: &TypeExpr, into: &mut BTreeSet<String>) {
+    match kind {
+        TypeExpr::Enum { values } => into.extend(values.iter().cloned()),
+        TypeExpr::Variant(variants) => {
+            for (case, members) in variants {
+                into.insert(case.clone());
+                for member in members {
+                    cases(&member.kind, into);
+                }
+            }
+        }
+        TypeExpr::Record(members) => {
+            for member in members {
+                cases(&member.kind, into);
+            }
+        }
+        TypeExpr::Map { value: inner, .. }
+        | TypeExpr::Optional(inner)
+        | TypeExpr::List { element: inner, .. } => cases(inner, into),
+        TypeExpr::Integer { .. } | TypeExpr::Boolean | TypeExpr::Named(_) | TypeExpr::Set(_) => {}
+    }
 }
 
 impl Names {
-    fn new(parts: &[Spec], shares: &BTreeMap<String, Agreement>) -> Self {
+    /// The names of one component on its own, where nothing needs qualifying.
+    fn local(part: &Spec) -> Self {
+        Self::new(&Spec::empty(), std::slice::from_ref(part), &BTreeMap::new())
+    }
+
+    fn new(root: &Spec, parts: &[Spec], shares: &BTreeMap<String, Agreement>) -> Self {
         let mut fields = Namespace::new();
         let mut actions = Namespace::new();
+        let mut all_cases = BTreeSet::new();
+        for spec in parts.iter().chain([root]) {
+            let kinds = spec.types.iter().map(|t| &t.kind);
+            let kinds = kinds.chain(spec.state.iter().map(|f| &f.kind));
+            let params = spec.actions.iter().flat_map(|a| &a.params);
+            for kind in kinds.chain(params.map(|p| &p.kind)) {
+                cases(kind, &mut all_cases);
+            }
+        }
+        for param in shares.values().flat_map(|s| &s.signature.params) {
+            cases(&param.kind, &mut all_cases);
+        }
         for part in parts {
             for name in part
                 .state
@@ -247,8 +289,11 @@ impl Names {
                     .insert(action.name.clone(), action.name.clone());
             }
         }
-        for namespace in [&mut fields, &mut actions] {
-            let mut counts = BTreeMap::new();
+        // A field named like an enum case is qualified too, so the bare word stays the case.
+        let cases_taken: BTreeMap<String, usize> =
+            all_cases.iter().map(|case| (case.clone(), 1)).collect();
+        for (namespace, mut counts) in [(&mut fields, cases_taken), (&mut actions, BTreeMap::new())]
+        {
             for entries in namespace.values() {
                 for name in entries.keys() {
                     *counts.entry(name.clone()).or_insert(0) += 1;
@@ -269,14 +314,24 @@ impl Names {
                 }
             }
         }
-        Self { fields, actions }
+        Self {
+            fields,
+            actions,
+            system: root.definitions.keys().cloned().collect(),
+            cases: all_cases,
+        }
     }
 
+    /// Rewrites one component to whole-system names, or the system's own body when
+    /// `root`. The system owns no names: it reads every component's through its name.
     fn resolve(&self, part: &mut Spec, root: bool) -> Result<()> {
-        let owner = part.name.as_str();
+        let owner = (!root).then(|| part.name.clone());
+        let owner = owner.as_deref();
+        let own_fields = owner.and_then(|owner| self.fields.get(owner));
+        let own_actions = owner.and_then(|owner| self.actions.get(owner));
         let mut bindings = Vec::new();
         let field_name = |s: &mut String| {
-            if let Some(name) = self.fields.get(owner).and_then(|ns| ns.get(s)) {
+            if let Some(name) = own_fields.and_then(|ns| ns.get(s)) {
                 s.clone_from(name);
             }
         };
@@ -294,7 +349,7 @@ impl Names {
             self.expr(&mut init.value, owner, &mut bindings, root)?;
         }
         for action in &mut part.actions {
-            if let Some(name) = self.actions.get(owner).and_then(|ns| ns.get(&action.name)) {
+            if let Some(name) = own_actions.and_then(|ns| ns.get(&action.name)) {
                 action.name.clone_from(name);
             }
             bindings.extend(action.params.iter().map(|p| p.name.clone()));
@@ -331,9 +386,7 @@ impl Names {
                                     Error::at(c.line, format!("unknown action {}", c.name))
                                 })?
                                 .clone();
-                        } else if let Some(name) =
-                            self.actions.get(owner).and_then(|ns| ns.get(&c.name))
-                        {
+                        } else if let Some(name) = own_actions.and_then(|ns| ns.get(&c.name)) {
                             c.name.clone_from(name);
                         }
                     }
@@ -346,23 +399,20 @@ impl Names {
     fn expr(
         &self,
         expr: &mut Expr,
-        owner: &str,
+        owner: Option<&str>,
         bindings: &mut Vec<String>,
         public: bool,
     ) -> Result<()> {
-        if let Expr::Member {
-            base,
-            name,
-            span,
-            method: false,
-        } = expr
+        let own = owner.and_then(|owner| self.fields.get(owner));
+        let reader = owner.unwrap_or("the system");
+        if let Expr::Member { base, name, span } = expr
             && let Expr::Name { name: who, .. } = base.as_ref()
             && !bindings.contains(who)
             && let Some(fields) = self.fields.get(who)
         {
-            if !public && who != owner {
+            if !public && Some(who.as_str()) != owner {
                 return Err(
-                    Error::at(span.line, format!("{owner} cannot access {who}.{name}"))
+                    Error::at(span.line, format!("{reader} cannot access {who}.{name}"))
                         .coded(Code::ComponentForeignField)
                         .spanned(*span),
                 );
@@ -378,27 +428,31 @@ impl Names {
         }
         if let Expr::Name { name, .. } = expr
             && !bindings.contains(name)
-            && let Some(wire) = self.fields.get(owner).and_then(|ns| ns.get(name))
+            && let Some(wire) = own.and_then(|ns| ns.get(name))
         {
             name.clone_from(wire);
-        }
-        if !public
+        } else if !public
             && let Expr::Name { name, span } = expr
             && !bindings.contains(name)
-            && !self
-                .fields
-                .get(owner)
-                .is_some_and(|ns| ns.values().any(|v| v == name))
-            && let Some((foreign, _)) = self
+            && !self.cases.contains(name)
+        {
+            let foreign = self
                 .fields
                 .iter()
-                .find(|(other, ns)| other.as_str() != owner && ns.contains_key(name))
-        {
-            return Err(
-                Error::at(span.line, format!("{owner} cannot access {foreign}.{name}"))
-                    .coded(Code::ComponentForeignField)
-                    .spanned(*span),
-            );
+                .find(|(other, ns)| Some(other.as_str()) != owner && ns.contains_key(name))
+                .map(|(other, _)| format!("{other}.{name}"))
+                .or_else(|| {
+                    self.system
+                        .contains(name)
+                        .then(|| format!("{name}, which the system defines outside it"))
+                });
+            if let Some(foreign) = foreign {
+                return Err(
+                    Error::at(span.line, format!("{reader} cannot access {foreign}"))
+                        .coded(Code::ComponentForeignField)
+                        .spanned(*span),
+                );
+            }
         }
         if let Expr::Quantified {
             variable,
@@ -407,7 +461,7 @@ impl Names {
             ..
         } = expr
         {
-            if let Some(wire) = self.fields.get(owner).and_then(|ns| ns.get(domain)) {
+            if let Some(wire) = own.and_then(|ns| ns.get(domain)) {
                 domain.clone_from(wire);
             }
             bindings.push(variable.clone());
