@@ -199,12 +199,12 @@ steps taken:
 spec fingerprint: 09d83aa6c856ea87
 scenario "Replay divergence"
   expect refusal of renew
-  reject reserve(ben)
+  expect refusal of reserve(ben)
   borrow(ben)
   (... all 27 steps ...)
   reserve(ana)
-  reject borrow(ana)
-  reject borrow(ben)
+  expect refusal of borrow(ana)
+  expect refusal of borrow(ben)
   expect refusal of renew
 shortest reproduction:
   1. borrow(ben)

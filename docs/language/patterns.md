@@ -161,7 +161,7 @@ action ack
 
 ```console
 $ zin check delivery.zin
-violation: delivery.zin:9:1: 'must reach status is delivered' fails: the system can run forever without it happening
+violation: delivery.zin:6:1: 'must reach status is delivered' fails: the system can run forever without it happening
 counterexample:
   start: status=waiting
   then forever:
@@ -215,8 +215,8 @@ interchangeable type worker is one of ann, ben, cid, dot
 type phase is one of idle, waiting, critical
 
 state
-  at: map from worker to phase
-  holder: one of ann, ben, cid, dot, nobody
+  at: map from worker to phase initially map {each: idle}
+  holder: one of ann, ben, cid, dot, nobody initially nobody
 
 never
   some a in worker satisfies (some b in worker satisfies (a is not b and at[a] is critical and at[b] is critical))
@@ -297,8 +297,8 @@ A status enum with side fields lets the fields hold values that mean nothing:
 
 ```zin
 state
-  status: one of idle, running
-  attempt: 0..2      # meaningless while idle
+  status: one of idle, running initially idle
+  attempt: 0..2 initially 0      # meaningless while idle
 ```
 
 Every stale combination is a distinct state, so the model is larger and the
@@ -307,7 +307,7 @@ case with members ties the field to the case:
 
 ```zin
 state
-  job: one of idle, running(attempt: 1..2)
+  job: one of idle, running(attempt: 1..2) initially idle
 ```
 
 Now `job.attempt` exists only while running, and reading it in another
@@ -343,7 +343,7 @@ an hour.
 ## `can reach` against vacuity
 
 A specification that can do nothing satisfies every `always`. A typo in a
-A guard can make an important action impossible:
+guard can make an important action impossible:
 
 ```zin
 action close
@@ -356,7 +356,7 @@ about catches it:
 
 ```console
 $ zin check vacuous.zin
-violation: vacuous.zin:9:1: 'can reach status is closed' fails: no reachable state satisfies it
+violation: vacuous.zin:8:1: 'can reach status is closed' fails: no reachable state satisfies it
 ```
 
 `zin check` also notes actions that are never enabled. Write a `can reach` for
@@ -386,7 +386,7 @@ not whether it is taken. When you need the way back to be *taken*, use
   a missing scenario line, or a redundant rule.
 - `zin check --inductive spec.zin` asks whether the `always` properties
   explain themselves action by action. See
-  [inductive invariants](properties.md#inductive-invariants).
+  [inductive invariants](properties.md#induction).
 - `zin observe spec.zin --fields a,b` asks whether a test that observes only
   `a` and `b` can tell every state apart. See
   [what observe can tell apart](../conformance.md#what-observe-can-tell-apart).

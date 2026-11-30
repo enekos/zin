@@ -39,7 +39,8 @@ outcomes.
 | Swap a comparison | `'is' becomes 'is not'`, `'<' becomes '<='`, `'>=' becomes '>'` |
 | Swap a connective | `'and' becomes 'or'`, `'or' becomes 'and'` |
 | Swap arithmetic | `'+' becomes '-'`, `'-' becomes '+'` |
-| Swap a set or list operation | `'with' becomes 'without'` and back |
+| Swap a set or list method | `'add' becomes 'remove'`, `'union' becomes 'difference'`, and back |
+| Negate a case test | `'matches open' becomes 'not matches open'` |
 | Shift a constant | `2 becomes 3`, `2 becomes 1` |
 
 At most 500 mutants are tried per run, in source order.
@@ -49,7 +50,7 @@ At most 500 mutants are tried per run, in source order.
 | Printed | Meaning | What to do |
 | --- | --- | --- |
 | `caught` | A property, a scenario or a declared range fails on the mutant. The reason is in parentheses. | Nothing. |
-| `SURVIVED` | Reachable behavior changed and nothing noticed. The shortest run where the two differ follows. | Add a property or a scenario (often one `reject` line), or delete the rule if it is not wanted. |
+| `SURVIVED` | Reachable behavior changed and nothing noticed. The shortest run where the two differ follows. | Add a property or a scenario (often one `expect refusal of` line), or delete the rule if it is not wanted. |
 | `same` | Reachable behavior is unchanged: the rule is implied by the others. | Usually fine. Sometimes a hint that the rule is redundant. |
 | skipped | The mutant does not type-check, or hit an exploration limit. | Nothing. |
 
@@ -58,7 +59,7 @@ The summary counts only behavior-changing mutants:
 ```console
 $ zin audit examples/delivery.zin
 ...
-same     line 26: action ship: drop 'only when paid' (reachable behavior is unchanged)
+same     line 21: action ship: drop 'only when paid' (reachable behavior is unchanged)
 ...
 16 behavior-changing mutants: 16 caught, 0 survived (1 equivalent, 0 skipped)
 ```
@@ -69,7 +70,7 @@ requires payment: the rule is redundant, and the audit says so without failing.
 ### Reading a survivor
 
 ```console
-SURVIVED line 27: action borrow: drop 'only when waiting is set {} or waiting has m' (no property or scenario notices)
+SURVIVED line 22: action borrow: drop 'only when waiting is set {} or m in waiting' (no property or scenario notices)
   borrow(ana)
   reserve(ben)
   give_back
@@ -89,7 +90,7 @@ scenario "Reservations are served first"
 ```
 
 Paste it, run the audit again, and the survivor becomes `caught`. Prefer a property when the rule is
-a general truth (`always holder is nothing or not waiting has holder`), and a scenario when it is one
+a general truth (`always holder is nothing or holder not in waiting`), and a scenario when it is one
 specific case you want written down.
 
 ### Exit codes

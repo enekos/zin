@@ -101,15 +101,15 @@ minimal, but linear-ish in practice and deterministic.
 
 ## Composition
 
-A file with several `system` blocks is merged into one specification before
-type checking: fields side by side, an action with the same name in several
-blocks merged into one (requirements and assignments concatenated, same-named
-parameters unified), everything else carried over. This is the synchronized
-product of CSP-style processes, and since the result is an ordinary
-specification, every checker, the planner and the bindings work unchanged.
-The merge enforces encapsulation that one flat block cannot express: a
-block's actions and initial values may touch only its own fields, so the
-shared actions are the only coupling between components.
+The `component` blocks of a system are merged into one specification before
+type checking: fields side by side, and each action a `share` declares merged
+into one step (every participant's guards and assignments together, the
+declared parameters bound by name in each handler), everything else carried
+over. This is the synchronized product of CSP-style processes, and since the
+result is an ordinary specification, every checker, the planner and the
+bindings work unchanged. The merge enforces encapsulation that one flat block
+cannot express: a component's actions and initial values may touch only its
+own fields, so the shared actions are the only coupling between components.
 
 ## What is not claimed
 
@@ -136,6 +136,4 @@ shared actions are the only coupling between components.
 
 - Bindings: JUnit 5, xUnit/.NET, RSpec, PHPUnit. Each is a plan replayer.
 - A pytest plugin and a Vitest reporter that show model coverage.
-- Composition across files, and plans that test one component against the
-  rest of the composition as its environment.
 - Refinement checking between two specifications.

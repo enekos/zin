@@ -162,7 +162,7 @@ violation is reported as a loop:
 
 ```console
 $ zin check examples/broken/stuck-job.zin
-violation: line 13: 'must reach status is succeeded' fails: the system can run forever without it happening
+violation: examples/broken/stuck-job.zin:10:3: 'must reach status is succeeded' fails: the system can run forever without it happening
 counterexample:
   start: status=queued
   then forever:
@@ -179,7 +179,7 @@ models two workers doing read-then-write on a shared counter:
 
 ```console
 $ zin check examples/broken/lost-update.zin
-violation: line 21: 'always (every w in worker satisfies at of w is done) implies counter is 2' is violated
+violation: examples/broken/lost-update.zin:15:3: 'always every w in worker satisfies (at[w] is done) implies counter is 2' is violated
 counterexample:
   start: at={alice: idle, bob: idle}, counter=0, seen={alice: 0, bob: 0}
   1. read(alice)  ->  at={alice: holding, bob: idle}
@@ -191,9 +191,9 @@ counterexample:
 Exploration is exhaustive within the declared finite domains. Hitting the state
 limit is an error, never a silent partial pass.
 
-Larger systems split into components: several `system` blocks in one file
-share no state and synchronize on actions with the same name
-(`examples/request-reply.zin`). Identical components declared
+Larger systems split into components: each `component` owns its state, and
+components synchronize on the actions a `share` line declares between them
+(`examples/request-reply.zin`). Values of a type declared
 `interchangeable` are explored once per arrangement up to renaming
 (`examples/mutex.zin`). See [the language reference](docs/language.md).
 

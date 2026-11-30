@@ -52,8 +52,8 @@ state
 ```
 
 - `member` is a named enumeration, declared once and used as a type everywhere.
-- `a member or nothing` is an [optional value](language/types.md): no made-up "nobody" member.
-- `a set of member` holds any selection of the members.
+- `member or nothing` is an [optional value](language/types.md): no made-up "nobody" member.
+- `set of member` holds any selection of the members.
 - `initially` gives every field exactly one starting value.
 
 Two members are enough. Zin explores every combination of values, so small ranges find the same
@@ -115,7 +115,7 @@ scenario "A reservation blocks renewal"
   for their own book.
 - `can reach` must hold in at least one. It guards against a model so strict that nothing
   interesting can happen.
-- A `scenario` is a worked example: each call must be accepted, each `reject` refused, each
+- A `scenario` is a worked example: each call must be accepted, each `expect refusal of` refused, each
   `expect` true.
 
 ## 4. Check it
@@ -124,7 +124,7 @@ Put the three parts in `loan.zin` and check it:
 
 ```console
 $ zin check loan.zin
-violation: loan.zin:18:3: 'always holder is nothing or not waiting has holder' is violated
+violation: loan.zin:12:3: 'always holder is nothing or holder not in waiting' is violated
 counterexample:
   start: holder=nothing, renewals=0, waiting=[]
   1. borrow(ana)  ->  holder=ana
@@ -180,7 +180,7 @@ must reach waiting is not set {}
 
 ```console
 $ zin check loan.zin
-violation: loan.zin:23:1: 'must reach waiting is not set {}' fails: the system can run forever without it happening
+violation: loan.zin:17:1: 'must reach waiting is not set {}' fails: the system can run forever without it happening
 counterexample:
   start: holder=nothing, renewals=0, waiting=[]
   then forever:
@@ -199,14 +199,14 @@ no property or scenario notices. Trimmed to the survivors:
 
 ```console
 $ zin audit loan.zin
-SURVIVED line 27: action borrow: drop 'only when waiting is set {} or waiting has m' (no property or scenario notices)
+SURVIVED line 22: action borrow: drop 'only when waiting is set {} or m in waiting' (no property or scenario notices)
   borrow(ana)
   reserve(ben)
   give_back
   borrow(ana) → original rejected, mutant accepted, holder=ana, renewals=0, waiting=[ben]
-SURVIVED line 38: action give_back: drop 'only when holder is not nothing' (no property or scenario notices)
+SURVIVED line 33: action give_back: drop 'only when holder is not nothing' (no property or scenario notices)
   give_back → original rejected, mutant accepted, holder=nothing, renewals=0, waiting=[]
-SURVIVED line 43: action reserve: drop 'only when holder is not nothing' (no property or scenario notices)
+SURVIVED line 38: action reserve: drop 'only when holder is not nothing' (no property or scenario notices)
   reserve(ana) → original rejected, mutant accepted, holder=nothing, renewals=0, waiting=[ana]
 ...
 33 behavior-changing mutants: 30 caught, 3 survived (0 equivalent, 0 skipped)
@@ -214,7 +214,7 @@ SURVIVED line 43: action reserve: drop 'only when holder is not nothing' (no pro
 
 Each survivor comes with the shortest run where the original and the mutant disagree. The first one
 says: nothing pins down that Ana cannot jump the queue. That rule matters, so pin it with a
-scenario, `reject` lines included:
+scenario, `expect refusal of` lines included:
 
 ```zin
 scenario "Only the holder's book can come back"
@@ -435,7 +435,7 @@ steps taken:
   2. renew
   3. reserve(ben)
   4. reject renew
-spec fingerprint: ec794a619ea0a06b
+spec fingerprint: 6a97b4e163593ca0
 scenario "Replay divergence"
   borrow(ana)
   renew
