@@ -255,7 +255,10 @@ action pace
 "#,
     );
     assert_eq!(error.kind, ErrorKind::Violation);
-    assert!(error.message.contains("from any state can reach"), "{error}");
+    assert!(
+        error.message.contains("from any state can reach"),
+        "{error}"
+    );
 }
 
 #[test]
