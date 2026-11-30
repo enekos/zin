@@ -1,7 +1,33 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-11-30
 
+- Breaking: a revised grammar replaces the original one; there is no
+  compatibility mode, so 0.6 specifications need porting. The
+  [language reference](docs/language.md) has every form, and the shipped
+  examples and plans are migrated. The main changes:
+  - Declarations: `balance: 0..20 initially 0` on one line; records and
+    variants may put one member or case per line.
+  - Expressions read left to right: `orders[c].status`, `p in inside`,
+    `job matches running` (also on a plain `one of`), and methods
+    `size() first() last() rest() add(x) remove(x) union(x) difference(x)
+    append(x) remove_all(x)`. `has`, `with`, `without`, `X of Y`, `equals`
+    and `==`/`!=`/`=`/`!` are gone; the operators say what to write instead.
+  - Actions: `only when` replaces `requires`; `x goes from a to b` is a
+    guarded transition; fairness is
+    `assume each call eventually runs if it stays enabled` (or
+    `... if enabled infinitely often`).
+  - Properties: `can reach`, `from any state can reach` and `must reach`
+    are distinct; `whenever ... must reach ...` is a response.
+  - Scenarios: `expect refusal of call(...)` replaces `reject`.
+  - Composition: one `system` with a `component` per owner of state;
+    `share send(...) between A and B` declares a synchronized action and
+    each participant binds its parameters in `on send(...)`. Private actions
+    may reuse a name, whole-system plans qualify collisions and projected
+    plans keep local names.
+  - A field can no longer share a name with an enum case.
+- Bindings emit refusal steps as `expect refusal of ...` in pasteable
+  scenarios.
 - Fix: a map literal keyed by an interchangeable type could give its keys
   different values (`load becomes {ann: 0, ben: 0, cid: 2}`), which singles
   values out. Symmetry reduction then explored the wrong representatives:
