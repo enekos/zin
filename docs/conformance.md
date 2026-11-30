@@ -281,7 +281,7 @@ every few calls. A tour ends early only when restarting is cheaper than
 walking on.
 
 `--step-budget` is a hard ceiling on every emitted step: authored scenarios,
-`sometimes` witnesses, routes between obligations and refusals (default and
+`can reach` witnesses, routes between obligations and refusals (default and
 maximum 2,000,000). A plan that cannot fit exits with a limit error instead
 of silently covering less. `scenarios` cover runs only authored scenarios, so
 it skips generated witnesses too.

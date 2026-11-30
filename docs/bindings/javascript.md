@@ -441,7 +441,7 @@ $ node --test loan.test.js
 ▶ Library loan conforms to loan.zin
   ✔ scenario: A reservation blocks renewal (0.657084ms)
   ✔ scenario: Only the holder's book can come back (0.232875ms)
-  ✔ reaches: sometimes renewals is 2 (0.098583ms)
+  ✔ reaches: can reach renewals is 2 (0.098583ms)
   ✔ tour 1 (1.345583ms)
 ✔ Library loan conforms to loan.zin (2.832ms)
 ```

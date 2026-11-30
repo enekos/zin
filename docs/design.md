@@ -33,7 +33,7 @@ framework's own mechanisms (`unittest.TestCase`, `describe`/`test`,
 all work unchanged. There is no second runner.
 
 **The specification is tested too.** A model that permits everything passes
-every check. `sometimes` guards against vacuity, and `zin audit` measures how
+every check. `can reach` guards against vacuity, and `zin audit` measures how
 much of the specification is actually pinned down by its properties and
 scenarios, using the same idea as mutation testing of code.
 
@@ -63,7 +63,7 @@ scenarios, using the same idea as mutation testing of code.
   renaming them maps transitions to transitions and preserves every
   property. Exploration stores only the lexicographically smallest renaming
   of each state, found by trying every renaming (at most 8! = 40,320).
-  Safety, deadlock, `sometimes`, `always possible` and unfair liveness are
+  Safety, deadlock, `can reach`, `from any state can reach` and unfair liveness are
   all invariant under renaming, so the reduced graph decides them exactly.
   A counterexample on representatives is lifted back: each step finds a
   renaming that takes the representative to the concrete state so far and
@@ -71,8 +71,8 @@ scenarios, using the same idea as mutation testing of code.
   is unrolled until a concrete state recurs. Per-call fairness is not
   invariant (a representative's edge stands for different calls along a
   run), so liveness under fairness is checked on the full graph.
-- `always possible` is backward reachability from the goal states.
-- `eventually q` and `whenever p eventually q` reduce to: is there, from the
+- `from any state can reach` is backward reachability from the goal states.
+- `must reach q` and `whenever p` with an indented `must reach q` reduce to: is there, from the
   initial state (or from a `p` state), a maximal path that stays outside `q`?
   Such a path either ends in a state with nothing enabled, or enters a cycle.
   Cycles are found as strongly connected components of the not-`q` subgraph

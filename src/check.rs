@@ -245,7 +245,7 @@ fn check_terminal(model: &Model, graph: &Graph) -> Result<usize> {
                 ErrorKind::Violation,
                 Some(terminal.line),
                 format!(
-                    "deadlock: no action is enabled, but 'terminal when {}' does not hold",
+                    "deadlock: no action is enabled, but 'may stop only when {}' does not hold",
                     terminal.source
                 ),
             )

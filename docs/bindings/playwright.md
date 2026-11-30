@@ -40,18 +40,19 @@ the user's:
 
 ```zin
 action save                 # the user
-  requires status is not saving
-  requires draft is not saved
+  only when status is not saving
+  only when draft is not saved
   sent becomes draft
   status becomes saving
 
-fair action server_ok       # the environment
-  requires status is saving
+action server_ok       # the environment
+  assume each call eventually runs if it stays enabled
+  only when status is saving
   saved becomes sent
   status becomes idle
 
 action server_fails
-  requires status is saving
+  only when status is saving
   sent becomes saved
   status becomes failed
 ```

@@ -34,7 +34,7 @@ outcomes.
 
 | Change | Example |
 | --- | --- |
-| Drop a `requires` | `drop 'requires holder is nothing'` |
+| Drop a `requires` | `drop 'only when holder is nothing'` |
 | Drop an assignment | `drop 'holder becomes nothing'` |
 | Swap a comparison | `'is' becomes 'is not'`, `'<' becomes '<='`, `'>=' becomes '>'` |
 | Swap a connective | `'and' becomes 'or'`, `'or' becomes 'and'` |
@@ -58,18 +58,18 @@ The summary counts only behavior-changing mutants:
 ```console
 $ zin audit examples/delivery.zin
 ...
-same     line 26: action ship: drop 'requires paid' (reachable behavior is unchanged)
+same     line 26: action ship: drop 'only when paid' (reachable behavior is unchanged)
 ...
 16 behavior-changing mutants: 16 caught, 0 survived (1 equivalent, 0 skipped)
 ```
 
-`drop 'requires paid'` is `same` because `ship` already requires the order to be packed, and packing
+`drop 'only when paid'` is `same` because `ship` already requires the order to be packed, and packing
 requires payment: the rule is redundant, and the audit says so without failing.
 
 ### Reading a survivor
 
 ```console
-SURVIVED line 27: action borrow: drop 'requires waiting is [] or waiting has m' (no property or scenario notices)
+SURVIVED line 27: action borrow: drop 'only when waiting is set {} or waiting has m' (no property or scenario notices)
   borrow(ana)
   reserve(ben)
   give_back
@@ -85,7 +85,7 @@ scenario "Reservations are served first"
   borrow(ana)
   reserve(ben)
   give_back
-  reject borrow(ana)
+  expect refusal of borrow(ana)
 ```
 
 Paste it, run the audit again, and the survivor becomes `caught`. Prefer a property when the rule is
@@ -99,7 +99,7 @@ See [continuous integration](ci.md).
 
 {: .tip }
 Liveness properties catch mutants too. In the [getting started](../getting-started.md) example,
-`whenever waiting is not [] eventually holder is nothing` alone catches `drop 'holder becomes nothing'`
+`whenever waiting is not set {}` with an indented `must reach holder is nothing` alone catches `drop 'holder becomes nothing'`
 from `give_back`, because the book would then never come back.
 
 ## `zin observe`: can the tests see the state?

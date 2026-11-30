@@ -203,10 +203,10 @@ impl PropertyKind {
         match self {
             Self::Always => "always",
             Self::Never => "never",
-            Self::Sometimes => "sometimes",
-            Self::Eventually => "eventually",
+            Self::Sometimes => "can reach",
+            Self::Eventually => "must reach",
             Self::LeadsTo => "whenever",
-            Self::AlwaysPossible => "always possible",
+            Self::AlwaysPossible => "from any state can reach",
         }
     }
 }
@@ -224,7 +224,7 @@ impl Property {
     pub fn display(&self) -> String {
         match &self.premise {
             Some(premise) => format!(
-                "whenever {} eventually {}",
+                "whenever {} must reach {}",
                 premise.source, self.condition.source
             ),
             None => format!("{} {}", self.kind.keyword(), self.condition.source),

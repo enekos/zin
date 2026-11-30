@@ -42,18 +42,13 @@ Start with what the system *is* at any moment. Every field has a finite type:
 ```zin
 system "Library loan"
 
-types
-  member is one of ana, ben
+type member is one of ana, ben
 
 state
-  holder is a member or nothing
-  renewals is an integer from 0 to 2
-  waiting is a set of member
+  holder: member or nothing initially nothing
+  renewals: 0..2 initially 0
+  waiting: set of member initially set {}
 
-initially
-  holder is nothing
-  renewals is 0
-  waiting is []
 ```
 
 - `member` is a named enumeration, declared once and used as a type everywhere.
@@ -71,26 +66,26 @@ Each `action` is a call the outside world can make. `requires` lines say when it
 and rejections are as much part of the contract as acceptances.
 
 ```zin
-action borrow(m is a member)
-  requires holder is nothing
+action borrow(m: member)
+  only when holder is nothing
   holder becomes m
 
 action renew
-  requires holder is not nothing
-  requires waiting is []
-  requires renewals < 2
+  only when holder is not nothing
+  only when waiting is set {}
+  only when renewals < 2
   renewals becomes renewals + 1
 
 action give_back
-  requires holder is not nothing
+  only when holder is not nothing
   holder becomes nothing
   renewals becomes 0
 
-action reserve(m is a member)
-  requires holder is not nothing
-  requires holder is not m
-  requires not waiting has m
-  waiting becomes waiting with m
+action reserve(m: member)
+  only when holder is not nothing
+  only when holder is not m
+  only when m not in waiting
+  waiting becomes waiting.add(m)
 ```
 
 Parameters range over finite types too, so `borrow(ana)` and `borrow(ben)` are both tried in every
@@ -103,22 +98,22 @@ Properties are claims about every reachable state:
 ```zin
 always
   holder is nothing implies renewals is 0
-  holder is nothing or not waiting has holder
+  holder is nothing or holder not in waiting
 
-sometimes
+can reach
   renewals is 2
 
 scenario "A reservation blocks renewal"
   borrow(ana)
   renew
   reserve(ben)
-  reject renew
+  expect refusal of renew
   expect renewals is 1
 ```
 
 - `always` must hold in every reachable state. The second line says the holder is never waiting
   for their own book.
-- `sometimes` must hold in at least one. It guards against a model so strict that nothing
+- `can reach` must hold in at least one. It guards against a model so strict that nothing
   interesting can happen.
 - A `scenario` is a worked example: each call must be accepted, each `reject` refused, each
   `expect` true.
@@ -146,11 +141,11 @@ The fix belongs in the model: a reservation is used up when it is served, and wh
 waiting, only someone who is waiting may borrow.
 
 ```zin
-action borrow(m is a member)
-  requires holder is nothing
-  requires waiting is [] or waiting has m
+action borrow(m: member)
+  only when holder is nothing
+  only when waiting is set {} or m in waiting
   holder becomes m
-  waiting becomes waiting without m
+  waiting becomes waiting.remove(m)
 ```
 
 ```console
@@ -167,7 +162,8 @@ Safety says nothing bad happens. Liveness says something good does. A reservatio
 book comes back:
 
 ```zin
-whenever waiting is not [] eventually holder is nothing
+whenever waiting is not set {}
+  must reach holder is nothing
 ```
 
 ```console
@@ -179,12 +175,12 @@ It holds because, with someone waiting, `renew` is refused and `reserve` runs ou
 only thing left to do is give the book back. Swap it, for a moment, for a claim that does not hold:
 
 ```zin
-eventually waiting is not []
+must reach waiting is not set {}
 ```
 
 ```console
 $ zin check loan.zin
-violation: loan.zin:23:1: 'eventually waiting is not []' fails: the system can run forever without it happening
+violation: loan.zin:23:1: 'must reach waiting is not set {}' fails: the system can run forever without it happening
 counterexample:
   start: holder=nothing, renewals=0, waiting=[]
   then forever:
@@ -203,14 +199,14 @@ no property or scenario notices. Trimmed to the survivors:
 
 ```console
 $ zin audit loan.zin
-SURVIVED line 27: action borrow: drop 'requires waiting is [] or waiting has m' (no property or scenario notices)
+SURVIVED line 27: action borrow: drop 'only when waiting is set {} or waiting has m' (no property or scenario notices)
   borrow(ana)
   reserve(ben)
   give_back
   borrow(ana) → original rejected, mutant accepted, holder=ana, renewals=0, waiting=[ben]
-SURVIVED line 38: action give_back: drop 'requires holder is not nothing' (no property or scenario notices)
+SURVIVED line 38: action give_back: drop 'only when holder is not nothing' (no property or scenario notices)
   give_back → original rejected, mutant accepted, holder=nothing, renewals=0, waiting=[]
-SURVIVED line 43: action reserve: drop 'requires holder is not nothing' (no property or scenario notices)
+SURVIVED line 43: action reserve: drop 'only when holder is not nothing' (no property or scenario notices)
   reserve(ana) → original rejected, mutant accepted, holder=nothing, renewals=0, waiting=[ana]
 ...
 33 behavior-changing mutants: 30 caught, 3 survived (0 equivalent, 0 skipped)
@@ -222,15 +218,15 @@ scenario, `reject` lines included:
 
 ```zin
 scenario "Only the holder's book can come back"
-  reject give_back
-  reject reserve(ana)
+  expect refusal of give_back
+  expect refusal of reserve(ana)
   borrow(ana)
-  reject borrow(ben)
+  expect refusal of borrow(ben)
   reserve(ben)
-  reject reserve(ben)
+  expect refusal of reserve(ben)
   give_back
   expect holder is nothing
-  reject borrow(ana)
+  expect refusal of borrow(ana)
   borrow(ben)
 ```
 
@@ -249,68 +245,63 @@ $ zin audit loan.zin
 ```zin
 system "Library loan"
 
-types
-  member is one of ana, ben
+type member is one of ana, ben
 
 state
-  holder is a member or nothing
-  renewals is an integer from 0 to 2
-  waiting is a set of member
-
-initially
-  holder is nothing
-  renewals is 0
-  waiting is []
+  holder: member or nothing initially nothing
+  renewals: 0..2 initially 0
+  waiting: set of member initially set {}
 
 always
   holder is nothing implies renewals is 0
-  holder is nothing or not waiting has holder
+  holder is nothing or holder not in waiting
 
-sometimes
+can reach
   renewals is 2
 
-whenever waiting is not [] eventually holder is nothing
+whenever waiting is not set {}
+  must reach holder is nothing
 
-action borrow(m is a member)
-  requires holder is nothing
-  requires waiting is [] or waiting has m
+action borrow(m: member)
+  only when holder is nothing
+  only when waiting is set {} or m in waiting
   holder becomes m
-  waiting becomes waiting without m
+  waiting becomes waiting.remove(m)
 
 action renew
-  requires holder is not nothing
-  requires waiting is []
-  requires renewals < 2
+  only when holder is not nothing
+  only when waiting is set {}
+  only when renewals < 2
   renewals becomes renewals + 1
 
 action give_back
-  requires holder is not nothing
+  only when holder is not nothing
   holder becomes nothing
   renewals becomes 0
 
-action reserve(m is a member)
-  requires holder is not nothing
-  requires holder is not m
-  requires not waiting has m
-  waiting becomes waiting with m
+action reserve(m: member)
+  only when holder is not nothing
+  only when holder is not m
+  only when m not in waiting
+  waiting becomes waiting.add(m)
 
 scenario "A reservation blocks renewal"
   borrow(ana)
   renew
   reserve(ben)
-  reject renew
+  expect refusal of renew
   expect renewals is 1
 
 scenario "Only the holder's book can come back"
-  reject give_back
-  reject reserve(ana)
+  expect refusal of give_back
+  expect refusal of reserve(ana)
   borrow(ana)
-  reject borrow(ben)
+  expect refusal of borrow(ben)
   reserve(ben)
-  reject reserve(ben)
+  expect refusal of reserve(ben)
   give_back
   expect holder is nothing
-  reject borrow(ana)
+  expect refusal of borrow(ana)
   borrow(ben)
 ```
 
@@ -327,7 +318,7 @@ ok Library loan: 15 states, 26 transitions, 4 properties, 2 scenarios
 plan: 4 tests, 52 accepted steps, 64 rejected steps (cover: transitions) -> loan.plan.json
 ```
 
-Four tests: your two scenarios, a witness that reaches `sometimes renewals is 2`, and one generated
+Four tests: your two scenarios, a witness that reaches `can reach renewals is 2`, and one generated
 *tour* that covers everything else. You never edit the plan; bindings read it. The
 [plan format](plan-format.md) documents it for anyone writing a binding.
 
@@ -449,7 +440,7 @@ scenario "Replay divergence"
   borrow(ana)
   renew
   reserve(ben)
-  reject renew
+  expect refusal of renew
 ```
 
 The `scenario "Replay divergence"` block is ready to paste into `loan.zin` if you want to keep the
@@ -459,7 +450,7 @@ case. Fix `renew` to refuse while anyone is waiting (`if self.waiting or self.re
 $ pytest -v
 test_loan.py::LoanConformance::test_1_scenario_a_reservation_blocks_renewal PASSED [ 25%]
 test_loan.py::LoanConformance::test_2_scenario_only_the_holder_s_book_can_come_back PASSED [ 50%]
-test_loan.py::LoanConformance::test_3_reaches_sometimes_renewals_is_2 PASSED [ 75%]
+test_loan.py::LoanConformance::test_3_reaches_can_reach_renewals_is_2 PASSED [ 75%]
 test_loan.py::LoanConformance::test_4_tour_1 PASSED                      [100%]
 ```
 
@@ -527,7 +518,7 @@ verify(new URL("./loan.zin", import.meta.url), () => {
 $ node --test loan.test.mjs
   ✔ scenario: A reservation blocks renewal
   ✔ scenario: Only the holder's book can come back
-  ✔ reaches: sometimes renewals is 2
+  ✔ reaches: can reach renewals is 2
   ✔ tour 1
 ✔ Library loan conforms to loan.zin
 ```

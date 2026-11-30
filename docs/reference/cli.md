@@ -163,8 +163,8 @@ Every reachable state was explored: **15 states**, **26 transitions**, 0 termina
 
 - `always holder is nothing implies renewals is 0`
 - `always holder is nothing or not waiting has holder`
-- `sometimes renewals is 2`
-- `whenever waiting is not [] eventually holder is nothing`
+- `can reach renewals is 2`
+- `whenever waiting is not set {}` with an indented `must reach holder is nothing`
 
 ## Conformance plan
 

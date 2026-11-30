@@ -1,7 +1,7 @@
 // Highlights ```zin blocks, which Rouge does not know and renders as plain text.
 (function () {
-  var HEADINGS = /^(system|types|state|initially|always|never|sometimes|eventually|whenever|possible|terminal|when|action|fair|strongly|requires|becomes|scenario|reject|expect|include|explore|interchangeable)$/;
-  var WORDS = /^(is|not|and|or|implies|of|every|some|in|satisfies|number|where|if|then|else|has|with|without|size|length|first|last|rest|plus|minus|times|divided|by|equals|different|less|than|greater|more|least|most|at|from|to)$/;
+  var HEADINGS = /^(system|type|state|initially|always|never|can|must|reach|whenever|may|stop|only|when|action|assume|becomes|goes|scenario|refusal|expect|include|explore|interchangeable|component|share|between|on|define)$/;
+  var WORDS = /^(is|not|and|or|implies|of|every|some|in|satisfies|count|each|where|matches|if|then|else|has|with|without|size|length|first|last|rest|plus|minus|times|divided|by|equals|different|less|than|greater|more|least|most|at|from|to)$/;
   var TYPES = /^(integer|boolean|map|record|set|list|one|a|an)$/;
   var CONSTANTS = /^(true|false|nothing)$/;
   var TOKEN = /(#.*$)|("(?:[^"\\]|\\.)*")|(\b\d+\b)|([A-Za-z_][A-Za-z0-9_]*)|([^A-Za-z0-9_#"]+)/gm;
@@ -26,7 +26,7 @@
       else if (match[3]) out += span("number", match[3]);
       else if (match[4]) {
         var word = match[4];
-        if (previous === "action") out += span("action", word);
+        if (previous === "action" || previous === "on" || previous === "share") out += span("action", word);
         else if (HEADINGS.test(word)) out += span("keyword", word);
         else if (CONSTANTS.test(word)) out += span("constant", word);
         else if (TYPES.test(word)) out += span("type", word);

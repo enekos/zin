@@ -24,7 +24,7 @@ where it can, a suggested fix that `--fix` applies for you.
 $ zin check typo.zin
 spec: typo.zin:7:22: unknown name drat; declare it or use a quoted enum value
   hint: did you mean `draft`?
-    7 |   requires status is draft
+    7 |   only when status is draft
       |                      ^^^^^
   = see: zin explain name.unknown
 ```
@@ -99,10 +99,10 @@ the error suggests that name.
   $ zin check mode.zin
   spec: mode.zin:7:20: unknown name cap; declare it or use a quoted enum value
     hint: did you mean `car`?
-      7 |   requires mode is car
+      7 |   only when mode is car
         |                    ^^^
     hint: did you mean `cat`?
-      7 |   requires mode is cat
+      7 |   only when mode is cat
         |                    ^^^
     = see: zin explain name.unknown
   ```
@@ -210,21 +210,17 @@ even if no reachable state makes it fault:
 
 ```zin
 system "Lease"
-types
-  worker is one of ann, ben
+type worker is one of ann, ben
 state
-  lease is a record with (holder is a worker, left is an integer from 0 to 2) or nothing
-  ticks is an integer from 0 to 2
-initially
-  lease is nothing
-  ticks is 0
-action acquire(w is a worker)
-  requires lease is nothing
+  lease: record(holder: worker, left: 0..2) or nothing initially nothing
+  ticks: 0..2 initially 0
+action acquire(w: worker)
+  only when lease is nothing
   lease becomes {holder: w, left: 2}
   ticks becomes 1
 action tick
-  requires ticks is 1
-  ticks becomes left of lease
+  only when ticks is 1
+  ticks becomes lease.left
   lease becomes nothing
 ```
 
@@ -235,7 +231,7 @@ ok Lease: 4 states, 6 transitions, 0 properties, 0 scenarios
 ```
 
 `tick` is safe only because `ticks` happens to be 1 exactly while there is a
-lease. A change elsewhere can break that. Write the guard (`requires lease is
+lease. A change elsewhere can break that. Write the guard (`only when lease is
 not nothing`) or the default (`left of lease or else 0`). The rules for what
 counts as a guard are in [expressions](expressions.md#guards-the-checker-recognizes).
 
@@ -284,16 +280,13 @@ Exploration stops with an error, never a partial answer:
 system "Big"
 explore at most 50 states
 state
-  a is an integer from 0 to 9
-  b is an integer from 0 to 9
-initially
-  a is 0
-  b is 0
+  a: 0..9 initially 0
+  b: 0..9 initially 0
 action ia
-  requires a < 9
+  only when a < 9
   a becomes a + 1
 action ib
-  requires b < 9
+  only when b < 9
   b becomes b + 1
 ```
 

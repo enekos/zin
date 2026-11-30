@@ -43,7 +43,7 @@ fn audit_gives_a_shortest_distinguishing_example_for_every_survivor() {
     let dropped = report
         .mutants
         .iter()
-        .find(|m| m.description == "action start: drop 'requires not active'")
+        .find(|m| m.description == "action start: drop 'only when not active'")
         .unwrap();
     let witness = dropped.witness.as_ref().unwrap();
     assert_eq!(witness.prefix, ["start"]);

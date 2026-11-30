@@ -275,7 +275,7 @@ fn visit_mutants(spec: &Spec, mut visit: impl FnMut(usize, String, &Spec)) -> Co
         for (position, condition) in action.requires.iter().enumerate() {
             push(
                 condition.line,
-                format!("drop 'requires {}'", condition.source),
+                format!("drop 'only when {}'", condition.source),
                 &|action| {
                     action.requires.remove(position);
                 },
@@ -283,7 +283,7 @@ fn visit_mutants(spec: &Spec, mut visit: impl FnMut(usize, String, &Spec)) -> Co
             for (description, expr) in variants(&condition.expr) {
                 push(
                     condition.line,
-                    format!("in 'requires {}', {description}", condition.source),
+                    format!("in 'only when {}', {description}", condition.source),
                     &|action| {
                         if let Some(condition) = action.requires.get_mut(position) {
                             condition.expr = expr.clone();
