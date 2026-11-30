@@ -99,7 +99,16 @@ impl Walk<'_> {
         match expr {
             Expr::Literal(_) | Expr::Every(_) => {}
             Expr::Name { span, .. } => self.check(expr, *span, facts),
-            Expr::Index { key, span, .. } => {
+            Expr::Map { entries, default } => {
+                for value in entries.iter().map(|(_, v)| v).chain(default.as_deref()) {
+                    self.visit(value, facts);
+                }
+            }
+            Expr::Checked { value, .. } => self.visit(value, facts),
+            Expr::Member {
+                base: key, span, ..
+            }
+            | Expr::Index { key, span, .. } => {
                 self.check(expr, *span, facts);
                 self.visit(key, facts);
             }
@@ -317,6 +326,12 @@ fn mirror(operator: BinaryOperator) -> BinaryOperator {
 
 fn length_of(expr: &Expr) -> Option<String> {
     match expr {
+        Expr::Member {
+            base,
+            name,
+            method: true,
+            ..
+        } if name == "size" => path(base),
         Expr::Index { map, key, .. } if map == "length" => path(key),
         _ => None,
     }
@@ -331,9 +346,12 @@ fn number(expr: &Expr) -> Option<i64> {
 
 /// The text of a path into the state, as reads record their subjects.
 fn path(expr: &Expr) -> Option<String> {
+    if let Expr::Checked { value, .. } = expr {
+        return path(value);
+    }
     matches!(
         expr,
-        Expr::Name { .. } | Expr::Index { .. } | Expr::Subscript { .. }
+        Expr::Name { .. } | Expr::Member { .. } | Expr::Index { .. } | Expr::Subscript { .. }
     )
     .then(|| describe_expr(expr))
 }

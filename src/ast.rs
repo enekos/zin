@@ -434,8 +434,30 @@ impl fmt::Display for Value {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Set,
+    List,
+    Scalar,
+    Variant,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
+    Member {
+        base: Box<Expr>,
+        name: String,
+        span: Span,
+        method: bool,
+    },
+    Checked {
+        shape: Shape,
+        value: Box<Expr>,
+    },
+    Map {
+        entries: Vec<(String, Expr)>,
+        default: Option<Box<Expr>>,
+    },
     Literal(Value),
     Name {
         name: String,
@@ -524,4 +546,32 @@ pub enum BinaryOperator {
     /// `s without x`: `s` except `x`, a value or a set; for a list, every
     /// item equal to `x` removed.
     Without,
+}
+
+impl Expr {
+    /// Direct operands, in source evaluation order.
+    pub(crate) fn children_mut(&mut self) -> Vec<&mut Expr> {
+        match self {
+            Self::Literal(_) | Self::Name { .. } | Self::Every(_) => vec![],
+            Self::Index { key, .. } => vec![key],
+            Self::Member { base, .. } => vec![base],
+            Self::Checked { value, .. } | Self::Unary { value, .. } => vec![value],
+            Self::Subscript { base, key } => vec![base, key],
+            Self::OrElse { value, default } => vec![value, default],
+            Self::Binary { left, right, .. } => vec![left, right],
+            Self::If {
+                condition,
+                then,
+                otherwise,
+            } => vec![condition, then, otherwise],
+            Self::Quantified { body, .. } => vec![body],
+            Self::Record(members) => members.iter_mut().map(|(_, v)| v).collect(),
+            Self::Items(items) => items.iter_mut().collect(),
+            Self::Map { entries, default } => entries
+                .iter_mut()
+                .map(|(_, v)| v)
+                .chain(default.as_deref_mut())
+                .collect(),
+        }
+    }
 }

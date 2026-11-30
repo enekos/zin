@@ -203,6 +203,7 @@ fn foreign_path<'e, 'a>(
                 None
             }
         },
+        Expr::Member { base, .. } => foreign_path(base, foreign, keys),
         Expr::Subscript { base, key } => {
             keys.push(key);
             foreign_path(base, foreign, keys)
@@ -219,6 +220,11 @@ fn foreign_name<'a>(
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         match expr {
+            Expr::Map { entries, default } => {
+                pending.extend(entries.iter().map(|(_, v)| v));
+                pending.extend(default.as_deref());
+            }
+            Expr::Member { base, .. } | Expr::Checked { value: base, .. } => pending.push(base),
             Expr::Literal(_) => {}
             Expr::Name { name, span } => {
                 if let Some(owner) = foreign(name) {

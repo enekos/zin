@@ -129,6 +129,19 @@ fn variants(expr: &Expr) -> Vec<(String, Expr)> {
             }));
             all
         }
+        Expr::Member { .. } | Expr::Map { .. } | Expr::Checked { .. } => {
+            let mut result = Vec::new();
+            for (index, child) in expr.clone().children_mut().into_iter().enumerate() {
+                for (label, replacement) in variants(child) {
+                    let mut changed = expr.clone();
+                    if let Some(slot) = changed.children_mut().into_iter().nth(index) {
+                        *slot = replacement;
+                    }
+                    result.push((label, changed));
+                }
+            }
+            result
+        }
         Expr::Items(items) => items
             .iter()
             .enumerate()

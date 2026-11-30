@@ -1,6 +1,6 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    Field, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Span, Spec, TypeDecl,
+    Field, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Shape, Span, Spec, TypeDecl,
     TypeExpr, UnaryOperator, Value, is_reserved_word,
 };
 use crate::{Error, Result};
@@ -1347,6 +1347,29 @@ fn parse_not(tokens: &mut Tokens) -> Result<Expr> {
 
 fn parse_comparison(tokens: &mut Tokens) -> Result<Expr> {
     let left = parse_combination(tokens)?;
+    let negated = tokens.peek_word(0) == Some("not") && tokens.peek_word(1) == Some("in");
+    if negated {
+        tokens.index += 1;
+    }
+    if tokens.eat_word("in") {
+        let membership = binary(BinaryOperator::Has, parse_combination(tokens)?, left);
+        return Ok(if negated {
+            Expr::Unary {
+                operator: UnaryOperator::Not,
+                value: Box::new(membership),
+            }
+        } else {
+            membership
+        });
+    }
+    if tokens.eat_word("matches") {
+        let (case, _) = tokens.take_name()?;
+        return Ok(binary(
+            BinaryOperator::Equal,
+            checked(Shape::Variant, left),
+            Expr::Literal(Value::Symbol(case)),
+        ));
+    }
     let operator =
         if tokens.eat(&Token::Equal) || tokens.eat(&Token::EqualEqual) || tokens.eat_word("equals")
         {
@@ -1480,6 +1503,19 @@ fn parse_unary(tokens: &mut Tokens) -> Result<Expr> {
 }
 
 fn parse_primary(tokens: &mut Tokens) -> Result<Expr> {
+    let base = parse_atom(tokens)?;
+    parse_subscripts(tokens, base)
+}
+
+fn parse_atom(tokens: &mut Tokens) -> Result<Expr> {
+    if tokens.peek_word(0) == Some("count")
+        && tokens.values.get(tokens.index + 1) == Some(&Token::LeftParen)
+    {
+        tokens.index += 2;
+        let expr = parse_quantified(tokens, Quantifier::Count, "where")?;
+        tokens.expect(&Token::RightParen)?;
+        return Ok(expr);
+    }
     if tokens.peek_word(0) == Some("number")
         && tokens.peek_word(1) == Some("of")
         && tokens.peek_word(2).is_some()
@@ -1497,6 +1533,10 @@ fn parse_primary(tokens: &mut Tokens) -> Result<Expr> {
             "true" => Ok(Expr::Literal(Value::Boolean(true))),
             "false" => Ok(Expr::Literal(Value::Boolean(false))),
             "nothing" => Ok(Expr::Literal(Value::Nothing)),
+            "map" if tokens.eat(&Token::LeftBrace) => parse_map(tokens),
+            "set" if tokens.eat(&Token::LeftBrace) => {
+                Ok(checked(Shape::Set, parse_items(tokens, Token::RightBrace)?))
+            }
             "if" => {
                 let condition = parse_expression(tokens)?;
                 tokens.expect_word("then")?;
@@ -1525,20 +1565,7 @@ fn parse_primary(tokens: &mut Tokens) -> Result<Expr> {
             parse_subscripts(tokens, expression)
         }
         Some(Token::LeftBrace) => parse_record(tokens),
-        Some(Token::LeftBracket) => {
-            let mut items = Vec::new();
-            if !tokens.eat(&Token::RightBracket) {
-                loop {
-                    items.push(parse_expression(tokens)?);
-                    if tokens.eat(&Token::Comma) {
-                        continue;
-                    }
-                    tokens.expect(&Token::RightBracket)?;
-                    break;
-                }
-            }
-            Ok(Expr::Items(items))
-        }
+        Some(Token::LeftBracket) => parse_items(tokens, Token::RightBracket),
         _ => Err(tokens.previous_error("expected a value, name, or parenthesized expression")),
     }
 }
@@ -1547,15 +1574,7 @@ fn parse_primary(tokens: &mut Tokens) -> Result<Expr> {
 /// <type>`, or `name of <target>`, which may itself be a path.
 fn parse_target(tokens: &mut Tokens) -> Result<Expr> {
     let (name, span) = tokens.take_word()?;
-    let place = if tokens.eat(&Token::LeftBracket) {
-        let key = parse_expression(tokens)?;
-        tokens.expect(&Token::RightBracket)?;
-        Expr::Index {
-            map: name,
-            key: Box::new(key),
-            span,
-        }
-    } else if tokens.eat_word("of") {
+    let place = if tokens.eat_word("of") {
         let key = if tokens.eat_word("every") {
             Expr::Every(tokens.take_word()?.0)
         } else if matches!(tokens.peek(), Some(Token::Word(word)) if !is_reserved_word(word)) {
@@ -1574,14 +1593,118 @@ fn parse_target(tokens: &mut Tokens) -> Result<Expr> {
     parse_subscripts(tokens, place)
 }
 
+fn parse_items(tokens: &mut Tokens, end: Token) -> Result<Expr> {
+    let mut items = Vec::new();
+    if !tokens.eat(&end) {
+        loop {
+            items.push(parse_expression(tokens)?);
+            if !tokens.eat(&Token::Comma) {
+                break;
+            }
+        }
+        tokens.expect(&end)?;
+    }
+    Ok(Expr::Items(items))
+}
+
+fn parse_map(tokens: &mut Tokens) -> Result<Expr> {
+    let mut entries = Vec::new();
+    let mut default = None;
+    loop {
+        if tokens.eat_word("each") {
+            tokens.expect(&Token::Colon)?;
+            if default
+                .replace(Box::new(parse_expression(tokens)?))
+                .is_some()
+            {
+                return Err(tokens.previous_error("duplicate map default"));
+            }
+        } else {
+            let key = tokens.take_literal()?.to_string();
+            if entries.iter().any(|(name, _)| name == &key) {
+                return Err(tokens.previous_error(format!("duplicate map key {key}")));
+            }
+            tokens.expect(&Token::Colon)?;
+            entries.push((key, parse_expression(tokens)?));
+        }
+        if !tokens.eat(&Token::Comma) {
+            break;
+        }
+    }
+    tokens.expect(&Token::RightBrace)?;
+    Ok(Expr::Map { entries, default })
+}
+
+fn checked(shape: Shape, value: Expr) -> Expr {
+    Expr::Checked {
+        shape,
+        value: Box::new(value),
+    }
+}
+
 fn parse_subscripts(tokens: &mut Tokens, mut base: Expr) -> Result<Expr> {
-    while tokens.eat(&Token::LeftBracket) {
-        let key = parse_expression(tokens)?;
-        tokens.expect(&Token::RightBracket)?;
-        base = Expr::Subscript {
-            base: Box::new(base),
-            key: Box::new(key),
-        };
+    let mut depth = 0;
+    loop {
+        if tokens.eat(&Token::LeftBracket) {
+            let key = if tokens.eat_word("each") {
+                Expr::Every(String::new())
+            } else {
+                parse_expression(tokens)?
+            };
+            tokens.expect(&Token::RightBracket)?;
+            base = Expr::Subscript {
+                base: Box::new(base),
+                key: Box::new(key),
+            };
+        } else if tokens.eat(&Token::Dot) {
+            let (name, span) = tokens.take_word()?;
+            let method = tokens.eat(&Token::LeftParen);
+            if method && !tokens.eat(&Token::RightParen) {
+                let arg = parse_expression(tokens)?;
+                tokens.expect(&Token::RightParen)?;
+                let (shape, op, argument) = match name.as_str() {
+                    "append" => (Shape::List, BinaryOperator::With, arg),
+                    "remove_all" => (Shape::List, BinaryOperator::Without, arg),
+                    "add" => (
+                        Shape::Set,
+                        BinaryOperator::With,
+                        checked(Shape::Scalar, arg),
+                    ),
+                    "remove" => (
+                        Shape::Set,
+                        BinaryOperator::Without,
+                        checked(Shape::Scalar, arg),
+                    ),
+                    "union" => (Shape::Set, BinaryOperator::With, checked(Shape::Set, arg)),
+                    "difference" => (
+                        Shape::Set,
+                        BinaryOperator::Without,
+                        checked(Shape::Set, arg),
+                    ),
+                    _ => {
+                        return Err(Error::at(
+                            span.line,
+                            format!("unknown one-argument method {name}"),
+                        )
+                        .spanned(span));
+                    }
+                };
+                base = binary(op, checked(shape, base), argument);
+            } else {
+                base = Expr::Member {
+                    base: Box::new(base),
+                    name,
+                    span,
+                    method,
+                };
+            }
+        } else {
+            break;
+        }
+        depth += 1;
+        if depth > MAX_NESTING {
+            return Err(tokens.error("path is too deeply nested"));
+        }
     }
     Ok(base)
 }
@@ -1606,17 +1729,25 @@ fn parse_record(tokens: &mut Tokens) -> Result<Expr> {
 }
 
 fn parse_name(tokens: &mut Tokens, name: String, span: Span) -> Result<Expr> {
-    if tokens.eat(&Token::LeftBracket) {
-        let key = parse_expression(tokens)?;
-        tokens.expect(&Token::RightBracket)?;
-        return parse_subscripts(
-            tokens,
-            Expr::Index {
-                map: name,
-                key: Box::new(key),
-                span,
-            },
-        );
+    if tokens.eat(&Token::LeftParen) {
+        let mut members = Vec::new();
+        loop {
+            let (member, _) = tokens.take_word()?;
+            if members.iter().any(|(name, _)| name == &member) {
+                return Err(tokens.previous_error("duplicate payload member"));
+            }
+            tokens.expect(&Token::Colon)?;
+            members.push((member, parse_expression(tokens)?));
+            if !tokens.eat(&Token::Comma) {
+                break;
+            }
+        }
+        tokens.expect(&Token::RightParen)?;
+        return Ok(binary(
+            BinaryOperator::With,
+            Expr::Name { name, span },
+            Expr::Record(members),
+        ));
     }
     if tokens.eat_word("of") {
         let key = tokens.nested(parse_primary)?;

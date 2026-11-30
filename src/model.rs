@@ -1474,7 +1474,9 @@ fn unwrap(ir: Ir, ty: Ty, message: &str) -> (Ir, Ty) {
 /// The name that starts the read `expr`, if it is one.
 fn read_span(expr: &Expr) -> Option<Span> {
     match expr {
-        Expr::Name { span, .. } | Expr::Index { span, .. } => Some(*span),
+        Expr::Name { span, .. } | Expr::Index { span, .. } | Expr::Member { span, .. } => {
+            Some(*span)
+        }
         Expr::Subscript { base, .. } => read_span(base),
         _ => None,
     }
@@ -1502,6 +1504,14 @@ fn can_be_absent(ir: &Ir) -> bool {
 pub(crate) fn describe_expr(expr: &Expr) -> String {
     match expr {
         Expr::Name { name, .. } => name.clone(),
+        Expr::Member {
+            base, name, method, ..
+        } => format!(
+            "{}.{name}{}",
+            describe_expr(base),
+            if *method { "()" } else { "" }
+        ),
+        Expr::Checked { value, .. } => describe_expr(value),
         Expr::Index { map, key, .. } => format!("{map} of {}", describe_expr(key)),
         Expr::Subscript { base, key } => format!("{}[{}]", describe_expr(base), describe_expr(key)),
         Expr::Literal(value) => value.source(),
@@ -1588,7 +1598,11 @@ fn tuple(mut parts: Vec<Ir>) -> Ir {
 fn record_literal(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Record(_) | Expr::Items(_) | Expr::Literal(Value::Nothing)
+        Expr::Record(_)
+            | Expr::Map { .. }
+            | Expr::Checked { .. }
+            | Expr::Items(_)
+            | Expr::Literal(Value::Nothing)
     )
 }
 
@@ -2570,9 +2584,24 @@ impl<'a> Compiler<'a> {
             Expr::Name { name, span } => self
                 .name(name, line)
                 .map_err(|e| self.suggest_name(e, name, want).within(*span)),
+            Expr::Member {
+                base,
+                name,
+                span,
+                method,
+            } => {
+                let saved = self.reading.replace(*span);
+                let result = self
+                    .access(name, base, line, Some(*method))
+                    .map_err(|e| e.within(*span));
+                self.reading = saved;
+                result
+            }
             Expr::Index { map, key, span } => {
                 let saved = self.reading.replace(*span);
-                let operand = self.of(map, key, line).map_err(|e| e.within(*span));
+                let operand = self
+                    .access(map, key, line, None)
+                    .map_err(|e| e.within(*span));
                 self.reading = saved;
                 operand
             }
@@ -2624,9 +2653,35 @@ impl<'a> Compiler<'a> {
                 };
                 self.construct(&tag, members, want, line)
             }
-            Expr::Name { .. } | Expr::Index { .. } | Expr::Subscript { .. } => {
-                self.expr_as(expr, want, line)
+            Expr::Map { entries, default } => {
+                let Some(Ty::Map { keys, value }) = want else {
+                    return Err(Error::at(line, "a map literal needs a map type"));
+                };
+                self.map_literal(entries, default.as_deref(), keys, value, line)
             }
+            Expr::Checked { shape, value } => {
+                use crate::ast::Shape;
+                let want = if *shape == Shape::Scalar { None } else { want };
+                let (ir, ty) = self.expr_as(value, want, line)?;
+                if !matches!(
+                    (shape, &ty),
+                    (Shape::Set, Ty::Set(_))
+                        | (Shape::List, Ty::List { .. })
+                        | (Shape::Variant, Ty::Variant(_))
+                        | (Shape::Scalar, Ty::Int | Ty::Bool | Ty::Enum(_))
+                ) {
+                    return Err(Error::at(
+                        line,
+                        format!("expected {shape:?}, found {}", ty.noun()),
+                    )
+                    .coded(Code::TypeMismatch));
+                }
+                Ok((ir, ty))
+            }
+            Expr::Name { .. }
+            | Expr::Member { .. }
+            | Expr::Index { .. }
+            | Expr::Subscript { .. } => self.expr_as(expr, want, line),
             Expr::Every(domain) => Err(Error::at(
                 line,
                 format!("'every {domain}' names all keys at once, so it can only be assigned to"),
@@ -2722,7 +2777,7 @@ impl<'a> Compiler<'a> {
         line: usize,
     ) -> Result<(Ir, Ty)> {
         if let Some(Ty::Map { keys, value }) = want {
-            return self.map_literal(members, keys, value, line);
+            return self.map_literal(members, None, keys, value, line);
         }
         let order: Vec<(String, Option<Ty>)> = match want {
             Some(Ty::Record(wanted)) => {
@@ -2769,6 +2824,7 @@ impl<'a> Compiler<'a> {
     fn map_literal(
         &mut self,
         members: &[(String, Expr)],
+        default: Option<&Expr>,
         keys: &Domain,
         value: &Ty,
         line: usize,
@@ -2783,11 +2839,16 @@ impl<'a> Compiler<'a> {
                 .coded(Code::NameUnknown)
                 .suggest_closest(extra, names.iter().map(String::as_str)));
         }
-        self.check_symmetric_map_literal(members, keys, line)?;
+        self.check_symmetric_map_literal(members, default, keys, line)?;
         let mut entries = Vec::with_capacity(names.len());
         let mut joined = value.clone();
         for name in names {
-            let Some((_, entry)) = members.iter().find(|(member, _)| *member == name) else {
+            let Some(entry) = members
+                .iter()
+                .find(|(member, _)| *member == name)
+                .map(|(_, entry)| entry)
+                .or(default)
+            else {
                 return Err(Error::at(
                     line,
                     format!("this map needs a value for every key, and {name} has none"),
@@ -2818,6 +2879,7 @@ impl<'a> Compiler<'a> {
     fn check_symmetric_map_literal(
         &self,
         members: &[(String, Expr)],
+        default: Option<&Expr>,
         keys: &Domain,
         line: usize,
     ) -> Result<()> {
@@ -2827,7 +2889,7 @@ impl<'a> Compiler<'a> {
         let Some(kind) = ids.iter().find_map(|id| self.unnamed.get(id)) else {
             return Ok(());
         };
-        let mut entries = members.iter().map(|(_, entry)| entry);
+        let mut entries = members.iter().map(|(_, entry)| entry).chain(default);
         let first = entries.next();
         if entries.all(|entry| Some(entry) == first) {
             return Ok(());
@@ -2943,7 +3005,14 @@ impl<'a> Compiler<'a> {
     /// `name of key`: the member `name` of the record `key`, or else the
     /// entry `key` of the map field `name`. A record that may be nothing is
     /// read first; reading a member of nothing is a fault.
-    fn of(&mut self, name: &str, key: &Expr, line: usize) -> Result<Operand> {
+    // None supports the original overloaded access while the corpus is migrated.
+    fn access(
+        &mut self,
+        name: &str,
+        key: &Expr,
+        line: usize,
+        method: Option<bool>,
+    ) -> Result<Operand> {
         if !matches!(key, Expr::Every(_)) {
             let base = match self.operand(key, None, line) {
                 Ok(Operand::Place(place)) if matches!(place.kind, FieldType::Optional(_)) => self
@@ -2972,13 +3041,27 @@ impl<'a> Compiler<'a> {
                 &base
             {
                 let what = describe_expr(key);
-                if let Some(result) = collection_property(name, ir, ty, &what, line) {
+                if method != Some(false)
+                    && let Some(result) = collection_property(
+                        if method == Some(true) && name == "size" && matches!(ty, Ty::List { .. }) {
+                            "length"
+                        } else {
+                            name
+                        },
+                        ir,
+                        ty,
+                        &what,
+                        line,
+                    )
+                {
                     if result.is_ok() && matches!(name, "first" | "last" | "rest") {
                         self.partial(&what, Absence::Empty);
                     }
                     return result.map(|(ir, ty)| Operand::Value(ir, ty));
                 }
-                if let Some(result) = self.case_member(name, ir, ty, &what, line) {
+                if method != Some(true)
+                    && let Some(result) = self.case_member(name, ir, ty, &what, line)
+                {
                     if result.is_ok()
                         && let Some(absence) = self.missing_member(name, ty)
                     {
@@ -2986,6 +3069,9 @@ impl<'a> Compiler<'a> {
                     }
                     return result.map(|(ir, ty)| Operand::Value(ir, ty));
                 }
+            }
+            if method == Some(true) {
+                return Err(Error::at(line, format!("unknown collection method {name}")));
             }
             match base {
                 Ok(Operand::Place(place)) if place.kind.member(name).is_some() => {
@@ -2998,7 +3084,7 @@ impl<'a> Compiler<'a> {
                     let slice = parts(ir).into_iter().skip(offset).take(width).collect();
                     return Ok(Operand::Value(tuple(slice), member));
                 }
-                Ok(Operand::Place(place)) if self.field(name).is_none() => {
+                Ok(Operand::Place(place)) if method.is_some() || self.field(name).is_none() => {
                     let error = match &place.kind {
                         FieldType::Record(members) => {
                             Error::at(line, format!("{} has no member {name}", place.label))
@@ -3009,7 +3095,10 @@ impl<'a> Compiler<'a> {
                     };
                     return Err(error.coded(Code::NameUnknown));
                 }
-                Err(error) if self.field(name).is_none() => return Err(error),
+                Err(error) if method.is_some() || self.field(name).is_none() => return Err(error),
+                _ if method.is_some() => {
+                    return Err(Error::at(line, format!("no member named {name}")));
+                }
                 _ => {}
             }
         }
@@ -3037,7 +3126,7 @@ impl<'a> Compiler<'a> {
             ..place.clone()
         };
         if let Expr::Every(named) = key {
-            if named != key_type {
+            if !named.is_empty() && named != key_type {
                 return Err(Error::at(
                     line,
                     format!("{} is keyed by {key_type}, not {named}", place.label),
