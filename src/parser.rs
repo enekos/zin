@@ -24,6 +24,8 @@ enum Token {
     LeftBrace,
     RightBrace,
     Colon,
+    Dot,
+    Range,
     Comma,
     Plus,
     Minus,
@@ -56,9 +58,13 @@ impl Line {
             .checked_sub(self.content.as_ptr().addr())
             .and_then(|offset| self.content.get(..offset))
             .map_or(0, |before| before.chars().count());
+        let before = self.content.chars().take(offset).collect::<String>();
+        let breaks = before.bytes().filter(|b| *b == b'\n').count();
         At {
-            line: self.number,
-            column: self.column + offset,
+            line: self.number + breaks,
+            column: before
+                .rsplit_once('\n')
+                .map_or(self.column + offset, |(_, tail)| 1 + tail.chars().count()),
         }
     }
 }
@@ -84,6 +90,8 @@ impl At {
 enum Section {
     None,
     Types,
+    Record(usize),
+    Cases(usize),
     State,
     Initially,
     Properties(PropertyKind),
@@ -154,14 +162,53 @@ fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
     let mut section = Section::None;
     let mut seen = Seen::default();
 
+    let mut last_field_indent = None;
     for line in lines {
         if line.indent == 0 {
+            last_field_indent = None;
             section = parse_top_level(&mut spec, &line, &mut seen)?;
             continue;
+        }
+        if matches!(section, Section::State) {
+            if let Some(value) = after_keyword(&line.content, "initially") {
+                if !last_field_indent.is_some_and(|indent| line.indent > indent) {
+                    return Err(Error::at(
+                        line.number,
+                        "indent the initializer beneath its field",
+                    ));
+                }
+                let field = spec
+                    .state
+                    .last()
+                    .ok_or_else(|| Error::at(line.number, "missing field"))?;
+                spec.initially.push(initial_value(field, value, &line)?);
+                last_field_indent = None;
+                continue;
+            }
+            last_field_indent = Some(line.indent);
         }
         parse_block_line(&mut spec, section, &line)?;
     }
 
+    for declaration in &mut spec.types {
+        match &declaration.kind {
+            TypeExpr::Record(fields) if fields.is_empty() => {
+                return Err(Error::at(declaration.line, "a record needs fields"));
+            }
+            TypeExpr::Variant(cases) if cases.is_empty() => {
+                return Err(Error::at(
+                    declaration.line,
+                    "one of needs at least one case",
+                ));
+            }
+            TypeExpr::Variant(cases) if cases.iter().all(|(_, fields)| fields.is_empty()) => {
+                declaration.kind = TypeExpr::Enum {
+                    values: cases.iter().map(|(case, _)| case.clone()).collect(),
+                };
+            }
+            _ => {}
+        }
+    }
     if !seen.system {
         return Err(Error::new("a specification must start with system \"...\""));
     }
@@ -175,7 +222,7 @@ fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
     if !seen.state || spec.state.is_empty() {
         return Err(fail("declare at least one field in a state block"));
     }
-    if !seen.initially {
+    if !seen.initially && spec.initially.is_empty() {
         return Err(fail("declare an initially block"));
     }
     Ok(spec)
@@ -198,7 +245,36 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
                 span: field.span,
             });
         }
-        Section::State => spec.state.push(parse_field(content, line.at(content))?),
+        Section::Record(index) => {
+            let field = parse_field(content, line.at(content))?;
+            if let TypeExpr::Record(fields) = &mut spec.types[index].kind {
+                if fields.iter().any(|member| member.name == field.name) {
+                    return Err(Error::at(
+                        line.number,
+                        format!("duplicate record member {}", field.name),
+                    ));
+                }
+                fields.push(field);
+            }
+        }
+        Section::Cases(index) => {
+            let declaration = &mut spec.types[index];
+            let mut tokens = Tokens::new(content, line.at(content))?;
+            let case = tokens.take_case(&declaration.name)?;
+            tokens.finish()?;
+            if let TypeExpr::Variant(cases) = &mut declaration.kind {
+                cases.push(case);
+            }
+        }
+        Section::State => {
+            let (declaration, initializer) = split_at_word(content, "initially")
+                .map_or((content, None), |(field, value)| (field, Some(value)));
+            let field = parse_field(declaration, line.at(declaration))?;
+            if let Some(value) = initializer {
+                spec.initially.push(initial_value(&field, value, line)?);
+            }
+            spec.state.push(field);
+        }
         Section::Initially => {
             spec.initially
                 .push(parse_assignment(content, "is", line.at(content))?);
@@ -257,6 +333,23 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
     Ok(())
 }
 
+fn initial_value(field: &Field, source: &str, line: &Line) -> Result<Assignment> {
+    let mut tokens = Tokens::new(source, line.at(source))?;
+    let value = parse_expression(&mut tokens)?;
+    tokens.finish()?;
+    Ok(Assignment {
+        place: Expr::Name {
+            name: field.name.clone(),
+            span: field.span,
+        },
+        value,
+        source: line.content.clone(),
+        line: line.number,
+        target: field.span,
+        params: None,
+    })
+}
+
 fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Section> {
     let content = line.content.as_str();
     if let Some(rest) = after_keyword(content, "system") {
@@ -278,6 +371,33 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
             line.number,
             "the first declaration must be system \"...\"",
         ));
+    }
+    let interchangeable = after_keyword(content, "interchangeable type");
+    if let Some(rest) = interchangeable.or_else(|| after_keyword(content, "type")) {
+        let (name, body) = split_at_word(rest, "is")
+            .ok_or_else(|| Error::at(line.number, "expected 'type Name is ...'"))?;
+        let mut names = Tokens::new(name, line.at(name))?;
+        let (name, span) = names.take_word()?;
+        names.finish()?;
+        let index = spec.types.len();
+        let (kind, section) = match body {
+            "a record" => (TypeExpr::Record(Vec::new()), Section::Record(index)),
+            "one of" => (TypeExpr::Variant(Vec::new()), Section::Cases(index)),
+            _ => {
+                let mut tokens = Tokens::new(body, line.at(body))?;
+                let kind = tokens.take_type(&name, false)?;
+                tokens.finish()?;
+                (kind, Section::None)
+            }
+        };
+        spec.types.push(TypeDecl {
+            name,
+            kind,
+            interchangeable: interchangeable.is_some(),
+            line: line.number,
+            span,
+        });
+        return Ok(section);
     }
     match content {
         "types" => return Ok(Section::Types),
@@ -414,7 +534,8 @@ fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Sec
 }
 
 fn logical_lines(source: &str) -> Result<Vec<Line>> {
-    let mut result = Vec::new();
+    let mut result: Vec<Line> = Vec::new();
+    let mut delimiters = 0_i32;
     for (index, raw) in source.lines().enumerate() {
         let number = index + 1;
         let mut indent = 0;
@@ -426,6 +547,28 @@ fn logical_lines(source: &str) -> Result<Vec<Line>> {
             }
         }
         let content = strip_comment(raw).trim();
+        let continuing = delimiters > 0;
+        let mut quoted = false;
+        let mut escaped = false;
+        for ch in content.chars() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                '(' | '[' | '{' if !quoted => delimiters += 1,
+                ')' | ']' | '}' if !quoted => delimiters -= 1,
+                _ => {}
+            }
+        }
+        delimiters = delimiters.max(0);
+        if continuing && let Some(line) = result.last_mut() {
+            line.content.push('\n');
+            line.content.push_str(strip_comment(raw).trim_end());
+            continue;
+        }
         if content.is_empty() {
             continue;
         }
@@ -818,7 +961,9 @@ impl Tokens {
                 "{name} is reserved for expressions; choose another name"
             )));
         }
-        self.expect_word("is")?;
+        if !self.eat(&Token::Colon) {
+            self.expect_word("is")?;
+        }
         let kind = self.take_type(&name, parameter_list)?;
         Ok(Field {
             name,
@@ -840,6 +985,15 @@ impl Tokens {
     fn take_plain_type(&mut self, name: &str, parameter_list: bool) -> Result<TypeExpr> {
         if !self.eat_word("a") {
             self.eat_word("an");
+        }
+        if matches!(self.peek(), Some(Token::Integer(_) | Token::Minus)) {
+            let min = self.take_signed_integer()?;
+            self.expect(&Token::Range)?;
+            let max = self.take_signed_integer()?;
+            if min > max {
+                return Err(self.previous_error(format!("{name} has an empty range")));
+            }
+            return Ok(TypeExpr::Integer { min, max });
         }
         if self.eat_word("integer") {
             self.expect_word("from")?;
@@ -951,6 +1105,9 @@ impl Tokens {
     /// An enumeration value, with `with (members)` when it carries data.
     fn take_case(&mut self, name: &str) -> Result<(String, Vec<Field>)> {
         let (case, _) = self.take_name()?;
+        if self.peek() == Some(&Token::LeftParen) {
+            return Ok((case, self.take_members(name)?));
+        }
         if self.peek_word(0) == Some("with")
             && self.values.get(self.index + 1) == Some(&Token::LeftParen)
         {
@@ -963,7 +1120,8 @@ impl Tokens {
     fn parameter_boundary(&self) -> bool {
         self.peek() == Some(&Token::Comma)
             && self.peek_word(1).is_some()
-            && self.peek_word(2) == Some("is")
+            && (self.peek_word(2) == Some("is")
+                || self.values.get(self.index + 2) == Some(&Token::Colon))
     }
 
     fn finish(&self) -> Result<()> {
@@ -1008,6 +1166,8 @@ fn token_name(token: &Token) -> String {
         Token::RightBracket => "]",
         Token::LeftBrace => "{",
         Token::RightBrace => "}",
+        Token::Dot => ".",
+        Token::Range => "..",
         Token::Colon => ":",
         Token::Comma => ",",
         Token::Plus => "+",
@@ -1030,10 +1190,21 @@ fn lex(source: &str, at: At) -> Result<(Vec<Token>, Vec<Span>)> {
     let mut tokens = Vec::new();
     let mut spans = Vec::new();
     let mut index = 0;
-    let span = |start: usize, width: usize| Span {
-        line: at.line,
-        column: at.column + start,
-        end_column: at.column + start + width,
+    let mut starts = vec![0];
+    starts.extend(
+        characters
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (*c == '\n').then_some(i + 1)),
+    );
+    let span = |start: usize, width: usize| {
+        let row = starts.partition_point(|offset| *offset <= start) - 1;
+        let column = start - starts[row] + if row == 0 { at.column } else { 1 };
+        Span {
+            line: at.line + row,
+            column,
+            end_column: column + width,
+        }
     };
     let fail = |start: usize, width: usize, message: String| {
         Error::at(at.line, message).spanned(span(start, width))
@@ -1051,6 +1222,8 @@ fn lex(source: &str, at: At) -> Result<(Vec<Token>, Vec<Span>)> {
             ']' => (Token::RightBracket, 1),
             '{' => (Token::LeftBrace, 1),
             '}' => (Token::RightBrace, 1),
+            '.' if characters.get(index + 1) == Some(&'.') => (Token::Range, 2),
+            '.' => (Token::Dot, 1),
             ':' => (Token::Colon, 1),
             ',' => (Token::Comma, 1),
             '+' => (Token::Plus, 1),
