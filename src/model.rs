@@ -1615,6 +1615,8 @@ struct Compiler<'a> {
     field_ids: HashMap<String, usize>,
     slots: Vec<Slot>,
     scope: Vec<(String, Ty)>,
+    expanding: Vec<String>,
+    definition_budget: usize,
     /// Every enumeration with members, for building one from a case name.
     variants: Vec<Ty>,
     /// Quantifier variables that stand for a list item: the local holding
@@ -1642,6 +1644,8 @@ impl<'a> Compiler<'a> {
             field_ids: HashMap::new(),
             slots: Vec::new(),
             scope: Vec::new(),
+            expanding: Vec::new(),
+            definition_budget: 100_000,
             views: Vec::new(),
             variants: Vec::new(),
             locals: 0,
@@ -1663,6 +1667,15 @@ impl<'a> Compiler<'a> {
         for field in &spec.state {
             self.declare_field(&field.name, &field.kind, field.line)
                 .map_err(|e| e.within(field.span))?;
+        }
+        for (name, condition) in &spec.definitions {
+            if self.field_ids.contains_key(name) || self.symbol_ids.contains_key(name) {
+                return Err(Error::at(
+                    condition.line,
+                    format!("definition {name} conflicts with a field or enum case"),
+                ));
+            }
+            self.condition(condition)?;
         }
         let mut signatures = Vec::new();
         for action in &spec.actions {
@@ -1729,6 +1742,8 @@ impl<'a> Compiler<'a> {
             field_ids: self.field_ids,
             slots: Vec::new(),
             scope: Vec::new(),
+            expanding: Vec::new(),
+            definition_budget: 100_000,
             views: Vec::new(),
             variants: self.variants,
             locals: model.locals,
@@ -2911,6 +2926,29 @@ impl<'a> Compiler<'a> {
             }
             let ty = self.scope.get(local).map_or(Ty::Int, |(_, ty)| ty.clone());
             return Ok(Operand::Value(Ir::Local(local), ty));
+        }
+        if let Some(definition) = self.spec.definitions.get(name) {
+            if self.expanding.iter().any(|n| n == name) {
+                return Err(Error::at(line, format!("recursive definition {name}")));
+            }
+            if self.expanding.len() >= 64 || self.definition_budget == 0 {
+                return Err(Error::at(line, "definition expansion limit exceeded"));
+            }
+            self.definition_budget -= 1;
+            self.expanding.push(name.to_owned());
+            // Keep slot numbers for outer locals, but hide their names in this lexical scope.
+            let names: Vec<_> = self
+                .scope
+                .iter_mut()
+                .map(|(n, _)| std::mem::take(n))
+                .collect();
+            let result = self.expr(&definition.expr, definition.line);
+            for ((n, _), saved) in self.scope.iter_mut().zip(names) {
+                *n = saved;
+            }
+            self.expanding.pop();
+            let (ir, ty) = result?;
+            return Ok(Operand::Value(ir, ty));
         }
         if let Some(place) = self.field(name) {
             return Ok(Operand::Place(place));

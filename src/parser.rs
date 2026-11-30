@@ -95,6 +95,7 @@ enum Section {
     State,
     Initially,
     Properties(PropertyKind),
+    Response(usize),
     Action(usize),
     Scenario(usize),
 }
@@ -163,8 +164,16 @@ fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
     let mut seen = Seen::default();
 
     let mut last_field_indent = None;
+    let mut completed_response = false;
     for line in lines {
         if line.indent == 0 {
+            if matches!(section, Section::Response(_)) && !completed_response {
+                return Err(Error::at(
+                    line.number,
+                    "whenever needs an indented must reach",
+                ));
+            }
+            completed_response = false;
             last_field_indent = None;
             section = parse_top_level(&mut spec, &line, &mut seen)?;
             continue;
@@ -187,9 +196,21 @@ fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
             }
             last_field_indent = Some(line.indent);
         }
+        if matches!(section, Section::Response(_)) {
+            if completed_response {
+                return Err(Error::at(
+                    line.number,
+                    "whenever takes one must reach clause",
+                ));
+            }
+            completed_response = true;
+        }
         parse_block_line(&mut spec, section, &line)?;
     }
 
+    if matches!(section, Section::Response(_)) && !completed_response {
+        return Err(Error::new("whenever needs an indented must reach"));
+    }
     for declaration in &mut spec.types {
         match &declaration.kind {
             TypeExpr::Record(fields) if fields.is_empty() => {
@@ -279,6 +300,11 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
             spec.initially
                 .push(parse_assignment(content, "is", line.at(content))?);
         }
+        Section::Response(index) => {
+            let condition = after_keyword(content, "must reach")
+                .ok_or_else(|| Error::at(line.number, "expected must reach after whenever"))?;
+            spec.properties[index].condition = parse_condition(condition, line.at(condition))?;
+        }
         Section::Properties(kind) => spec.properties.push(Property {
             kind,
             premise: None,
@@ -290,7 +316,23 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
                 .actions
                 .get_mut(index)
                 .ok_or_else(|| Error::at(line.number, "missing action"))?;
-            if let Some(source) = after_keyword(content, "requires") {
+            if let Some(promise) = after_keyword(content, "assume") {
+                if action.fairness != Fairness::Unfair {
+                    return Err(Error::at(line.number, "duplicate fairness assumption"));
+                }
+                action.fairness = match promise {
+                    "each call eventually runs if it stays enabled" => Fairness::Weak,
+                    "each call eventually runs if enabled infinitely often" => Fairness::Strong,
+                    _ => {
+                        return Err(Error::at(
+                            line.number,
+                            "unknown per-call fairness assumption",
+                        ));
+                    }
+                };
+            } else if let Some(source) =
+                after_keyword(content, "only when").or_else(|| after_keyword(content, "requires"))
+            {
                 if source.is_empty() {
                     return Err(Error::at(line.number, "requires needs a condition"));
                 }
@@ -298,6 +340,33 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
                     .requires
                     .push(parse_condition(source, line.at(source))?);
             } else {
+                if let Some((place, transition)) = split_at_word(content, "goes from") {
+                    let (old, new) = split_at_word(transition, "to").ok_or_else(|| {
+                        Error::at(line.number, "expected goes from <value> to <value>")
+                    })?;
+                    let mut target = Tokens::new(place, line.at(place))?;
+                    let span = target.span(0);
+                    let place = parse_target(&mut target)?;
+                    target.finish()?;
+                    let before = parse_condition(old, line.at(old))?;
+                    let after = parse_condition(new, line.at(new))?;
+                    action.requires.push(Condition {
+                        expr: binary(BinaryOperator::Equal, place.clone(), before.expr),
+                        source: content.to_owned(),
+                        line: line.number,
+                        span,
+                        params: None,
+                    });
+                    action.assignments.push(Assignment {
+                        place,
+                        value: after.expr,
+                        line: line.number,
+                        source: content.to_owned(),
+                        target: span,
+                        params: None,
+                    });
+                    return Ok(());
+                }
                 action
                     .assignments
                     .push(parse_assignment(content, "becomes", line.at(content))?);
@@ -308,7 +377,9 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
                 .scenarios
                 .get_mut(index)
                 .ok_or_else(|| Error::at(line.number, "missing scenario"))?;
-            let step = if let Some(source) = after_keyword(content, "expect") {
+            let step = if let Some(source) = after_keyword(content, "expect refusal of") {
+                ScenarioStep::Reject(parse_call(source, line.at(source))?)
+            } else if let Some(source) = after_keyword(content, "expect") {
                 if source.is_empty() {
                     return Err(Error::at(line.number, "expect needs a condition"));
                 }
@@ -372,6 +443,26 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
             "the first declaration must be system \"...\"",
         ));
     }
+    if let Some(rest) = after_keyword(content, "define") {
+        let (name, value) = split_at_word(rest, "as")
+            .ok_or_else(|| Error::at(line.number, "expected define <name> as <condition>"))?;
+        let mut names = Tokens::new(name, line.at(name))?;
+        let (name, span) = names.take_word()?;
+        names.finish()?;
+        if is_reserved_word(&name)
+            || spec
+                .definitions
+                .insert(name.clone(), parse_condition(value, line.at(value))?)
+                .is_some()
+        {
+            return Err(Error::at(
+                line.number,
+                format!("invalid or duplicate definition {name}"),
+            )
+            .spanned(span));
+        }
+        return Ok(Section::None);
+    }
     let interchangeable = after_keyword(content, "interchangeable type");
     if let Some(rest) = interchangeable.or_else(|| after_keyword(content, "type")) {
         let (name, body) = split_at_word(rest, "is")
@@ -422,6 +513,13 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
     }
     if let Some(section) = parse_property_declaration(spec, line)? {
         return Ok(section);
+    }
+    if let Some(source) = after_keyword(content, "may stop only when") {
+        if spec.terminal.is_some() {
+            return Err(Error::at(line.number, "duplicate stopping condition"));
+        }
+        spec.terminal = Some(parse_condition(source, line.at(source))?);
+        return Ok(Section::None);
     }
     if let Some(rest) = after_keyword(content, "terminal") {
         let source = after_keyword(rest, "when")
@@ -491,6 +589,17 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
 fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Section>> {
     let content = line.content.as_str();
     if let Some(rest) = after_keyword(content, "whenever") {
+        if split_at_word(rest, "eventually").is_none() {
+            let premise = parse_condition(rest, line.at(rest))?;
+            let index = spec.properties.len();
+            spec.properties.push(Property {
+                kind: PropertyKind::LeadsTo,
+                premise: Some(premise.clone()),
+                condition: premise,
+                line: line.number,
+            });
+            return Ok(Some(Section::Response(index)));
+        }
         let (premise, condition) = split_at_word(rest, "eventually")
             .filter(|(premise, condition)| !premise.is_empty() && !condition.is_empty())
             .ok_or_else(|| {
@@ -507,7 +616,13 @@ fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Sec
         });
         return Ok(Some(Section::None));
     }
-    let (kind, source) = if let Some(rest) = after_keyword(content, "always") {
+    let (kind, source) = if let Some(rest) = after_keyword(content, "from any state can reach") {
+        (PropertyKind::AlwaysPossible, rest)
+    } else if let Some(rest) = after_keyword(content, "can reach") {
+        (PropertyKind::Sometimes, rest)
+    } else if let Some(rest) = after_keyword(content, "must reach") {
+        (PropertyKind::Eventually, rest)
+    } else if let Some(rest) = after_keyword(content, "always") {
         match after_keyword(rest, "possible") {
             Some(rest) => (PropertyKind::AlwaysPossible, rest),
             None => (PropertyKind::Always, rest),
@@ -731,7 +846,29 @@ fn parse_action(source: &str, at: At) -> Result<Action> {
 fn parse_call(source: &str, at: At) -> Result<ActionCall> {
     let mut tokens = Tokens::new(source, at)?;
     let (name, span) = tokens.take_name()?;
-    let arguments = if tokens.eat(&Token::LeftParen) {
+    let arguments = if tokens.peek() == Some(&Token::LeftParen)
+        && tokens.values.get(tokens.index + 2) == Some(&Token::Colon)
+    {
+        tokens.expect(&Token::LeftParen)?;
+        let mut values = BTreeMap::new();
+        loop {
+            let (name, span) = tokens.take_word()?;
+            tokens.expect(&Token::Colon)?;
+            if values
+                .insert(name.clone(), tokens.take_literal()?)
+                .is_some()
+            {
+                return Err(
+                    Error::at(span.line, format!("duplicate argument {name}")).spanned(span)
+                );
+            }
+            if !tokens.eat(&Token::Comma) {
+                break;
+            }
+        }
+        tokens.expect(&Token::RightParen)?;
+        CallArguments::Named(values)
+    } else if tokens.eat(&Token::LeftParen) {
         let mut values = Vec::new();
         if !tokens.eat(&Token::RightParen) {
             loop {
