@@ -261,15 +261,15 @@ action sign_in
   session becomes active(idle: 0)
 
 action use
-  only when session is active
+  only when session matches active
   session becomes active(idle: 0)
 
 action tick
-  only when session is active
+  only when session matches active
   session becomes if session.idle is 2 then signed_out else active(idle: session.idle + 1)
 
 action sign_out
-  only when session is active
+  only when session matches active
   session becomes signed_out
 
 scenario "Three idle ticks sign you out"
@@ -310,7 +310,7 @@ state
   job: one of idle, running(attempt: 1..2)
 ```
 
-Now `attempt of job` exists only while running, and reading it in another
+Now `job.attempt` exists only while running, and reading it in another
 case is a fault the checker points at. See
 [enumerations with members](types.md#enumerations-with-members). The same
 goes for "no value yet": use `or nothing` rather than a sentinel `0` or
