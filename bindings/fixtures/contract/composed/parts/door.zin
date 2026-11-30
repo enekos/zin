@@ -1,11 +1,7 @@
-system "Door"
-state
-  open is a boolean
-initially
-  open is false
-action push
-  requires not open
-  open becomes true
-action pull
-  requires open
-  open becomes false
+component Door
+  state
+    open: boolean initially false
+  on push
+    open goes from false to true
+  action pull
+    open goes from true to false

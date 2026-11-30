@@ -79,7 +79,7 @@ fn a_bug_in_one_component_breaks_a_property_of_the_whole() {
     assert!(
         error
             .message
-            .contains("'always waiting implies job is asked'"),
+            .contains("'always Client.waiting implies Server.job is Client.asked'"),
         "{error}"
     );
     let trace = error.trace.expect("a counterexample");
@@ -88,109 +88,55 @@ fn a_bug_in_one_component_breaks_a_property_of_the_whole() {
 }
 
 #[test]
-fn components_are_named_after_their_blocks_without_an_observer() {
-    let source = REQUEST_REPLY
-        .split("system \"Request and reply\"")
-        .next()
-        .unwrap();
-    assert_eq!(check(source).unwrap().model.name, "Client + Server");
+fn composition_requires_a_system_name() {
+    let source = REQUEST_REPLY.replace("system \"Request and reply\"", "");
+    assert!(parse(&source).is_err());
 }
 
 #[test]
 fn components_share_no_state() {
-    let clash = REQUEST_REPLY.replace(
-        "  job is an integer from 0 to 3\n",
-        "  asked is an integer from 0 to 3\n",
-    );
-    let error = failure(&clash);
-    assert!(
-        error.message.contains("already a state field of Client"),
-        "{error}"
-    );
-
-    let reads = REQUEST_REPLY.replace(
-        "  requires waiting and asked is n",
-        "  requires waiting and asked is n and job is n",
-    );
-    let error = failure(&reads);
-    assert_eq!(error.line, Some(22));
-    assert!(
-        error
-            .message
-            .contains("action reply of Client reads job, which belongs to Server"),
-        "{error}"
-    );
-
-    let writes = REQUEST_REPLY.replace(
-        "  done becomes true\n",
-        "  done becomes true\n  waiting becomes false\n",
-    );
-    let error = failure(&writes);
-    assert!(error.message.contains("assigns waiting"), "{error}");
-
-    let initial = REQUEST_REPLY.replace("  done is false\n", "  done is false\n  asked is 1\n");
-    let error = failure(&initial);
-    assert!(error.message.contains("initial value of asked"), "{error}");
+    let error = failure(&REQUEST_REPLY.replace(
+        "only when waiting and asked is n",
+        "only when waiting and Server.job is n",
+    ));
+    assert!(error.message.contains("cannot read Server.job"), "{error}");
+    let error =
+        failure(&REQUEST_REPLY.replace("done becomes true", "Client.waiting becomes false"));
+    assert!(error.message.contains("Client.waiting"), "{error}");
 }
 
 #[test]
-fn shared_actions_agree_on_parameters_and_types() {
-    let error = failure(&REQUEST_REPLY.replacen(
-        "fair action reply(n is an integer from 1 to 3)",
-        "fair action reply(n is a boolean)",
-        1,
-    ));
+fn shared_actions_bind_declared_parameters() {
+    let error = failure(&REQUEST_REPLY.replacen("on reply(n)", "on reply(quantity)", 1));
     assert!(
-        error
-            .message
-            .contains("parameter n of the shared action reply"),
+        error.message.contains("unknown shared parameter quantity"),
         "{error}"
     );
-
-    let typed = |client: &str, server: &str| {
-        REQUEST_REPLY
-            .replacen("state\n", &format!("types\n  {client}\nstate\n"), 1)
-            .replacen(
-                "state\n  job",
-                &format!("types\n  {server}\nstate\n  job"),
-                1,
-            )
-    };
-    check(&typed(
-        "size is an integer from 0 to 3",
-        "size is an integer from 0 to 3",
-    ))
-    .unwrap();
-    let error = failure(&typed(
-        "size is an integer from 0 to 3",
-        "size is an integer from 0 to 4",
-    ));
-    assert!(
-        error.message.contains("declares type size differently"),
-        "{error}"
-    );
+    let error = failure(&REQUEST_REPLY.replace("component Server", "component Other"));
+    assert!(error.message.contains("handler"), "{error}");
 }
 
 #[test]
-fn components_have_distinct_names_and_actions() {
-    let error = failure(&REQUEST_REPLY.replace("system \"Server\"", "system \"Client\""));
-    assert!(error.message.contains("both called \"Client\""), "{error}");
-    let error = failure(&REQUEST_REPLY.replace("fair action work", "action request"));
+fn components_have_distinct_handlers_and_actions() {
+    let error = failure(&REQUEST_REPLY.replace("action work", "action request"));
     assert!(
-        error.message.contains("duplicate action request in Server"),
+        error.message.contains("duplicate action request"),
         "{error}"
     );
 }
 
 #[test]
 fn the_strongest_fairness_of_a_shared_action_wins() {
-    let strong = REQUEST_REPLY.replace(
-        "action reply(n is an integer from 1 to 3)\n  requires waiting",
-        "strongly fair action reply(n is an integer from 1 to 3)\n  requires waiting",
+    let strong = REQUEST_REPLY.replacen(
+        "on reply(n)",
+        "on reply(n)\n    assume each call eventually runs if enabled infinitely often",
+        1,
     );
-    let verification = check(&strong).unwrap();
-    let reply = verification.model.action_index("reply").unwrap();
-    assert_eq!(verification.model.actions[reply].fairness, Fairness::Strong);
+    let v = check(&strong).unwrap();
+    assert_eq!(
+        v.model.actions[v.model.action_index("reply").unwrap()].fairness,
+        Fairness::Strong
+    );
 }
 
 #[test]
@@ -227,7 +173,7 @@ fn an_unknown_or_stateless_component_is_a_usage_error() {
     assert_eq!(error.kind, zin::ErrorKind::Usage);
     assert!(error.message.contains("Client"), "{error}");
     let error = zin::verify_component(&spec, "Request and reply").unwrap_err();
-    assert!(error.message.contains("no state"), "{error}");
+    assert!(error.message.contains("unknown component"), "{error}");
 }
 
 #[test]

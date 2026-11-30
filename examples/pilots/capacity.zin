@@ -1,11 +1,9 @@
 system "Account with two units of credit"
 state
-  balance is an integer from 0 to 2
-initially
-  balance is 0
+  balance: 0..2 initially 0
 action credit
-  requires balance < 2
+  only when balance < 2
   balance becomes balance + 1
 action debit
-  requires balance > 0
+  only when balance > 0
   balance becomes balance - 1

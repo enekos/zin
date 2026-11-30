@@ -263,7 +263,11 @@ fn replay<A: Adapter>(
                 if index > 0 {
                     message.push('\n');
                 }
-                let prefix = if step.to.is_some() { "  " } else { "  reject " };
+                let prefix = if step.to.is_some() {
+                    "  "
+                } else {
+                    "  expect refusal of "
+                };
                 message.push_str(prefix);
                 message.push_str(&verification.call_text(step.call));
             }

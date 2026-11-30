@@ -1,7 +1,5 @@
 system "Acknowledgement"
 state
-  acknowledged is a boolean
-initially
-  acknowledged is true
+  acknowledged: boolean initially true
 action ack
   acknowledged becomes true

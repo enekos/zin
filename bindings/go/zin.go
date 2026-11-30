@@ -874,7 +874,11 @@ func (r *runner) check(test Test, factory func() Adapter) error {
 	taken := test.Steps[:failed]
 	lines := make([]string, 0, len(taken))
 	for _, step := range taken {
-		lines = append(lines, "  "+r.text(step))
+		prefix := "  "
+		if step[1] < 0 {
+			prefix = "  expect refusal of "
+		}
+		lines = append(lines, prefix+r.plan.Calls[step[0]].Text)
 	}
 	if len(lines) == 0 {
 		lines = append(lines, "  expect true")

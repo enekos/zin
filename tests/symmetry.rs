@@ -89,8 +89,8 @@ fn interchangeable_workers_shrink_the_state_space() {
 #[test]
 fn a_broken_lock_has_the_same_verdict_and_a_real_counterexample() {
     let broken = MUTEX.replace(
-        "requires at of w is waiting and holder is nobody",
-        "requires at of w is waiting",
+        "only when at[w] is waiting and holder is nobody",
+        "only when at[w] is waiting",
     );
     let error = assert_agree(&broken).expect("a violation");
     assert_eq!(error.kind, ErrorKind::Violation);
@@ -184,7 +184,7 @@ fn liveness_under_fairness_turns_reduction_off() {
 fn scenarios_may_name_interchangeable_values() {
     let verification = reduced(MUTEX).unwrap();
     assert_eq!(verification.scenarios.len(), 1);
-    let broken = MUTEX.replace("reject enter(ben)", "enter(ben)");
+    let broken = MUTEX.replace("expect refusal of enter(ben)", "enter(ben)");
     let error = reduced(&broken).unwrap_err();
     assert!(
         error.message.contains("enter(ben) is not allowed"),
@@ -197,16 +197,16 @@ fn scenarios_may_name_interchangeable_values() {
 #[test]
 fn the_specification_cannot_single_out_an_interchangeable_value() {
     for (needle, replacement, line) in [
-        ("  holder is nobody\n", "  holder is ann\n", 18),
+        (" nobody initially nobody\n", " nobody initially ann\n", 13),
         (
-            "requires at of w is idle",
-            "requires at of w is idle and w is not ann",
-            29,
+            "only when at[w] is idle",
+            "only when at[w] is idle and w is not ann",
+            24,
         ),
         (
-            "always possible holder is nobody",
-            "always possible holder is \"ben\"",
-            26,
+            "from any state can reach holder is nobody",
+            "from any state can reach holder is \"ben\"",
+            21,
         ),
     ] {
         let error = full(&MUTEX.replacen(needle, replacement, 1)).unwrap_err();
@@ -219,16 +219,16 @@ fn the_specification_cannot_single_out_an_interchangeable_value() {
 #[test]
 fn an_enumeration_holds_all_interchangeable_values_or_none() {
     let error = full(&MUTEX.replace(
-        "holder is one of ann, ben, cid, dot, nobody",
-        "holder is one of ann, ben, nobody",
+        "holder: one of ann, ben, cid, dot, nobody",
+        "holder: one of ann, ben, nobody",
     ))
     .unwrap_err();
-    assert_eq!(error.line, Some(14));
+    assert_eq!(error.line, Some(13));
     assert!(error.message.contains("ann, ben, cid, dot"), "{error}");
 
     let error = full(&MUTEX.replace(
-        "interchangeable worker is one of ann, ben, cid, dot",
-        "interchangeable worker is an integer from 1 to 4",
+        "interchangeable type worker is one of ann, ben, cid, dot",
+        "interchangeable type worker is 1..4",
     ))
     .unwrap_err();
     assert!(error.message.contains("only an enumeration"), "{error}");

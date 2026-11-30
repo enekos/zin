@@ -98,7 +98,10 @@ fn strong_fairness_rules_out_starving_an_action_enabled_on_and_off() {
     let source = include_str!("../examples/broken/stuck-job.zin");
     let error = failure(source);
     assert!(error.message.contains("can run forever"), "{error}");
-    let strong = source.replace("fair action succeed", "strongly fair action succeed");
+    let strong = source.replace(
+        "action succeed\n  assume each call eventually runs if it stays enabled",
+        "action succeed\n  assume each call eventually runs if enabled infinitely often",
+    );
     check(&strong).unwrap();
 }
 

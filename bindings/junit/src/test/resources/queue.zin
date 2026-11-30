@@ -1,21 +1,19 @@
 system "Bounded queue"
 state
-  size is an integer from 0 to 2
-initially
-  size is 0
+  size: 0..2 initially 0
 
 action offer
-  requires size < 2
+  only when size < 2
   size becomes size + 1
 
 action poll
-  requires size > 0
+  only when size > 0
   size becomes size - 1
 
 scenario "Fill and empty"
   offer
   offer
-  reject offer
+  expect refusal of offer
   poll
   poll
-  reject poll
+  expect refusal of poll

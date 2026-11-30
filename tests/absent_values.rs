@@ -190,7 +190,7 @@ action take(w is a worker)
 action tick(w is a worker)
   requires left of w is 2
   left of w becomes 1
-always some w in worker satisfies {read} >= 0
+always some w in worker satisfies ({read} >= 0)
 "
         )
     };

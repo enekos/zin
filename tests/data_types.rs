@@ -53,8 +53,8 @@ fn plans_nest_record_values() {
 #[test]
 fn every_key_assignments_reach_members() {
     let source = ORDERS.replace(
-        "action ship(c is a customer)",
-        "action restart\n  requires every c in customer satisfies status of orders of c is shipped\n  status of orders of every customer becomes draft\n  items of orders of every customer becomes 1\n\naction ship(c is a customer)",
+        "action ship(c: customer)",
+        "action restart\n  only when every c in customer satisfies (orders[c].status is shipped)\n  orders[each].status becomes draft\n  orders[each].items becomes 1\n\naction ship(c: customer)",
     );
     let verification = verify(&parse(&source).unwrap()).unwrap();
     let restarted = (0..verification.graph.state_count())
@@ -71,18 +71,18 @@ fn every_key_assignments_reach_members() {
 #[test]
 fn record_type_errors_name_the_member() {
     let missing = error(&ORDERS.replace(
-        "orders of c becomes {status: shipped, items: items of orders of c}",
-        "orders of c becomes {status: shipped}",
+        "orders[c] becomes {status: shipped, items: orders[c].items}",
+        "orders[c] becomes {status: shipped}",
     ));
     assert_eq!(missing.message, "this record needs a value for items");
     let unknown = error(&ORDERS.replace(
-        "requires status of orders of c is paid",
-        "requires colour of orders of c is paid",
+        "only when orders[c].status is paid",
+        "only when orders[c].colour is paid",
     ));
     assert_eq!(unknown.message, "orders has no member colour");
     let compared = error(&ORDERS.replace(
-        "requires status of orders of c is paid",
-        "requires orders of c is paid",
+        "only when orders[c].status is paid",
+        "only when orders[c] is paid",
     ));
     assert_eq!(compared.kind, ErrorKind::Spec);
     assert!(
@@ -90,7 +90,7 @@ fn record_type_errors_name_the_member() {
         "{compared}"
     );
     let partial = error(&ORDERS.replace(
-        "  last is {who: nobody, what: {status: draft, items: 0}}\n",
+        " initially {who: nobody, what: {status: draft, items: 0}}\n",
         "",
     ));
     assert!(
@@ -98,8 +98,8 @@ fn record_type_errors_name_the_member() {
         "{partial}"
     );
     let range = error(&ORDERS.replace(
-        "items of orders of c becomes items of orders of c + 1",
-        "items of orders of c becomes items of orders of c + 3",
+        "orders[c].items becomes orders[c].items + 1",
+        "orders[c].items becomes orders[c].items + 3",
     ));
     assert_eq!(range.kind, ErrorKind::Model);
     assert!(
@@ -113,8 +113,8 @@ fn record_type_errors_name_the_member() {
 #[test]
 fn reduced_and_full_checks_agree_on_a_broken_record_model() {
     let broken = ORDERS.replace(
-        "orders of c becomes {status: shipped, items: items of orders of c}",
-        "orders of c becomes {status: shipped, items: 0}",
+        "orders[c] becomes {status: shipped, items: orders[c].items}",
+        "orders[c] becomes {status: shipped, items: 0}",
     );
     let full = error(&broken);
     let reduced = verify_with(&parse(&broken).unwrap(), Options::default()).unwrap_err();
@@ -239,8 +239,8 @@ fn optional_values_have_one_encoding_under_symmetry() {
 #[test]
 fn reading_nothing_is_a_fault_unless_guarded() {
     let unguarded = error(&LEASE.replace(
-        "  lease is not nothing and left of lease is 1",
-        "  left of lease is 1",
+        "  lease is not nothing and lease.left is 1",
+        "  lease.left is 1",
     ));
     assert_eq!(unguarded.kind, ErrorKind::Model);
     assert!(
@@ -249,7 +249,10 @@ fn reading_nothing_is_a_fault_unless_guarded() {
             .starts_with("lease is nothing while evaluating"),
         "{unguarded}"
     );
-    let compared = error(&LEASE.replace("  last is nothing\n", "  last is 0\n"));
+    let compared = error(&LEASE.replace(
+        "last: worker or nothing initially nothing\n",
+        "last: worker or nothing initially 0\n",
+    ));
     assert!(compared.message.contains("assigns a number"), "{compared}");
 }
 
@@ -341,8 +344,8 @@ fn sets_check_with_and_without_symmetry() {
             .contains(r#"{"kind":"set","values":["ann","ben","cid"]}"#)
     );
     let broken = ROOMS.replace(
-        "  inside becomes inside without w\n",
-        "  inside becomes inside without w\n  visited becomes visited without w\n",
+        "  inside becomes inside.remove(w)\n",
+        "  inside becomes inside.remove(w)\n  visited becomes visited.remove(w)\n",
     );
     let full = error(&broken);
     let reduced = verify_with(&parse(&broken).unwrap(), Options::default()).unwrap_err();
@@ -352,26 +355,26 @@ fn sets_check_with_and_without_symmetry() {
 
 #[test]
 fn set_type_errors() {
-    let has = error(&ROOMS.replace("requires inside has w", "requires open has w"));
+    let has = error(&ROOMS.replace("only when w in inside", "only when w in open"));
     assert_eq!(
         has.message,
         "'has' needs a set on its left, found a true/false value"
     );
-    let element = error(&ROOMS.replace("requires inside has w", "requires inside has 1"));
+    let element = error(&ROOMS.replace("only when w in inside", "only when 1 in inside"));
     assert!(
         element
             .message
             .starts_with("this set holds one of ann, ben, cid, not a number"),
         "{element}"
     );
-    let literal = error(&ROOMS.replace("not open and inside is not []", "[] is []"));
+    let literal = error(&ROOMS.replace("not open and inside is not set {}", "[] is []"));
     assert!(
         literal.message.starts_with("a [...] literal needs a set"),
         "{literal}"
     );
-    let property = error(&ROOMS.replace("size of inside <= 2", "length of inside <= 2"));
+    let property = error(&ROOMS.replace("inside.size() <= 2", "inside.first() <= 2"));
     assert!(
-        property.message.starts_with("a set has no length"),
+        property.message.starts_with("a set has no first"),
         "{property}"
     );
 }
@@ -455,35 +458,41 @@ fn lists_keep_order_and_have_one_encoding() {
 #[test]
 fn list_faults_and_type_errors() {
     let full = error(&CHANNEL.replace(
-        "requires sent < 3 and length of queue < 2",
-        "requires sent < 3",
+        "only when sent < 3 and queue.size() < 2",
+        "only when sent < 3",
     ));
     assert_eq!(full.kind, ErrorKind::Model);
     assert!(
         full.message.ends_with("send(ping): queue is full"),
         "{full}"
     );
-    let empty = error(&CHANNEL.replace("  requires queue is not []\n", ""));
+    let empty = error(&CHANNEL.replace("  only when queue is not []\n", ""));
     assert!(
         empty.message.ends_with("deliver: queue is empty"),
         "{empty}"
     );
-    let literal = error(&CHANNEL.replace("  queue is []\n", "  queue is [ping, pong, ping]\n"));
+    let literal = error(&CHANNEL.replace(
+        "queue: list of at most 2 message initially []\n",
+        "queue: list of at most 2 message initially [ping, pong, ping]\n",
+    ));
     assert!(
         literal
             .message
             .starts_with("this list holds at most 2 items, and 3 are given"),
         "{literal}"
     );
-    let item = error(&CHANNEL.replace("queue becomes queue with m", "queue becomes queue with 1"));
+    let item = error(&CHANNEL.replace(
+        "queue becomes queue.append(m)",
+        "queue becomes queue.append(1)",
+    ));
     assert!(
         item.message
             .starts_with("this list holds ping or pong, not a number"),
         "{item}"
     );
-    let property = error(&CHANNEL.replace("length of log is sent", "size of log is sent"));
+    let property = error(&CHANNEL.replace("log.size() is sent", "log.unknown() is sent"));
     assert!(
-        property.message.starts_with("a list has no size"),
+        property.message.starts_with("a list has no unknown"),
         "{property}"
     );
 }
@@ -600,8 +609,8 @@ fn case_errors_and_faults() {
         "running carries members; write 'running with {attempt: ...}'"
     );
     let read = error(&RETRY.replace(
-        "requires job is running and attempt of job is 3",
-        "requires attempt of job is 3",
+        "only when job matches running and job.attempt is 3",
+        "only when job.attempt is 3",
     ));
     assert_eq!(read.kind, ErrorKind::Model);
     assert!(
@@ -610,8 +619,8 @@ fn case_errors_and_faults() {
         "{read}"
     );
     let member = error(&RETRY.replace(
-        "failed with {reason: crashed} else",
-        "failed with {cause: crashed} else",
+        "failed(reason: crashed) else",
+        "failed(cause: crashed) else",
     ));
     assert!(
         member

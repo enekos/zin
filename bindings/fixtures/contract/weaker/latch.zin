@@ -1,15 +1,13 @@
 system "Latch"
 state
-  locked is a boolean
-initially
-  locked is false
+  locked: boolean initially false
 action lock
-  requires not locked
+  only when not locked
   locked becomes true
 action unlock
-  requires locked
+  only when locked
   locked becomes false
 scenario "Lock twice"
   lock
-  reject lock
+  expect refusal of lock
   unlock

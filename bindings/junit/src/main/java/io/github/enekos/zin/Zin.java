@@ -472,7 +472,10 @@ public final class Zin {
             if (found == null) return;
             List<Step> taken = test.steps().subList(0, found.step());
             List<String> lines = new ArrayList<>();
-            for (Step step : taken) lines.add("  " + text(step));
+            for (Step step : taken) {
+                String prefix = step.to() < 0 ? "  expect refusal of " : "  ";
+                lines.add(prefix + calls.get(step.call()).text());
+            }
             if (lines.isEmpty()) lines.add("  expect true");
             String scenario = "scenario \"Replay divergence\"\n" + String.join("\n", lines);
             String report = system + ": implementation diverges from the specification in test \"" + test.name()

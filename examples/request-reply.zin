@@ -1,65 +1,50 @@
-system "Client"
-
-# A client and a server checked together. 'request' and 'reply' appear in
-# both blocks, so each is one step the two take at once, and the shared
-# parameter n carries the request number from one to the other. 'work'
-# belongs to the server alone and interleaves with everything else.
-
-state
-  waiting is a boolean
-  asked is an integer from 0 to 3
-
-initially
-  waiting is false
-  asked is 0
-
-action request(n is an integer from 1 to 3)
-  requires not waiting
-  waiting becomes true
-  asked becomes n
-
-action reply(n is an integer from 1 to 3)
-  requires waiting and asked is n
-  waiting becomes false
-
-system "Server"
-
-state
-  job is an integer from 0 to 3
-  done is a boolean
-
-initially
-  job is 0
-  done is false
-
-action request(n is an integer from 1 to 3)
-  requires job is 0
-  job becomes n
-
-fair action work
-  requires job is not 0 and not done
-  done becomes true
-
-fair action reply(n is an integer from 1 to 3)
-  requires done and job is n
-  job becomes 0
-  done becomes false
-
 system "Request and reply"
 
-# A block without state names the composition and holds properties and
-# scenarios about the whole.
+share request(n: 1..3) between Client and Server
+share reply(n: 1..3) between Client and Server
 
-always
-  waiting implies job is asked
-never
-  done and not waiting
-whenever waiting eventually not waiting
-always possible not waiting
+component Client
+  state
+    waiting: boolean initially false
+    asked: 0..3 initially 0
+
+  on request(n)
+    waiting goes from false to true
+    asked becomes n
+
+  on reply(n)
+    only when waiting and asked is n
+    waiting becomes false
+
+component Server
+  state
+    job: 0..3 initially 0
+    done: boolean initially false
+
+  on request(n)
+    only when job is 0
+    job becomes n
+
+  action work
+    assume each call eventually runs if it stays enabled
+    only when job is not 0 and not done
+    done becomes true
+
+  on reply(n)
+    assume each call eventually runs if it stays enabled
+    only when done and job is n
+    job becomes 0
+    done becomes false
+
+always Client.waiting implies Server.job is Client.asked
+never Server.done and not Client.waiting
+whenever Client.waiting
+  must reach not Client.waiting
+from any state can reach not Client.waiting
 
 scenario "A request is answered"
   request(2)
-  reject reply(2)
-  work
+  expect refusal of reply(2)
+  Server.work
   reply(2)
-  expect not waiting and job is 0
+  expect not Client.waiting and Server.job is 0

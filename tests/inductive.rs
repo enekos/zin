@@ -176,7 +176,7 @@ fn check_reports_induction_on_request() {
     );
     assert!(
         text.stdout
-            .contains("not inductive: start faults (examples/job.zin:31)"),
+            .contains("not inductive: start faults (examples/job.zin:28)"),
         "{}",
         text.stdout
     );
@@ -206,7 +206,7 @@ fn check_reports_induction_on_request() {
     assert_eq!(found.get("call").and_then(Json::as_str), Some("start"));
     assert_eq!(found.get("next"), Some(&Json::Null));
     assert_eq!(found.get("property"), Some(&Json::Null));
-    assert_eq!(found.get("line"), Some(&Json::Int(31)));
+    assert_eq!(found.get("line"), Some(&Json::Int(28)));
     assert_eq!(
         found.get("file").and_then(Json::as_str),
         Some("examples/job.zin")

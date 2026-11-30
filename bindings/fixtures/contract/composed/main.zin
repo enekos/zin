@@ -1,9 +1,10 @@
 include "parts/door.zin"
 
-system "Doorbell"
-state
-  rang is a boolean
-initially
-  rang is false
-action push
-  rang becomes true
+system "Door + Doorbell"
+share push between Door and Doorbell
+
+component Doorbell
+  state
+    rang: boolean initially false
+  on push
+    rang becomes true

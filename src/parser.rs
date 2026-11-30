@@ -210,7 +210,7 @@ fn body(
         }
         if matches!(section, Section::State) {
             if let Some(value) = after_keyword(&line.content, "initially") {
-                if !last_field_indent.is_some_and(|indent| line.indent > indent) {
+                if last_field_indent.is_none_or(|indent| line.indent <= indent) {
                     return Err(Error::at(
                         line.number,
                         "indent the initializer beneath its field",
@@ -1228,7 +1228,7 @@ impl Tokens {
             return Ok(TypeExpr::Set(self.take_word()?.0));
         }
         if self.eat_word("record") {
-            self.expect_word("with")?;
+            self.eat_word("with");
             return Ok(TypeExpr::Record(self.take_members(name)?));
         }
         if self.eat_word("map") {
@@ -1942,7 +1942,13 @@ fn parse_quantified(tokens: &mut Tokens, quantifier: Quantifier, link: &str) -> 
     tokens.expect_word("in")?;
     let (domain, _) = tokens.take_word()?;
     tokens.expect_word(link)?;
-    let body = parse_expression(tokens)?;
+    let body = if link == "satisfies" && tokens.eat(&Token::LeftParen) {
+        let body = parse_expression(tokens)?;
+        tokens.expect(&Token::RightParen)?;
+        body
+    } else {
+        parse_expression(tokens)?
+    };
     Ok(Expr::Quantified {
         quantifier,
         variable,

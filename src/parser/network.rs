@@ -152,8 +152,32 @@ pub(super) fn parse(lines: Vec<Line>) -> Result<Spec> {
             ));
         }
     }
+    if !root.state.is_empty() || !root.actions.is_empty() {
+        return Err(Error::new(
+            "declare state and actions inside a component of the system",
+        ));
+    }
+    for part in &parts {
+        let mut names = BTreeSet::new();
+        for action in &part.actions {
+            if !names.insert(&action.name) {
+                return Err(Error::at(
+                    action.line,
+                    format!("duplicate action {} in {}", action.name, part.name),
+                )
+                .spanned(action.span));
+            }
+        }
+    }
     let originals = parts.clone();
-    let names = Names::new(&parts, &shares);
+    let mut names = Names::new(&parts, &shares);
+    names.fields.insert(
+        root.name.clone(),
+        root.definitions
+            .keys()
+            .map(|n| (n.clone(), n.clone()))
+            .collect(),
+    );
     for part in &mut parts {
         names.resolve(part, false)?;
     }
@@ -336,6 +360,23 @@ impl Names {
             && let Some(wire) = self.fields.get(owner).and_then(|ns| ns.get(name))
         {
             name.clone_from(wire);
+        }
+        if !public
+            && let Expr::Name { name, span } = expr
+            && !bindings.contains(name)
+            && !self
+                .fields
+                .get(owner)
+                .is_some_and(|ns| ns.values().any(|v| v == name))
+            && let Some((foreign, _)) = self
+                .fields
+                .iter()
+                .find(|(other, ns)| other.as_str() != owner && ns.contains_key(name))
+        {
+            return Err(
+                Error::at(span.line, format!("{owner} cannot read {foreign}.{name}"))
+                    .spanned(*span),
+            );
         }
         if let Expr::Quantified {
             variable,
