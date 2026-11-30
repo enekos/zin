@@ -6,6 +6,8 @@ use crate::ast::{
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 
+mod network;
+
 const I64_MIN_MAGNITUDE: u64 = 9_223_372_036_854_775_808;
 const MAX_NESTING: usize = 64;
 const MAX_TOKENS_PER_LINE: usize = 1024;
@@ -132,6 +134,16 @@ pub fn parse(source: &str) -> Result<Spec> {
 /// As [`parse`], with errors in the coordinates of `source`.
 pub(crate) fn parse_unlocated(source: &str) -> Result<Spec> {
     let lines = logical_lines(source)?;
+    if lines.iter().any(|line| {
+        line.indent == 0
+            && ["component", "share"]
+                .iter()
+                .any(|word| after_keyword(&line.content, word).is_some())
+    }) {
+        let mut spec = network::parse(lines)?;
+        spec.fingerprint = fingerprint(source);
+        return Ok(spec);
+    }
     let mut components: Vec<Vec<Line>> = Vec::new();
     for line in lines {
         let starts_system = line.indent == 0 && after_keyword(&line.content, "system").is_some();
@@ -159,10 +171,23 @@ pub(crate) fn parse_unlocated(source: &str) -> Result<Spec> {
 /// One `system` block. In a composition a block may leave out state, to hold
 /// properties and scenarios about the whole.
 fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
+    body(lines, composed, None, &mut BTreeMap::new())
+}
+
+fn body(
+    lines: Vec<Line>,
+    composed: bool,
+    name: Option<String>,
+    handlers: &mut BTreeMap<usize, Action>,
+) -> Result<Spec> {
     let mut spec = Spec::empty();
     let mut section = Section::None;
     let mut seen = Seen::default();
 
+    if let Some(name) = name {
+        spec.name = name;
+        seen.system = true;
+    }
     let mut last_field_indent = None;
     let mut completed_response = false;
     for line in lines {
@@ -175,7 +200,12 @@ fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
             }
             completed_response = false;
             last_field_indent = None;
-            section = parse_top_level(&mut spec, &line, &mut seen)?;
+            if let Some(action) = handlers.remove(&line.number) {
+                section = Section::Action(spec.actions.len());
+                spec.actions.push(action);
+            } else {
+                section = parse_top_level(&mut spec, &line, &mut seen)?;
+            }
             continue;
         }
         if matches!(section, Section::State) {
@@ -845,7 +875,12 @@ fn parse_action(source: &str, at: At) -> Result<Action> {
 
 fn parse_call(source: &str, at: At) -> Result<ActionCall> {
     let mut tokens = Tokens::new(source, at)?;
-    let (name, span) = tokens.take_name()?;
+    let (mut name, span) = tokens.take_name()?;
+    if tokens.eat(&Token::Dot) {
+        let (local, _) = tokens.take_word()?;
+        name.push('.');
+        name.push_str(&local);
+    }
     let arguments = if tokens.peek() == Some(&Token::LeftParen)
         && tokens.values.get(tokens.index + 2) == Some(&Token::Colon)
     {

@@ -38,12 +38,10 @@ pub fn verify_component(spec: &Spec, name: &str) -> Result<Verification> {
     let mut calls = vec![None; whole.model.call_count()];
     for (i, local_id) in calls.iter_mut().enumerate() {
         let call = crate::model::index32(i);
-        let Some(action) = isolated
-            .model
-            .actions
-            .iter()
-            .find(|a| a.name == whole.model.call_action(call))
-        else {
+        let Some(action) = isolated.model.actions.iter().find(|a| {
+            a.name == whole.model.call_action(call)
+                || format!("{name}.{}", a.name) == whole.model.call_action(call)
+        }) else {
             continue;
         };
         let mut args = named_values(&whole.model, call);

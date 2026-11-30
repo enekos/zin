@@ -71,6 +71,11 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
         for declaration in component.types {
             merge_type(&mut spec.types, declaration, &component.name)?;
         }
+        for (name, definition) in component.definitions {
+            if spec.definitions.insert(name.clone(), definition).is_some() {
+                return Err(Error::new(format!("duplicate definition {name}")));
+            }
+        }
         spec.state.extend(component.state);
         spec.initially.extend(component.initially);
         spec.properties.extend(component.properties);
