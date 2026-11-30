@@ -1,7 +1,7 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl, TypeExpr, UnaryOperator, Value,
-    display_call,
+    PropertyKind, Quantifier, ScenarioStep, Shape, Span, Spec, TypeDecl, TypeExpr, UnaryOperator,
+    Value, display_call,
 };
 use crate::explain::{self, Code};
 use crate::{Error, Result, State};
@@ -603,7 +603,7 @@ impl Model {
                 return Err(Fault {
                     line: write.line,
                     message: format!(
-                        "{} would become {}, but it is {}; add a 'requires' that rules this out",
+                        "{} would become {}, but it is {}; add an 'only when' guard that rules this out",
                         slot.label,
                         self.value(&slot.domain, write.raw),
                         self.describe(&slot.domain)
@@ -1474,9 +1474,7 @@ fn unwrap(ir: Ir, ty: Ty, message: &str) -> (Ir, Ty) {
 /// The name that starts the read `expr`, if it is one.
 fn read_span(expr: &Expr) -> Option<Span> {
     match expr {
-        Expr::Name { span, .. } | Expr::Index { span, .. } | Expr::Member { span, .. } => {
-            Some(*span)
-        }
+        Expr::Name { span, .. } | Expr::Member { span, .. } => Some(*span),
         Expr::Subscript { base, .. } => read_span(base),
         _ => None,
     }
@@ -1512,7 +1510,6 @@ pub(crate) fn describe_expr(expr: &Expr) -> String {
             if *method { "()" } else { "" }
         ),
         Expr::Checked { value, .. } => describe_expr(value),
-        Expr::Index { map, key, .. } => format!("{map} of {}", describe_expr(key)),
         Expr::Subscript { base, key } => format!("{}[{}]", describe_expr(base), describe_expr(key)),
         Expr::Literal(value) => value.source(),
         Expr::OrElse { value, default } => {
@@ -1532,7 +1529,7 @@ pub(crate) fn describe_expr(expr: &Expr) -> String {
 struct Place {
     offset: usize,
     steps: Vec<KeyStep>,
-    /// Set by `of every <type>`: the number of entries and the slots between them.
+    /// Set by `[each]`: the number of entries and the slots between them.
     every: Option<(usize, usize)>,
     kind: FieldType,
     label: String,
@@ -1566,7 +1563,7 @@ impl Place {
             steps: self.steps.clone(),
             every: self.every,
             kind: kind.clone(),
-            label: format!("{name} of {}", self.label),
+            label: format!("{}.{name}", self.label),
         })
     }
 }
@@ -1599,6 +1596,7 @@ fn record_literal(expr: &Expr) -> bool {
     matches!(
         expr,
         Expr::Record(_)
+            | Expr::Case { .. }
             | Expr::Map { .. }
             | Expr::Checked { .. }
             | Expr::Items(_)
@@ -2073,12 +2071,12 @@ impl<'a> Compiler<'a> {
             FieldType::Map { keys, value, .. } => {
                 for key in keys.raws() {
                     let key = self.raw_value(keys, key);
-                    self.lay_out(value, &format!("{label} of {key}"));
+                    self.lay_out(value, &format!("{label}[{key}]"));
                 }
             }
             FieldType::Record(members) => {
                 for (name, kind) in members {
-                    self.lay_out(kind, &format!("{name} of {label}"));
+                    self.lay_out(kind, &format!("{label}.{name}"));
                 }
             }
             FieldType::Optional(value) => {
@@ -2104,7 +2102,7 @@ impl<'a> Compiler<'a> {
                 });
                 for (_, members) in cases {
                     for (member, kind) in members {
-                        self.lay_out(kind, &format!("{member} of {label}"));
+                        self.lay_out(kind, &format!("{label}.{member}"));
                     }
                 }
             }
@@ -2114,7 +2112,7 @@ impl<'a> Compiler<'a> {
                         min: 0,
                         max: i64::try_from(*capacity).unwrap_or(i64::MAX),
                     },
-                    label: format!("length of {label}"),
+                    label: format!("{label}.size()"),
                 });
                 for position in 0..*capacity {
                     self.lay_out(element, &format!("item {} of {label}", position + 1));
@@ -2234,7 +2232,7 @@ impl<'a> Compiler<'a> {
         for (cell, slot) in state.iter().zip(&self.slots) {
             initial.push(cell.ok_or_else(|| {
                 Error::new(format!(
-                    "{} has no initial value; set it in the initially block",
+                    "{} has no initial value; give its field an initializer",
                     slot.label
                 ))
             })?);
@@ -2354,7 +2352,7 @@ impl<'a> Compiler<'a> {
                     .join(", ");
                 return Err(Error::at(
                     line,
-                    format!("{name} carries members; write '{name} with {{{example}}}'"),
+                    format!("{name} carries members; write '{name}({example})'"),
                 )
                 .coded(Code::TypeMismatch));
             }
@@ -2362,7 +2360,7 @@ impl<'a> Compiler<'a> {
                 return Err(Error::at(
                     line,
                     format!(
-                        "{name} is a map; assign '{name} of <{key_type}>' or '{name} of every {key_type}'",
+                        "{name} is a map; assign '{name}[<{key_type}>]' or '{name}[each]'",
                         name = place.label
                     ),
                 ));
@@ -2575,7 +2573,7 @@ impl<'a> Compiler<'a> {
         if place.every.is_some() {
             return Err(Error::at(
                 line,
-                "'of every' names all entries at once, so it can only be assigned",
+                "'[each]' names all entries at once, so it can only be assigned",
             ));
         }
         let read = (0..place.kind.width())
@@ -2607,18 +2605,10 @@ impl<'a> Compiler<'a> {
             } => {
                 let saved = self.reading.replace(*span);
                 let result = self
-                    .access(name, base, line, Some(*method))
+                    .access(name, base, line, *method)
                     .map_err(|e| e.within(*span));
                 self.reading = saved;
                 result
-            }
-            Expr::Index { map, key, span } => {
-                let saved = self.reading.replace(*span);
-                let operand = self
-                    .access(map, key, line, None)
-                    .map_err(|e| e.within(*span));
-                self.reading = saved;
-                operand
             }
             Expr::Subscript { base, key } => match self.operand(base, None, line)? {
                 Operand::Place(place) => Ok(Operand::Place(self.index(place, key, line)?)),
@@ -2655,19 +2645,15 @@ impl<'a> Compiler<'a> {
             Expr::Literal(Value::List(_)) => Err(Error::at(line, "list values are written [a, b]")),
             Expr::Literal(Value::Tagged { .. }) => Err(Error::at(
                 line,
-                "enum values with members are written 'name with {member: value}'",
+                "write a case with members as 'name(member: value)'",
             )),
-            Expr::Binary {
-                operator: BinaryOperator::With,
-                left,
-                right,
-            } if matches!(right.as_ref(), Expr::Record(_)) && self.case_name(left).is_some() => {
-                let (Some(tag), Expr::Record(members)) = (self.case_name(left), right.as_ref())
-                else {
-                    return Err(Error::at(line, "internal error: not a case"));
-                };
-                self.construct(&tag, members, want, line)
-            }
+            Expr::Case {
+                name,
+                members,
+                span,
+            } => self
+                .construct(name, members, want, line)
+                .map_err(|error| error.within(*span)),
             Expr::Map { entries, default } => {
                 let Some(Ty::Map { keys, value }) = want else {
                     return Err(Error::at(line, "a map literal needs a map type"));
@@ -2675,7 +2661,6 @@ impl<'a> Compiler<'a> {
                 self.map_literal(entries, default.as_deref(), keys, value, line)
             }
             Expr::Checked { shape, value } => {
-                use crate::ast::Shape;
                 let want = if *shape == Shape::Scalar { None } else { want };
                 let (ir, ty) = self.expr_as(value, want, line)?;
                 if !matches!(
@@ -2693,10 +2678,9 @@ impl<'a> Compiler<'a> {
                 }
                 Ok((ir, ty))
             }
-            Expr::Name { .. }
-            | Expr::Member { .. }
-            | Expr::Index { .. }
-            | Expr::Subscript { .. } => self.expr_as(expr, want, line),
+            Expr::Name { .. } | Expr::Member { .. } | Expr::Subscript { .. } => {
+                self.expr_as(expr, want, line)
+            }
             Expr::Every(domain) => Err(Error::at(
                 line,
                 format!("'every {domain}' names all keys at once, so it can only be assigned to"),
@@ -2791,8 +2775,8 @@ impl<'a> Compiler<'a> {
         want: Option<&Ty>,
         line: usize,
     ) -> Result<(Ir, Ty)> {
-        if let Some(Ty::Map { keys, value }) = want {
-            return self.map_literal(members, None, keys, value, line);
+        if matches!(want, Some(Ty::Map { .. })) {
+            return Err(Error::at(line, "write a map literal as map {key: value}"));
         }
         let order: Vec<(String, Option<Ty>)> = match want {
             Some(Ty::Record(wanted)) => {
@@ -3010,13 +2994,6 @@ impl<'a> Compiler<'a> {
             .collect()
     }
 
-    fn map_fields(&self) -> impl Iterator<Item = &str> {
-        self.fields
-            .iter()
-            .filter(|field| matches!(field.kind, FieldType::Map { .. }))
-            .map(|field| field.name.as_str())
-    }
-
     /// Named integer, boolean and enum types, which quantifiers, sets and
     /// map keys range over.
     fn scalar_types(&self) -> impl Iterator<Item = &str> {
@@ -3044,108 +3021,73 @@ impl<'a> Compiler<'a> {
     /// entry `key` of the map field `name`. A record that may be nothing is
     /// read first; reading a member of nothing is a fault.
     // None supports the original overloaded access while the corpus is migrated.
-    fn access(
-        &mut self,
-        name: &str,
-        key: &Expr,
-        line: usize,
-        method: Option<bool>,
-    ) -> Result<Operand> {
-        if !matches!(key, Expr::Every(_)) {
-            let base = match self.operand(key, None, line) {
-                Ok(Operand::Place(place)) if matches!(place.kind, FieldType::Optional(_)) => self
-                    .read(&place, line)
-                    .map(|(ir, ty)| Operand::Value(ir, ty)),
-                other => other,
-            };
-            let base = match base {
-                Ok(Operand::Value(ir, ty @ Ty::Optional(_))) => {
-                    self.partial(&describe_expr(key), Absence::Nothing);
-                    let (ir, ty) = unwrap(ir, ty, &format!("{} is nothing", describe_expr(key)));
-                    Ok(Operand::Value(ir, ty))
-                }
-                Ok(Operand::Place(place))
-                    if matches!(
-                        place.kind,
-                        FieldType::Set { .. } | FieldType::List { .. } | FieldType::Variant { .. }
-                    ) =>
-                {
-                    self.read(&place, line)
-                        .map(|(ir, ty)| Operand::Value(ir, ty))
-                }
-                other => other,
-            };
-            if let Ok(Operand::Value(ir, ty @ (Ty::Set(_) | Ty::List { .. } | Ty::Variant(_)))) =
-                &base
+    fn access(&mut self, name: &str, base: &Expr, line: usize, method: bool) -> Result<Operand> {
+        let subject = describe_expr(base);
+        let operand = match self.operand(base, None, line)? {
+            Operand::Place(place)
+                if matches!(
+                    place.kind,
+                    FieldType::Optional(_)
+                        | FieldType::Set { .. }
+                        | FieldType::List { .. }
+                        | FieldType::Variant { .. }
+                ) =>
             {
-                let what = describe_expr(key);
-                if method != Some(false)
-                    && let Some(result) = collection_property(
-                        if method == Some(true) && name == "size" && matches!(ty, Ty::List { .. }) {
-                            "length"
-                        } else {
-                            name
-                        },
-                        ir,
-                        ty,
-                        &what,
-                        line,
-                    )
-                {
-                    if result.is_ok() && matches!(name, "first" | "last" | "rest") {
-                        self.partial(&what, Absence::Empty);
-                    }
-                    return result.map(|(ir, ty)| Operand::Value(ir, ty));
-                }
-                if method != Some(true)
-                    && let Some(result) = self.case_member(name, ir, ty, &what, line)
-                {
-                    if result.is_ok()
-                        && let Some(absence) = self.missing_member(name, ty)
-                    {
-                        self.partial(&what, absence);
-                    }
-                    return result.map(|(ir, ty)| Operand::Value(ir, ty));
-                }
+                let (ir, ty) = self.read(&place, line)?;
+                Operand::Value(ir, ty)
             }
-            if method == Some(true) {
-                return Err(Error::at(line, format!("unknown collection method {name}")));
+            operand => operand,
+        };
+        let operand = match operand {
+            Operand::Value(ir, ty @ Ty::Optional(_)) => {
+                self.partial(&subject, Absence::Nothing);
+                let (ir, ty) = unwrap(ir, ty, &format!("{subject} is nothing"));
+                Operand::Value(ir, ty)
             }
-            match base {
-                Ok(Operand::Place(place)) if place.kind.member(name).is_some() => {
-                    return Ok(Operand::Place(place.member(name).unwrap_or(place)));
+            operand => operand,
+        };
+        if method {
+            if let Operand::Value(ir, ty) = &operand
+                && let Some(result) = collection_property(name, ir, ty, &subject, line)
+            {
+                let (ir, ty) = result?;
+                if matches!(name, "first" | "last" | "rest") {
+                    self.partial(&subject, Absence::Empty);
                 }
-                Ok(Operand::Value(ir, ty)) if ty.member(name).is_some() => {
-                    let (offset, member) = ty.member(name).unwrap_or((0, &ty));
-                    let member = member.clone();
-                    let width = member.width();
-                    let slice = parts(ir).into_iter().skip(offset).take(width).collect();
-                    return Ok(Operand::Value(tuple(slice), member));
+                return Ok(Operand::Value(ir, ty));
+            }
+            return Err(Error::at(line, format!("{subject} has no method {name}")));
+        }
+        let missing =
+            || Error::at(line, format!("{subject} has no member {name}")).coded(Code::NameUnknown);
+        match operand {
+            Operand::Place(place) => {
+                let member = place.member(name).ok_or_else(|| {
+                    if let FieldType::Record(members) = &place.kind {
+                        missing().suggest_closest(name, members.iter().map(|(m, _)| m.as_str()))
+                    } else {
+                        missing()
+                    }
+                })?;
+                Ok(Operand::Place(member))
+            }
+            Operand::Value(ir, ty) => {
+                if let Some(result) = self.case_member(name, &ir, &ty, &subject, line) {
+                    let (ir, value) = result?;
+                    if let Some(absence) = self.missing_member(name, &ty) {
+                        self.partial(&subject, absence);
+                    }
+                    return Ok(Operand::Value(ir, value));
                 }
-                Ok(Operand::Place(place)) if method.is_some() || self.field(name).is_none() => {
-                    let error = match &place.kind {
-                        FieldType::Record(members) => {
-                            Error::at(line, format!("{} has no member {name}", place.label))
-                                .suggest_closest(name, members.iter().map(|(m, _)| m.as_str()))
-                        }
-                        _ => Error::at(line, format!("unknown map {name}"))
-                            .suggest_closest(name, self.map_fields()),
-                    };
-                    return Err(error.coded(Code::NameUnknown));
-                }
-                Err(error) if method.is_some() || self.field(name).is_none() => return Err(error),
-                _ if method.is_some() => {
-                    return Err(Error::at(line, format!("no member named {name}")));
-                }
-                _ => {}
+                let (offset, member) = ty.member(name).ok_or_else(missing)?;
+                let slice = parts(ir)
+                    .into_iter()
+                    .skip(offset)
+                    .take(member.width())
+                    .collect();
+                Ok(Operand::Value(tuple(slice), member.clone()))
             }
         }
-        let place = self.field(name).ok_or_else(|| {
-            Error::at(line, format!("unknown map {name}"))
-                .coded(Code::NameUnknown)
-                .suggest_closest(name, self.map_fields())
-        })?;
-        Ok(Operand::Place(self.index(place, key, line)?))
     }
 
     /// The entry `key` of the map at `place`.
@@ -3173,7 +3115,7 @@ impl<'a> Compiler<'a> {
             if place.every.is_some() || !place.steps.is_empty() {
                 return Err(Error::at(
                     line,
-                    "'of every' cannot follow a key that is not a constant, or another 'of every'",
+                    "'[each]' cannot follow a key that is not a constant, or another '[each]'",
                 ));
             }
             entry.every = Some((keys.size(), stride));
@@ -3188,7 +3130,7 @@ impl<'a> Compiler<'a> {
                 if place.every.is_some() {
                     return Err(Error::at(
                         line,
-                        "after 'of every', every key must be a constant",
+                        "after '[each]', every key must be a constant",
                     ));
                 }
                 entry.steps.push(KeyStep {
@@ -3325,12 +3267,33 @@ impl<'a> Compiler<'a> {
         ) {
             return self.set_operator(operator, left, right, line);
         }
+        let case_test = matches!(
+            left,
+            Expr::Checked {
+                shape: Shape::Variant,
+                ..
+            }
+        );
         let ((left, left_ty), (right, right_ty)) =
             if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
                 self.pair(left, right, None, line)?
             } else {
                 (self.expr(left, line)?, self.expr(right, line)?)
             };
+        if let (Ty::Variant(cases), Ty::Enum(ids)) | (Ty::Enum(ids), Ty::Variant(cases)) =
+            (&left_ty, &right_ty)
+        {
+            if !ids.iter().all(|id| cases.iter().any(|(tag, _)| tag == id)) {
+                return Err(Error::at(line, "the case does not belong to this variant")
+                    .coded(Code::TypeMismatch));
+            }
+            if !case_test && !bare_tags(cases, ids) {
+                return Err(
+                    Error::at(line, "use 'matches' to test a case that carries members")
+                        .coded(Code::TypeMismatch),
+                );
+            }
+        }
         if !left_ty.is_scalar() || !right_ty.is_scalar() {
             return self.compare_compound(operator, (left, left_ty), (right, right_ty), line);
         }
@@ -3731,25 +3694,7 @@ impl<'a> Compiler<'a> {
         ))
     }
 
-    /// The case named by `expr` when it is a bare name of a case with members.
-    fn case_name(&self, expr: &Expr) -> Option<String> {
-        let name = match expr {
-            Expr::Name { name, .. } if self.field(name).is_none() => name,
-            Expr::Literal(Value::Symbol(name)) => name,
-            _ => return None,
-        };
-        if self.scope.iter().any(|(local, _)| local == name) {
-            return None;
-        }
-        let id = *self.symbol_ids.get(name)?;
-        self.variants
-            .iter()
-            .any(|ty| matches!(ty, Ty::Variant(cases) if cases.iter().any(|(tag, members)| *tag == id && !members.is_empty())))
-            .then(|| name.clone())
-    }
-
-    /// `running with {attempts: 1}`: a value of the enumeration that has the
-    /// case, the one the context expects when several do.
+    /// Construct a tagged value using the expected type when several types share a case.
     fn construct(
         &mut self,
         tag: &str,
@@ -3757,14 +3702,16 @@ impl<'a> Compiler<'a> {
         want: Option<&Ty>,
         line: usize,
     ) -> Result<(Ir, Ty)> {
-        let id = self.symbol_ids.get(tag).copied().unwrap_or(u32::MAX);
+        let unknown = || Error::at(line, format!("unknown case {tag}")).coded(Code::NameUnknown);
+        let id = self.symbol_ids.get(tag).copied().ok_or_else(unknown)?;
         let has =
             |ty: &Ty| matches!(ty, Ty::Variant(cases) if cases.iter().any(|(case, _)| *case == id));
         let ty = match want {
             Some(want) if has(want) => want.clone(),
             _ => {
                 let mut candidates = self.variants.iter().filter(|ty| has(ty));
-                let (Some(first), None) = (candidates.next(), candidates.next()) else {
+                let first = candidates.next().ok_or_else(unknown)?;
+                if candidates.next().is_some() {
                     return Err(Error::at(
                         line,
                         format!(
@@ -4092,7 +4039,7 @@ fn collection_property(
             )),
             _ => Err(Error::at(
                 line,
-                format!("a set has no {name}; 'size of' counts its members"),
+                format!("a set has no {name}; use size() to count its members"),
             )),
         }),
         Ty::List { capacity, element } => {
@@ -4106,7 +4053,7 @@ fn collection_property(
                 )
             };
             Some(match name {
-                "length" => Ok((length.clone(), Ty::Int)),
+                "size" => Ok((length.clone(), Ty::Int)),
                 "first" => Ok((
                     tuple(
                         items
@@ -4152,7 +4099,7 @@ fn collection_property(
                 }
                 _ => Err(Error::at(
                     line,
-                    format!("a list has no {name}; use length, first, last or rest"),
+                    format!("a list has no {name}; use size(), first(), last() or rest()"),
                 )),
             })
         }

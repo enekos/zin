@@ -38,3 +38,28 @@ fn explicit_participants_and_component_projections() {
         .is_err()
     );
 }
+
+#[test]
+fn a_private_action_can_share_a_spelling_with_an_unrelated_agreement() {
+    let source = format!(
+        "{SPEC}
+component Archive
+  state
+    recorded: boolean initially false
+  action send
+    Archive.recorded goes from false to true
+scenario \"Private archive\"
+  send(1, false)
+  Archive.send
+  expect Archive.recorded
+"
+    );
+    let spec = parse(&source).unwrap();
+    let archive = verify_component(&spec, "Archive").unwrap();
+    let scenario = archive
+        .scenarios
+        .iter()
+        .find(|s| s.name == "Private archive")
+        .unwrap();
+    assert_eq!(scenario.events.len(), 1);
+}

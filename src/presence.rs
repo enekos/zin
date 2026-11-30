@@ -107,8 +107,7 @@ impl Walk<'_> {
             Expr::Checked { value, .. } => self.visit(value, facts),
             Expr::Member {
                 base: key, span, ..
-            }
-            | Expr::Index { key, span, .. } => {
+            } => {
                 self.check(expr, *span, facts);
                 self.visit(key, facts);
             }
@@ -116,7 +115,7 @@ impl Walk<'_> {
                 self.visit(base, facts);
                 self.visit(key, facts);
             }
-            Expr::Record(members) => {
+            Expr::Record(members) | Expr::Case { members, .. } => {
                 for (_, value) in members {
                     self.visit(value, facts);
                 }
@@ -332,7 +331,6 @@ fn length_of(expr: &Expr) -> Option<String> {
             method: true,
             ..
         } if name == "size" => path(base),
-        Expr::Index { map, key, .. } if map == "length" => path(key),
         _ => None,
     }
 }
@@ -351,12 +349,15 @@ fn path(expr: &Expr) -> Option<String> {
     }
     matches!(
         expr,
-        Expr::Name { .. } | Expr::Member { .. } | Expr::Index { .. } | Expr::Subscript { .. }
+        Expr::Name { .. } | Expr::Member { .. } | Expr::Subscript { .. }
     )
     .then(|| describe_expr(expr))
 }
 
 fn operand(expr: &Expr) -> Operand {
+    if let Expr::Checked { value, .. } = expr {
+        return operand(value);
+    }
     match expr {
         Expr::Literal(Value::Nothing) => Operand::Nothing,
         Expr::Items(items) if items.is_empty() => Operand::EmptyList,
@@ -366,16 +367,7 @@ fn operand(expr: &Expr) -> Operand {
         Expr::Literal(value @ (Value::Integer(_) | Value::Boolean(_))) => {
             Operand::Plain(value.source())
         }
-        Expr::Binary {
-            operator: BinaryOperator::With,
-            left,
-            right,
-        } if matches!(right.as_ref(), Expr::Record(_)) => match left.as_ref() {
-            Expr::Name { name, .. } | Expr::Literal(Value::Symbol(name)) => {
-                Operand::Case(name.clone())
-            }
-            _ => Operand::Other,
-        },
+        Expr::Case { name, .. } => Operand::Case(name.clone()),
         _ => Operand::Other,
     }
 }

@@ -61,8 +61,8 @@ defects as large ones, much faster. See [modeling patterns](language/patterns.md
 
 ## 2. Describe the calls
 
-Each `action` is a call the outside world can make. `requires` lines say when it is allowed;
-`becomes` lines say what changes. A call whose `requires` fail is **rejected** and changes nothing,
+Each `action` is a call the outside world can make. `only when` guards say when it is allowed;
+`becomes` lines say what changes. A call whose guards fail is **rejected** and changes nothing,
 and rejections are as much part of the contract as acceptances.
 
 ```zin
@@ -194,7 +194,7 @@ A liveness counterexample is a loop: nobody is ever obliged to reserve. Put the 
 ## 6. Find the rules nothing checks
 
 A specification that allows everything proves nothing. `zin audit` changes the specification one
-rule at a time (drops a `requires`, flips a comparison, shifts a constant) and reports the changes
+rule at a time (drops an `only when` guard, flips a comparison, shifts a constant) and reports the changes
 no property or scenario notices. Trimmed to the survivors:
 
 ```console

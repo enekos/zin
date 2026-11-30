@@ -16,10 +16,10 @@ example.
 | [`limit`](limit.md) | Exploration stopped at a limit before it could decide. |
 | [`name.unknown`](name.unknown.md) | A name that nothing declares. |
 | [`type.mismatch`](type.mismatch.md) | A value of one type where another is needed. |
-| [`component.field_conflict`](component.field_conflict.md) | Two system blocks declare the same state field. |
-| [`component.duplicate_action`](component.duplicate_action.md) | One system block declares an action twice. |
-| [`component.foreign_field`](component.foreign_field.md) | A system block touches a field that another block owns. |
-| [`component.type_conflict`](component.type_conflict.md) | Two system blocks declare a type under one name with different values. |
-| [`component.parameter_conflict`](component.parameter_conflict.md) | Two system blocks give a shared action's parameter different types. |
+| [`component.field_conflict`](component.field_conflict.md) | A component declares the same state field twice. |
+| [`component.duplicate_action`](component.duplicate_action.md) | A component declares the same action twice. |
+| [`component.foreign_field`](component.foreign_field.md) | An action or initializer accesses another component’s state. |
+| [`component.type_conflict`](component.type_conflict.md) | Components declare the same type name with different definitions. |
+| [`component.parameter_conflict`](component.parameter_conflict.md) | A handler binds a parameter outside its shared signature. |
 
 New codes may be added; a code is never reused for a different meaning.

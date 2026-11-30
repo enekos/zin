@@ -403,7 +403,7 @@ fn induction_text(spec: Option<&Spec>, induction: &Induction) -> String {
             "  no reachable state looks like this one, but the properties do not rule it out; add an 'always' that does, so that each call preserves them on its own\n"
         }
         Broken::Fault { .. } => {
-            "  no reachable state looks like this one, but the properties do not rule it out; add an 'always' that does, or a 'requires' that refuses the call there\n"
+            "  no reachable state looks like this one, but the properties do not rule it out; add an 'always' that does, or an 'only when' guard that refuses the call there\n"
         }
     });
     text

@@ -183,8 +183,8 @@ Only make that promise if the real network keeps it. See
 
 ## Queues and channels
 
-A bounded list is a FIFO channel: append with `with`, take with `first of`
-and `rest of`.
+A bounded list is a FIFO channel: append with `queue.append(m)`, read with `queue.first()`,
+and remove the head with `queue.rest()`.
 
 ```zin
 action send(m: message)
@@ -198,10 +198,10 @@ action deliver
   queue becomes queue.rest()
 ```
 
-Guard every `first of` / `rest of` with `queue is not []`, and every append
+Guard every `queue.first()` / `queue.rest()` with `queue is not []`, and every append
 with a length check; the checker reports a full list or an empty read as a
 model fault otherwise. For an unordered mailbox, use a set; for a
-least-recently-used order, `order without k with k` moves `k` to the end.
+least-recently-used order, `order.remove_all(k).append(k)` moves `k` to the end.
 See [`examples/channel.zin`](https://github.com/enekos/zin/blob/main/examples/channel.zin)
 and [`examples/recency.zin`](https://github.com/enekos/zin/blob/main/examples/recency.zin).
 
@@ -343,7 +343,7 @@ an hour.
 ## `can reach` against vacuity
 
 A specification that can do nothing satisfies every `always`. A typo in a
-`requires` can make an important action impossible:
+A guard can make an important action impossible:
 
 ```zin
 action close

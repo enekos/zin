@@ -10,9 +10,7 @@ fn failure(source: &str) -> zin::Error {
 
 const LIGHT: &str = r#"system "Light"
 state
-  on is a boolean
-initially
-  on is false
+  on: boolean initially false
 action toggle
   on becomes not on
 "#;
@@ -71,26 +69,27 @@ fn fairness_rules_out_starving_a_continuously_enabled_action() {
         format!(
             r#"system "Spinner"
 state
-  done is a boolean
-  ticks is an integer from 0 to 1
-initially
-  done is false
-  ticks is 0
-eventually
+  done: boolean initially false
+  ticks: 0..1 initially 0
+must reach
   done
-terminal when done
+may stop only when done
 action tick
-  requires not done
+  only when not done
   ticks becomes 1 - ticks
-{fair}action finish
-  requires not done
+action finish
+{fair}
+  only when not done
   done becomes true
 "#
         )
     };
     let error = failure(&spec(""));
     assert!(error.message.contains("can run forever"), "{error}");
-    check(&spec("fair ")).unwrap();
+    check(&spec(
+        "  assume each call eventually runs if it stays enabled",
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -110,22 +109,21 @@ fn strong_fairness_still_allows_a_cycle_that_never_enables_the_action() {
     let error = failure(
         r#"system "Detour"
 state
-  at is one of home, park, shop, done
-initially
-  at is home
-eventually
+  at: one of home, park, shop, done initially home
+must reach
   at is done
 action to_park
-  requires at is home
+  only when at is home
   at becomes park
 action to_shop
-  requires at is home
+  only when at is home
   at becomes shop
 action back
-  requires at is park or at is shop
+  only when at is park or at is shop
   at becomes home
-strongly fair action finish
-  requires at is shop
+action finish
+  assume each call eventually runs if enabled infinitely often
+  only when at is shop
   at becomes done
 "#,
     );
@@ -146,30 +144,34 @@ fn strong_fairness_on_a_call_enabled_in_part_of_a_loop_forces_it() {
         format!(
             r#"system "Doorbell"
 state
-  light is a boolean
-  answered is a boolean
-initially
-  light is false
-  answered is false
-eventually
+  light: boolean initially false
+  answered: boolean initially false
+must reach
   answered
-terminal when answered
-fair action flicker
-  requires not answered
+may stop only when answered
+action flicker
+  assume each call eventually runs if it stays enabled
+  only when not answered
   light becomes not light
-{fairness}action answer
-  requires light and not answered
+action answer
+{fairness}
+  only when light and not answered
   answered becomes true
 "#
         )
     };
     assert!(failure(&source("")).message.contains("can run forever"));
     assert!(
-        failure(&source("fair "))
-            .message
-            .contains("can run forever")
+        failure(&source(
+            "  assume each call eventually runs if it stays enabled"
+        ))
+        .message
+        .contains("can run forever")
     );
-    check(&source("strongly fair ")).unwrap();
+    check(&source(
+        "  assume each call eventually runs if enabled infinitely often",
+    ))
+    .unwrap();
 }
 
 #[test]
@@ -177,18 +179,14 @@ fn strongly_needs_fair_action() {
     let error = failure(
         r#"system "Typo"
 state
-  on is a boolean
-initially
-  on is false
+  on: boolean initially false
 strongly action toggle
   on becomes not on
 "#,
     );
-    assert_eq!(error.line, Some(6));
+    assert_eq!(error.line, Some(4));
     assert!(
-        error
-            .message
-            .contains("expected 'strongly fair action <name>'"),
+        error.message.contains("unrecognized declaration"),
         "{error}"
     );
 }
@@ -198,13 +196,11 @@ fn stopping_before_the_goal_violates_eventually() {
     let error = failure(
         r#"system "Stops short"
 state
-  step is an integer from 0 to 2
-initially
-  step is 0
-eventually
+  step: 0..2 initially 0
+must reach
   step is 2
 action advance
-  requires step is 0
+  only when step is 0
   step becomes 1
 "#,
     );
@@ -218,22 +214,27 @@ fn leads_to_holds_only_when_every_premise_state_recovers() {
         format!(
             r#"system "Alarm"
 state
-  alarm is one of quiet, ringing
-initially
-  alarm is quiet
-whenever alarm is ringing eventually alarm is quiet
-fair action trip
-  requires alarm is quiet
+  alarm: one of quiet, ringing initially quiet
+whenever alarm is ringing
+  must reach alarm is quiet
+action trip
+  assume each call eventually runs if it stays enabled
+  only when alarm is quiet
   alarm becomes ringing
-{recover}action silence
-  requires alarm is ringing
+action silence
+{recover}
+  only when alarm is ringing
   alarm becomes quiet
 "#
         )
     };
-    check(&spec("fair ")).unwrap();
+    check(&spec(
+        "  assume each call eventually runs if it stays enabled",
+    ))
+    .unwrap();
     // Without `silence` the alarm rings with nothing left to do.
-    let stuck = spec("fair ").replace("  alarm becomes quiet", "  alarm becomes ringing");
+    let stuck = spec("  assume each call eventually runs if it stays enabled")
+        .replace("  alarm becomes quiet", "  alarm becomes ringing");
     assert_eq!(failure(&stuck).kind, ErrorKind::Violation);
 }
 
@@ -242,15 +243,13 @@ fn always_possible_finds_a_state_with_no_way_back() {
     let error = failure(
         r#"system "Trapdoor"
 state
-  room is one of hall, cellar
-initially
-  room is hall
-always possible room is hall
+  room: one of hall, cellar initially hall
+from any state can reach room is hall
 action fall
-  requires room is hall
+  only when room is hall
   room becomes cellar
 action pace
-  requires room is cellar
+  only when room is cellar
   room becomes cellar
 "#,
     );
@@ -263,7 +262,7 @@ action pace
 
 #[test]
 fn sometimes_needs_a_witness() {
-    let error = failure(&format!("{LIGHT}sometimes\n  on and not on\n"));
+    let error = failure(&format!("{LIGHT}can reach\n  on and not on\n"));
     assert_eq!(error.kind, ErrorKind::Violation);
     assert!(error.message.contains("no reachable state"), "{error}");
 }
@@ -273,15 +272,13 @@ fn deadlock_is_reported_when_terminal_states_are_declared() {
     let error = failure(
         r#"system "Door"
 state
-  door is one of open, closed, jammed
-initially
-  door is closed
-terminal when door is open
+  door: one of open, closed, jammed initially closed
+may stop only when door is open
 action open
-  requires door is closed
+  only when door is closed
   door becomes open
 action jam
-  requires door is closed
+  only when door is closed
   door becomes jammed
 "#,
     );
@@ -294,15 +291,16 @@ fn out_of_range_assignment_is_a_model_fault_with_a_trace() {
     let error = failure(
         r#"system "Overflow"
 state
-  n is an integer from 0 to 2
-initially
-  n is 0
+  n: 0..2 initially 0
 action bump
   n becomes n + 1
 "#,
     );
     assert_eq!(error.kind, ErrorKind::Model);
-    assert!(error.message.contains("add a 'requires'"), "{error}");
+    assert!(
+        error.message.contains("add an 'only when' guard"),
+        "{error}"
+    );
     assert_eq!(error.trace.expect("a trace").steps.len(), 2);
 }
 
@@ -312,11 +310,9 @@ fn state_limit_is_enforced() {
         r#"system "Big"
 explore at most 10 states
 state
-  n is an integer from 0 to 100
-initially
-  n is 0
+  n: 0..100 initially 0
 action bump
-  requires n < 100
+  only when n < 100
   n becomes n + 1
 "#,
     );
@@ -327,23 +323,19 @@ action bump
 fn maps_quantifiers_and_conditionals_evaluate() {
     let verification = check(
         r#"system "Votes"
-types
-  voter is one of ann, ben, cat
+type voter is one of ann, ben, cat
 state
-  vote is a map from voter to a boolean
-  passed is a boolean
-initially
-  vote of every voter is false
-  passed is false
+  vote: map from voter to boolean initially map {each: false}
+  passed: boolean initially false
 always
-  passed is ((number of v in voter where vote of v) >= 2)
-sometimes
-  every v in voter satisfies vote[v]
-  passed and some v in voter satisfies not vote of v
-action approve(v is a voter)
-  requires not vote of v
-  vote of v becomes true
-  passed becomes if (number of w in voter where vote of w) >= 1 then true else false
+  passed is (count(v in voter where vote[v]) >= 2)
+can reach
+  every v in voter satisfies (vote[v])
+  passed and some v in voter satisfies (not vote[v])
+action approve(v: voter)
+  only when not vote[v]
+  vote[v] becomes true
+  passed becomes if count(w in voter where vote[w]) >= 1 then true else false
 "#,
     )
     .unwrap();
@@ -355,11 +347,8 @@ fn assignments_in_one_action_read_the_state_before_the_action() {
     check(
         r#"system "Swap"
 state
-  a is an integer from 0 to 1
-  b is an integer from 0 to 1
-initially
-  a is 0
-  b is 1
+  a: 0..1 initially 0
+  b: 0..1 initially 1
 always
   a + b is 1
 action swap
@@ -382,7 +371,9 @@ fn scenario_failures_name_the_scenario() {
     ));
     assert_eq!(error.kind, ErrorKind::Violation);
     assert!(error.message.contains("Wrong"), "{error}");
-    let error = failure(&format!("{LIGHT}scenario \"Refused\"\n  reject toggle\n"));
+    let error = failure(&format!(
+        "{LIGHT}scenario \"Refused\"\n  expect refusal of toggle\n"
+    ));
     assert!(error.message.contains("Refused"), "{error}");
 }
 
@@ -390,23 +381,15 @@ fn scenario_failures_name_the_scenario() {
 fn parse_errors_carry_line_numbers() {
     for (source, line, needle) in [
         ("state\n  x is a boolean\n", 1, "system"),
+        ("system \"S\"\nstate\n  x: frog initially 1\n", 3, "frog"),
         (
-            "system \"S\"\nstate\n  x is a frog\ninitially\n  x is 1\n",
-            3,
-            "frog",
-        ),
-        (
-            "system \"S\"\nstate\n  x is a boolean\ninitially\n  x is false\naction a\n  y becomes true\n",
-            7,
+            "system \"S\"\nstate\n  x: boolean initially false\naction a\n  y becomes true\n",
+            5,
             "y",
         ),
+        ("system \"S\"\nstate\n  x: boolean initially 3\n", 3, ""),
         (
-            "system \"S\"\nstate\n  x is a boolean\ninitially\n  x is 3\n",
-            5,
-            "",
-        ),
-        (
-            "system \"S\"\nstate\n  x is a boolean\n  x is a boolean\ninitially\n  x is false\n",
+            "system \"S\"\nstate\n  x: boolean initially false\n  x: boolean initially false\n",
             4,
             "x",
         ),
@@ -421,7 +404,7 @@ fn parse_errors_carry_line_numbers() {
 #[test]
 fn hostile_input_is_rejected_without_panicking() {
     let deep = format!(
-        "system \"S\"\nstate\n  x is a boolean\ninitially\n  x is false\nalways\n  {}x{}\n",
+        "system \"S\"\nstate\n  x: boolean initially false\nalways\n  {}x{}\n",
         "(".repeat(10_000),
         ")".repeat(10_000)
     );

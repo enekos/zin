@@ -7,7 +7,7 @@ pub const DEFAULT_STATE_LIMIT: usize = 1_000_000;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     pub name: String,
-    /// The `system` blocks a composition was made from; empty for one system.
+    /// The named components a system was built from; empty for one system.
     pub components: Vec<String>,
     pub state_limit: usize,
     pub fingerprint: String,
@@ -15,6 +15,8 @@ pub struct Spec {
     pub sources: BTreeMap<String, String>,
     pub(crate) source_map: Option<std::sync::Arc<crate::source::SourceMap>>,
     pub(crate) component_specs: std::sync::Arc<[Spec]>,
+    /// Whole-system call names mapped to this projection’s local actions.
+    pub(crate) local_actions: BTreeMap<String, String>,
     pub definitions: BTreeMap<String, Condition>,
     pub types: Vec<TypeDecl>,
     pub state: Vec<Field>,
@@ -36,6 +38,7 @@ impl Spec {
             sources: BTreeMap::new(),
             source_map: None,
             component_specs: std::sync::Arc::new([]),
+            local_actions: BTreeMap::new(),
             definitions: BTreeMap::new(),
             types: Vec::new(),
             state: Vec::new(),
@@ -114,18 +117,18 @@ pub enum TypeExpr {
         key: String,
         value: Box<TypeExpr>,
     },
-    /// `a record with (name is <type>, ...)`: named members, in order.
+    /// `record(name: <type>, ...)`: named members, in order.
     Record(Vec<Field>),
     /// `<type> or nothing`: a value of the type, or no value.
     Optional(Box<TypeExpr>),
-    /// `a set of <type>`: any selection of the named finite type's values.
+    /// `set of <type>`: any selection of the named finite type's values.
     Set(String),
-    /// `a list of at most <capacity> <type>`: values in order, up to a bound.
+    /// `list of at most <capacity> <type>`: values in order, up to a bound.
     List {
         capacity: usize,
         element: Box<TypeExpr>,
     },
-    /// `one of idle, running with (attempts is <type>), ...`: an enumeration
+    /// `one of idle, running(attempts: <type>), ...`: an enumeration
     /// whose values may carry members. Each case has its members, possibly none.
     Variant(Vec<(String, Vec<Field>)>),
 }
@@ -133,23 +136,23 @@ pub enum TypeExpr {
 impl fmt::Display for TypeExpr {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Integer { min, max } => write!(formatter, "an integer from {min} to {max}"),
+            Self::Integer { min, max } => write!(formatter, "{min}..{max}"),
             Self::Enum { values } => write!(formatter, "one of {}", values.join(", ")),
-            Self::Boolean => formatter.write_str("a boolean"),
+            Self::Boolean => formatter.write_str("boolean"),
             Self::Named(name) => formatter.write_str(name),
-            Self::Map { key, value } => write!(formatter, "a map from {key} to {value}"),
+            Self::Map { key, value } => write!(formatter, "map from {key} to {value}"),
             Self::Record(members) => {
                 let members = members
                     .iter()
-                    .map(|member| format!("{} is {}", member.name, member.kind))
+                    .map(|member| format!("{}: {}", member.name, member.kind))
                     .collect::<Vec<_>>()
                     .join(", ");
-                write!(formatter, "a record with ({members})")
+                write!(formatter, "record({members})")
             }
             Self::Optional(value) => write!(formatter, "{value} or nothing"),
-            Self::Set(element) => write!(formatter, "a set of {element}"),
+            Self::Set(element) => write!(formatter, "set of {element}"),
             Self::List { capacity, element } => {
-                write!(formatter, "a list of at most {capacity} {element}")
+                write!(formatter, "list of at most {capacity} {element}")
             }
             Self::Variant(cases) => {
                 let cases = cases
@@ -160,10 +163,10 @@ impl fmt::Display for TypeExpr {
                         } else {
                             let members = members
                                 .iter()
-                                .map(|member| format!("{} is {}", member.name, member.kind))
+                                .map(|member| format!("{}: {}", member.name, member.kind))
                                 .collect::<Vec<_>>()
                                 .join(", ");
-                            format!("{name} with ({members})")
+                            format!("{name}({members})")
                         }
                     })
                     .collect::<Vec<_>>()
@@ -372,11 +375,14 @@ impl Value {
                     .collect::<Vec<_>>()
                     .join(", ")
             ),
-            Self::Tagged { tag, members } => format!(
-                "{} with {}",
-                Self::Symbol(tag.clone()).source(),
-                Self::Map(members.clone()).source()
-            ),
+            Self::Tagged { tag, members } => {
+                let values = members
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {}", v.source()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}({values})", Self::Symbol(tag.clone()).source())
+            }
             Self::Integer(_) | Self::Boolean(_) | Self::Nothing => self.to_string(),
         }
     }
@@ -465,14 +471,6 @@ pub enum Expr {
         name: String,
         span: Span,
     },
-    /// `name of key` or `name[key]`: an entry of the map field `name`, or the
-    /// member `name` of the record `key`, decided by the types.
-    Index {
-        map: String,
-        key: Box<Expr>,
-        /// The map's name.
-        span: Span,
-    },
     /// `base[key]` where `base` is itself an entry or member: `m[a][b]`.
     Subscript {
         base: Box<Expr>,
@@ -480,6 +478,12 @@ pub enum Expr {
     },
     /// `{name: value, ...}`: a record value.
     Record(Vec<(String, Expr)>),
+    /// A case constructor, such as `running(attempt: 2)`.
+    Case {
+        name: String,
+        members: Vec<(String, Expr)>,
+        span: Span,
+    },
     /// `[a, b, ...]`: the items of a list or the members of a set.
     Items(Vec<Expr>),
     /// `every <type>` as a key in an assignment target: all keys at once.
@@ -555,7 +559,6 @@ impl Expr {
     pub(crate) fn children_mut(&mut self) -> Vec<&mut Expr> {
         match self {
             Self::Literal(_) | Self::Name { .. } | Self::Every(_) => vec![],
-            Self::Index { key, .. } => vec![key],
             Self::Member { base, .. } => vec![base],
             Self::Checked { value, .. } | Self::Unary { value, .. } => vec![value],
             Self::Subscript { base, key } => vec![base, key],
@@ -567,7 +570,9 @@ impl Expr {
                 otherwise,
             } => vec![condition, then, otherwise],
             Self::Quantified { body, .. } => vec![body],
-            Self::Record(members) => members.iter_mut().map(|(_, v)| v).collect(),
+            Self::Record(members) | Self::Case { members, .. } => {
+                members.iter_mut().map(|(_, v)| v).collect()
+            }
             Self::Items(items) => items.iter_mut().collect(),
             Self::Map { entries, default } => entries
                 .iter_mut()

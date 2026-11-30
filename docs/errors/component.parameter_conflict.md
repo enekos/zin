@@ -1,55 +1,46 @@
 # `component.parameter_conflict`
 
-Two system blocks give a shared action's parameter different types.
+A handler binds a parameter outside its shared signature.
 
-A shared action's parameters with the same name are the same value, which is
-how a shared action passes data between components, so they need the same
-type. Give the parameters one type, or different names if they are
-different values.
+Each participant chooses which of the declared parameters to bind.
 
 ## Example
 
 ```zin
-system "Sender"
-state
-  last is an integer from 0 to 3
-initially
-  last is 0
-action send(n is an integer from 0 to 3)
-  last becomes n
-
-system "Receiver"
-state
-  got is an integer from 0 to 3
-initially
-  got is 0
-action send(n is an integer from 1 to 3)
-  got becomes n
+system "Messages"
+share send(n: 0..3) between Sender and Receiver
+component Sender
+  state
+    last: 0..3 initially 0
+  on send(n)
+    last becomes n
+component Receiver
+  state
+    got: 0..3 initially 0
+  on send(amount)
+    got becomes amount
 ```
 
 ```text
-spec: line 14: Receiver gives parameter n of the shared action send the type an integer from 1 to 3, but another component gives it an integer from 0 to 3 (first declared on line 6)
+spec: line 11: unknown shared parameter amount (first declared on line 2)
   = see: zin explain component.parameter_conflict
 ```
 
 ## Fix
 
-Use one range for the value both sides see.
+Bind the parameter declared in the share.
 
 ```zin
-system "Sender"
-state
-  last is an integer from 0 to 3
-initially
-  last is 0
-action send(n is an integer from 0 to 3)
-  last becomes n
-
-system "Receiver"
-state
-  got is an integer from 0 to 3
-initially
-  got is 0
-action send(n is an integer from 0 to 3)
-  got becomes n
+system "Messages"
+share send(n: 0..3) between Sender and Receiver
+component Sender
+  state
+    last: 0..3 initially 0
+  on send(n)
+    last becomes n
+component Receiver
+  state
+    got: 0..3 initially 0
+  on send(n)
+    got becomes n
 ```

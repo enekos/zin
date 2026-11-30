@@ -373,7 +373,7 @@ is the same recorder for code that runs in a browser.
 ## Auditing the specification
 
 Conformance is only as strong as the specification. `zin audit spec.zin`
-applies small changes (drop a `requires`, drop an assignment, flip a
+applies small changes (drop an `only when` guard, drop an assignment, flip a
 comparison, shift a constant) and re-checks each mutant:
 
 - **caught**: a property or scenario fails. Good.

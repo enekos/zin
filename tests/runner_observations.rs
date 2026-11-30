@@ -37,9 +37,9 @@ fn state(json: &Json) -> State {
 /// observations the way maps do: every key, and nothing else.
 fn kind(item: &Value) -> String {
     match item {
-        Value::Boolean(_) => "a boolean".into(),
-        Value::Integer(_) => "an integer from 0 to 2".into(),
-        Value::Nothing => "an integer from 0 to 2 or nothing".into(),
+        Value::Boolean(_) => "boolean".into(),
+        Value::Integer(_) => "0..2".into(),
+        Value::Nothing => "0..2 or nothing".into(),
         Value::Tagged { .. } => unreachable!("fixtures write cases as objects"),
         Value::List(items) => {
             let symbols: Vec<String> = items
@@ -52,16 +52,16 @@ fn kind(item: &Value) -> String {
             let element = match items.first() {
                 Some(Value::Symbol(_)) => format!("one of {}, other", symbols.join(", ")),
                 Some(item) => kind(item),
-                None => "an integer from 0 to 2".into(),
+                None => "0..2".into(),
             };
-            format!("a list of at most 3 {element}")
+            format!("list of at most 3 {element}")
         }
         Value::Symbol(_) => format!("one of {}, other", item.source()),
         Value::Map(entries) => format!(
-            "a record with ({})",
+            "record({})",
             entries
                 .iter()
-                .map(|(member, value)| format!("{member} is {}", kind(value)))
+                .map(|(member, value)| format!("{member}: {}", kind(value)))
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
@@ -69,14 +69,11 @@ fn kind(item: &Value) -> String {
 }
 
 fn model(expected: &State) -> String {
-    let (mut fields, mut initial) = (String::new(), String::new());
-    for (name, item) in expected {
-        fields.push_str(&format!("  {name} is {}\n", kind(item)));
-        initial.push_str(&format!("  {name} is {}\n", item.source()));
-    }
-    format!(
-        "system \"Observer\"\nstate\n{fields}initially\n{initial}action tick\n  requires true\n"
-    )
+    let fields = expected
+        .iter()
+        .map(|(name, item)| format!("  {name}: {} initially {}\n", kind(item), item.source()))
+        .collect::<String>();
+    format!("system \"Observer\"\nstate\n{fields}action tick\n  only when true\n")
 }
 
 #[test]
@@ -108,18 +105,7 @@ fn rust_and_trace_replay_share_the_runner_observation_contract() {
 
 #[test]
 fn a_set_observation_holds_each_member_once() {
-    let src = "\
-system \"Rooms\"
-types
-  person is one of ann, ben
-state
-  inside is a set of person
-initially
-  inside is []
-action enter(p is a person)
-  requires not inside has p
-  inside becomes inside with p
-";
+    let src = "system \"Rooms\"\ntype person is one of ann, ben\nstate\n  inside: set of person initially set {}\naction enter(p: person)\n  only when p not in inside\n  inside becomes inside.add(p)\n";
     let checked = verify(&parse(src).unwrap()).unwrap();
     let run = |second: &str| {
         let trace = format!(

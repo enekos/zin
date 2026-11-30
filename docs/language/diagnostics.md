@@ -199,7 +199,7 @@ ok Never: 3 states, 2 transitions, 0 properties, 0 scenarios
 ```
 
 An action no reachable state enables is dead code in the model, and the plan
-can only test that it is always refused. Usually a `requires` is too strict
+can only test that it is always refused. Usually an `only when` guard is too strict
 or a range too small.
 
 ### Unguarded reads
@@ -305,15 +305,15 @@ check whether a range can shrink or a field can go; see
 | --- | --- |
 | `unknown name X; declare it or use a quoted enum value` | typo (try `--fix`), or quote an enum value that reads as a keyword |
 | `cannot compare a number with an enum value` | compare like with like; check which field you meant |
-| `X has no initial value; set it in the initially block` | add it, or `of every` for maps |
+| `X has no initial value; give its field an initializer` | add an inline initializer, or use `map {each: value}` for a map |
 | `this value is already assigned in the same block` | one write per slot per action; merge into one `if` |
 | `initial values must be constants` | use a literal; derive the rest with an action |
 | `only a state field, or an entry or member of one, can be assigned` | parameters are read-only; optional records and cases are assigned whole |
-| `... would become N, but it is an integer from A to B` | add a `requires` that refuses the step |
+| `... would become N, but it is an integer from A to B` | add an `only when` guard that refuses the step |
 | `division by zero while evaluating ...` | guard with `x is 0 or ...` on the left |
 | `X is nothing` / `job is not running, so it has no attempt` | guard the read or use `or else` |
-| `queue is full` | require `length of queue < N` before appending |
-| `running carries members; write 'running with {...}'` | give the case its members |
+| `queue is full` | require `queue.size() < N` before appending |
+| `running carries members; write 'running(member: value)'` | give the case its members |
 | `both branches of 'if' must have the same kind of value` | make both branches one type |
 | `expected 'satisfies', found 'integer'` | quantify over a named type, not an inline range |
 | `unexpected '<='` | comparisons do not chain; use `and` |

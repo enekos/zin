@@ -79,7 +79,7 @@ fn record_type_errors_name_the_member() {
         "only when orders[c].status is paid",
         "only when orders[c].colour is paid",
     ));
-    assert_eq!(unknown.message, "orders has no member colour");
+    assert_eq!(unknown.message, "orders[c] has no member colour");
     let compared = error(&ORDERS.replace(
         "only when orders[c].status is paid",
         "only when orders[c] is paid",
@@ -94,7 +94,7 @@ fn record_type_errors_name_the_member() {
         "",
     ));
     assert!(
-        partial.message.contains("who of last has no initial value"),
+        partial.message.contains("last.who has no initial value"),
         "{partial}"
     );
     let range = error(&ORDERS.replace(
@@ -103,9 +103,7 @@ fn record_type_errors_name_the_member() {
     ));
     assert_eq!(range.kind, ErrorKind::Model);
     assert!(
-        range
-            .message
-            .contains("items of orders of ann would become 3"),
+        range.message.contains("orders[ann].items would become 3"),
         "{range}"
     );
 }
@@ -260,20 +258,18 @@ fn reading_nothing_is_a_fault_unless_guarded() {
 fn a_value_compares_with_an_optional_without_unwrapping_it() {
     let source = r#"system "Ask"
 state
-  asked is an integer from 1 to 3 or nothing
-initially
-  asked is nothing
+  asked: 1..3 or nothing initially nothing
 always
   asked is 2 implies asked is not nothing
-sometimes
+can reach
   asked is 2
 never
   asked is 0
-action ask(n is an integer from 1 to 3)
-  requires asked is nothing
+action ask(n: 1..3)
+  only when asked is nothing
   asked becomes n
 action answer
-  requires asked is not nothing
+  only when asked is not nothing
   asked becomes if asked > 2 then nothing else asked + 1
 "#;
     let verification = verify(&parse(source).unwrap()).unwrap();
@@ -500,27 +496,24 @@ fn list_faults_and_type_errors() {
 #[test]
 fn removing_from_a_list_keeps_the_others_in_order() {
     let source = r#"system "Remove"
-types
-  item is one of a, b
+type item is one of a, b
 state
-  l is a list of at most 4 item
-initially
-  l is [a, b, a, b]
+  l: list of at most 4 item initially [a, b, a, b]
 action drop_a
-  requires l has a
-  l becomes l without a
+  only when a in l
+  l becomes l.remove_all(a)
 action drop_b
-  requires l has b
-  l becomes l without b
+  only when b in l
+  l becomes l.remove_all(b)
 scenario "Drop a then b"
   drop_a
-  expect l is [b, b] and length of l is 2
+  expect l is [b, b] and l.size() is 2
   drop_b
   expect l is []
-  reject drop_a
+  expect refusal of drop_a
 scenario "Drop b"
   drop_b
-  expect l is [a, a] and first of l is a
+  expect l is [a, a] and l.first() is a
 "#;
     verify(&parse(source).unwrap()).unwrap();
 }
@@ -606,7 +599,7 @@ fn case_errors_and_faults() {
     let bare = error(&RETRY.replace("  job becomes succeeded", "  job becomes running"));
     assert_eq!(
         bare.message,
-        "running carries members; write 'running with {attempt: ...}'"
+        "running carries members; write 'running(attempt: ...)'"
     );
     let read = error(&RETRY.replace(
         "only when job matches running and job.attempt is 3",
@@ -682,31 +675,25 @@ fn an_implementation_with_an_enum_conforms() {
 
 #[test]
 fn map_literal_entries_of_different_types_share_one_layout() {
-    let source = "\
-system \"Mixed\"
-types
-  key is one of ka, kb, kc
-  phase is one of idle, run with (n is an integer from 0 to 3)
+    let source = r#"system "Mixed"
+type key is one of ka, kb, kc
+type phase is one of idle, run(n: 0..3)
 state
-  level is a map from key to an integer from 0 to 3 or nothing
-  task is a map from key to a phase
-  hold is a map from key to a record with (a is a boolean or nothing, b is an integer from 0 to 3)
-initially
-  level is {ka: nothing, kb: 2, kc: nothing}
-  task is {ka: idle, kb: run with {n: 2}, kc: idle}
-  hold of every key is {a: nothing, b: 0}
-always level is {ka: nothing, kb: 2, kc: nothing} or level is {ka: 1, kb: nothing, kc: 1}
-always task is {ka: idle, kb: run with {n: 2}, kc: idle}
+  level: map from key to 0..3 or nothing initially map {ka: nothing, kb: 2, kc: nothing}
+  task: map from key to phase initially map {ka: idle, kb: run(n: 2), kc: idle}
+  hold: map from key to record(a: boolean or nothing, b: 0..3) initially map {each: {a: nothing, b: 0}}
+always level is map {ka: nothing, kb: 2, kc: nothing} or level is map {ka: 1, kb: nothing, kc: 1}
+always task is map {ka: idle, kb: run(n: 2), kc: idle}
 action set
-  level becomes {ka: 1, kb: nothing, kc: 1}
-  hold becomes {ka: {a: nothing, b: 1}, kb: {a: true, b: 2}, kc: {a: nothing, b: 3}}
-scenario \"set\"
-  expect level of kb is 2 and level of ka is nothing
-  expect task of kb is run with {n: 2}
+  level becomes map {ka: 1, kb: nothing, kc: 1}
+  hold becomes map {ka: {a: nothing, b: 1}, kb: {a: true, b: 2}, kc: {a: nothing, b: 3}}
+scenario "set"
+  expect level[kb] is 2 and level[ka] is nothing
+  expect task[kb] is run(n: 2)
   set
-  expect level of ka is 1 and level of kb is nothing and level of kc is 1
-  expect hold of kb is {a: true, b: 2} and hold of ka is {a: nothing, b: 1}
-";
+  expect level[ka] is 1 and level[kb] is nothing and level[kc] is 1
+  expect hold[kb] is {a: true, b: 2} and hold[ka] is {a: nothing, b: 1}
+"#;
     let verification = verify(&parse(source).unwrap()).unwrap();
     assert_eq!(verification.graph.state_count(), 2);
 }

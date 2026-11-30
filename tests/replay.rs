@@ -3,14 +3,12 @@ use zin::{ErrorKind, PlanOptions, State, Value, audit, check_trace_reader, parse
 
 const SWITCH: &str = r#"system "Switch"
 state
-  active is a boolean
-initially
-  active is false
+  active: boolean initially false
 action start
-  requires not active
+  only when not active
   active becomes true
 action stop
-  requires active
+  only when active
   active becomes false
 "#;
 

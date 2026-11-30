@@ -57,11 +57,11 @@ codes! {
     Limit = "limit": "Exploration stopped at a limit before it could decide.";
     NameUnknown = "name.unknown": "A name that nothing declares.";
     TypeMismatch = "type.mismatch": "A value of one type where another is needed.";
-    ComponentFieldConflict = "component.field_conflict": "Two system blocks declare the same state field.";
-    ComponentDuplicateAction = "component.duplicate_action": "One system block declares an action twice.";
-    ComponentForeignField = "component.foreign_field": "A system block touches a field that another block owns.";
-    ComponentTypeConflict = "component.type_conflict": "Two system blocks declare a type under one name with different values.";
-    ComponentParameterConflict = "component.parameter_conflict": "Two system blocks give a shared action's parameter different types.";
+    ComponentFieldConflict = "component.field_conflict": "A component declares the same state field twice.";
+    ComponentDuplicateAction = "component.duplicate_action": "A component declares the same action twice.";
+    ComponentForeignField = "component.foreign_field": "An action or initializer accesses another component’s state.";
+    ComponentTypeConflict = "component.type_conflict": "Components declare the same type name with different definitions.";
+    ComponentParameterConflict = "component.parameter_conflict": "A handler binds a parameter outside its shared signature.";
 }
 
 /// Every diagnostic code, in the order of `docs/errors/README.md`.

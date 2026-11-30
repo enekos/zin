@@ -1,6 +1,7 @@
 //! Resolve explicit component agreements before building the synchronized product.
 use super::{Line, Token, Tokens, after_keyword, body, parse_action, split_at_word};
 use crate::ast::{Action, Expr, ScenarioStep, Spec};
+use crate::explain::Code;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -75,7 +76,10 @@ fn handler(
                 .iter()
                 .find(|p| p.name == name)
                 .ok_or_else(|| {
-                    Error::at(line.number, format!("unknown shared parameter {name}")).spanned(span)
+                    Error::at(line.number, format!("unknown shared parameter {name}"))
+                        .coded(Code::ComponentParameterConflict)
+                        .spanned(span)
+                        .related(share.signature.span)
                 })?;
             if action.params.iter().any(|p| p.name == name) {
                 return Err(Error::at(
@@ -158,18 +162,20 @@ pub(super) fn parse(lines: Vec<Line>) -> Result<Spec> {
         ));
     }
     for part in &parts {
-        let mut names = BTreeSet::new();
+        let mut names = BTreeMap::new();
         for action in &part.actions {
-            if !names.insert(&action.name) {
+            if let Some(first) = names.insert(&action.name, action.span) {
                 return Err(Error::at(
                     action.line,
                     format!("duplicate action {} in {}", action.name, part.name),
                 )
-                .spanned(action.span));
+                .coded(Code::ComponentDuplicateAction)
+                .spanned(action.span)
+                .related(first));
             }
         }
     }
-    let originals = parts.clone();
+    let mut originals = parts.clone();
     let mut names = Names::new(&parts, &shares);
     names.fields.insert(
         root.name.clone(),
@@ -187,6 +193,20 @@ pub(super) fn parse(lines: Vec<Line>) -> Result<Spec> {
     let mut spec = crate::compose::compose(parts)?;
     spec.name = system;
     spec.components = originals.iter().map(|p| p.name.clone()).collect();
+    for part in &mut originals {
+        part.local_actions = names
+            .actions
+            .get(&part.name)
+            .into_iter()
+            .flatten()
+            .map(|(local, wire)| (wire.clone(), local.clone()))
+            .collect();
+        // The whole system has checked these and projects its worked scenarios below.
+        part.properties.clear();
+        part.terminal = None;
+        part.scenarios.clear();
+        Names::new(std::slice::from_ref(part), &BTreeMap::new()).resolve(part, false)?;
+    }
     spec.component_specs = originals.into();
     for action in &mut spec.actions {
         if let Some(share) = shares.get(&action.name) {
@@ -342,7 +362,8 @@ impl Names {
         {
             if !public && who != owner {
                 return Err(
-                    Error::at(span.line, format!("{owner} cannot read {who}.{name}"))
+                    Error::at(span.line, format!("{owner} cannot access {who}.{name}"))
+                        .coded(Code::ComponentForeignField)
                         .spanned(*span),
                 );
             }
@@ -374,7 +395,8 @@ impl Names {
                 .find(|(other, ns)| other.as_str() != owner && ns.contains_key(name))
         {
             return Err(
-                Error::at(span.line, format!("{owner} cannot read {foreign}.{name}"))
+                Error::at(span.line, format!("{owner} cannot access {foreign}.{name}"))
+                    .coded(Code::ComponentForeignField)
                     .spanned(*span),
             );
         }

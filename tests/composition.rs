@@ -15,29 +15,26 @@ const REQUEST_REPLY: &str = include_str!("../examples/request-reply.zin");
 /// The same system as `examples/request-reply.zin`, written by hand as one block.
 const FLAT: &str = r#"system "Flat"
 state
-  waiting is a boolean
-  asked is an integer from 0 to 3
-  job is an integer from 0 to 3
-  done is a boolean
-initially
-  waiting is false
-  asked is 0
-  job is 0
-  done is false
-action request(n is an integer from 1 to 3)
-  requires not waiting
-  requires job is 0
+  waiting: boolean initially false
+  asked: 0..3 initially 0
+  job: 0..3 initially 0
+  done: boolean initially false
+action request(n: 1..3)
+  only when not waiting
+  only when job is 0
   waiting becomes true
   asked becomes n
   job becomes n
-fair action reply(n is an integer from 1 to 3)
-  requires waiting and asked is n
-  requires done and job is n
+action reply(n: 1..3)
+  assume each call eventually runs if it stays enabled
+  only when waiting and asked is n
+  only when done and job is n
   waiting becomes false
   job becomes 0
   done becomes false
-fair action work
-  requires job is not 0 and not done
+action work
+  assume each call eventually runs if it stays enabled
+  only when job is not 0 and not done
   done becomes true
 "#;
 
@@ -99,7 +96,10 @@ fn components_share_no_state() {
         "only when waiting and asked is n",
         "only when waiting and Server.job is n",
     ));
-    assert!(error.message.contains("cannot read Server.job"), "{error}");
+    assert!(
+        error.message.contains("cannot access Server.job"),
+        "{error}"
+    );
     let error =
         failure(&REQUEST_REPLY.replace("done becomes true", "Client.waiting becomes false"));
     assert!(error.message.contains("Client.waiting"), "{error}");
@@ -180,28 +180,30 @@ fn an_unknown_or_stateless_component_is_a_usage_error() {
 fn another_components_parameter_never_changes_what_a_name_means() {
     let painter = r#"system "Painter"
 state
-  hue is one of red, blue
-  coats is an integer from 0 to 2
-initially
-  hue is blue
-  coats is 0
+  hue: one of red, blue initially blue
+  coats: 0..2 initially 0
 action paint
-  requires coats is 0
+  only when coats is 0
   hue becomes red
   coats becomes coats + 1
 always hue is red or coats is 0
 always coats is 0 or coats is 1
 "#;
     check(painter).unwrap();
+    let body = painter
+        .lines()
+        .skip(1)
+        .map(|line| format!("  {}\n", line.replace("action paint", "on paint")))
+        .collect::<String>();
     let composed = format!(
-        r#"{painter}
-system "Palette"
-state
-  picked is one of red, blue
-initially
-  picked is red
-action paint(red is one of red, blue)
-  picked becomes red
+        r#"system "Painting"
+share paint(red: one of red, blue) between Painter and Palette
+component Painter
+{body}component Palette
+  state
+    picked: one of red, blue initially red
+  on paint(red)
+    picked becomes red
 "#
     );
     let verification = check(&composed).unwrap();

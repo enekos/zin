@@ -21,7 +21,7 @@ adapter lets them see. `zin audit` measures the first, `zin observe` the second.
 
 ## `zin audit`: is the specification pinned down?
 
-A specification is a list of rules (`requires` lines and assignments) plus claims about them
+A specification is a list of rules (`only when` guards and assignments) plus claims about them
 (properties and scenarios). A rule that no claim depends on can be deleted or changed without anything
 failing, and then the derived tests will happily accept an implementation that breaks it, because the
 model says it is fine.
@@ -34,7 +34,7 @@ outcomes.
 
 | Change | Example |
 | --- | --- |
-| Drop a `requires` | `drop 'only when holder is nothing'` |
+| Drop an `only when` guard | `drop 'only when holder is nothing'` |
 | Drop an assignment | `drop 'holder becomes nothing'` |
 | Swap a comparison | `'is' becomes 'is not'`, `'<' becomes '<='`, `'>=' becomes '>'` |
 | Swap a connective | `'and' becomes 'or'`, `'or' becomes 'and'` |

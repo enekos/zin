@@ -45,16 +45,16 @@ impl Generator {
             choices + 1
         }) {
             0 => self.rng.below(3).to_string(),
-            1 => ["size of crew", "length of log"][self.rng.below(2)].into(),
-            2 => "(if spare is nothing then 0 else n of spare)".into(),
-            3 if !vars.is_empty() => format!("n of task of {}", self.worker(vars)),
-            4 if !vars.is_empty() => format!("(n of task of {} + 1)", self.worker(vars)),
+            1 => ["crew.size()", "log.size()"][self.rng.below(2)].into(),
+            2 => "(if spare is nothing then 0 else spare.n)".into(),
+            3 if !vars.is_empty() => format!("task[{}].n", self.worker(vars)),
+            4 if !vars.is_empty() => format!("(task[{}].n + 1)", self.worker(vars)),
             _ => {
                 let v = self.var();
                 let mut inner = vars.to_vec();
                 inner.push(v.clone());
                 let body = self.boolean(depth.saturating_sub(1), &inner);
-                format!("(number of {v} in crew where {body})")
+                format!("count({v} in crew where {body})")
             }
         }
     }
@@ -64,31 +64,31 @@ impl Generator {
         match self.rng.below(bound) {
             0 => format!("({} is {})", self.int(depth, vars), self.rng.below(3)),
             1 => "(boss is nothing)".into(),
-            2 => "(crew is [])".into(),
+            2 => "(crew is set {})".into(),
             3 => "(spare is nothing)".into(),
             5 => "(log is [])".into(),
-            6 => "(mode is on)".into(),
+            6 => "(mode matches on)".into(),
             // Unguarded: faults when the spare is nothing.
-            4 => format!("(n of spare is {})", self.rng.below(3)),
-            11 => format!("(crew has {})", self.worker(vars)),
-            12 => format!("(log has {})", self.worker(vars)),
+            4 => format!("(spare.n is {})", self.rng.below(3)),
+            11 => format!("({} in crew)", self.worker(vars)),
+            12 => format!("({} in log)", self.worker(vars)),
             // Unguarded: faults when the log is empty.
-            13 => format!("(first of log is {})", self.worker(vars)),
+            13 => format!("(log.first() is {})", self.worker(vars)),
             // Unguarded: faults when the mode is off.
-            14 => format!("(by of mode is {})", self.worker(vars)),
-            15 => format!("(mode is on with {{by: {}}})", self.worker(vars)),
+            14 => format!("(mode.by is {})", self.worker(vars)),
+            15 => format!("(mode is on(by: {}))", self.worker(vars)),
             16 => format!("(boss is {})", self.worker(vars)),
             7 => format!(
-                "(stage of task of {} is {})",
+                "(task[{}].stage is {})",
                 self.worker(vars),
                 self.rng.pick(&["idle", "busy", "done"])
             ),
             8 => format!(
-                "(spare is not nothing and who of spare is {})",
+                "(spare is not nothing and spare.who is {})",
                 self.worker(vars)
             ),
             9 => format!(
-                "(task of {} is {{stage: idle, n: {}}})",
+                "(task[{}] is {{stage: idle, n: {}}})",
                 self.worker(vars),
                 self.rng.below(3)
             ),
@@ -122,7 +122,7 @@ impl Generator {
                 } else {
                     ("every", self.rng.pick(&["worker", "crew", "log"]))
                 };
-                format!("({word} {v} in {domain} satisfies {body})")
+                format!("({word} {v} in {domain} satisfies ({body}))")
             }
         }
     }
@@ -139,29 +139,51 @@ impl Generator {
         let stash_n = self.int(1, &w);
         let word = self
             .rng
-            .pick(&["always", "never", "sometimes", "sometimes"]);
+            .pick(&["always", "never", "can reach", "from any state can reach"]);
         format!(
-            "system \"Compound {seed}\"\n\
-             types\n  interchangeable worker is one of {workers}\n  stage is one of idle, busy, done\n\
-             state\n  crew is a set of worker\n  boss is a worker or nothing\n  \
-             task is a map from worker to a record with (stage is stage, n is an integer from 0 to 2)\n  \
-             spare is a record with (who is a worker or nothing, n is an integer from 0 to 2) or nothing\n  \
-             log is a list of at most 2 worker\n  \
-             mode is one of off, on with (by is a worker)\n\
-             initially\n  crew is []\n  boss is nothing\n  task of every worker is {{stage: idle, n: 0}}\n  spare is nothing\n  log is []\n  mode is off\n\
-             {word} {property}\n\
-             action join(w is a worker)\n  requires not crew has w and {join_guard}\n  crew becomes crew with w\n\
-             action quit(w is a worker)\n  requires crew has w\n  crew becomes crew without w\n  \
-             boss becomes if boss is w then nothing else boss\n\
-             action promote(w is a worker)\n  requires crew has w and boss is nothing\n  boss becomes w\n\
-             action work(w is a worker)\n  requires {work_guard}\n  task of w becomes {{stage: {stage}, n: {work_n}}}\n\
-             action stash(w is a worker)\n  requires boss is not nothing and spare is nothing\n  \
-             spare becomes {{who: {stash_who}, n: {stash_n}}}\n\
-             action drop\n  requires spare is not nothing\n  spare becomes nothing\n\
-             action note(w is a worker)\n  requires length of log < 2\n  log becomes log without w with w\n\
-             action forget\n  requires log is not []\n  log becomes rest of log\n\
-             action switch(w is a worker)\n  requires mode is off\n  mode becomes on with {{by: w}}\n\
-             action stop\n  requires mode is on\n  mode becomes off\n"
+            r#"system "Compound {seed}"
+interchangeable type worker is one of {workers}
+type stage is one of idle, busy, done
+state
+  crew: set of worker initially set {{}}
+  boss: worker or nothing initially nothing
+  task: map from worker to record(stage: stage, n: 0..2) initially map {{each: {{stage: idle, n: 0}}}}
+  spare: record(who: worker or nothing, n: 0..2) or nothing initially nothing
+  log: list of at most 2 worker initially []
+  mode: one of off, on(by: worker) initially off
+{word} {property}
+action join(w: worker)
+  only when w not in crew and {join_guard}
+  crew becomes crew.add(w)
+action quit(w: worker)
+  only when w in crew
+  crew becomes crew.remove(w)
+  boss becomes if boss is w then nothing else boss
+action promote(w: worker)
+  only when w in crew and boss is nothing
+  boss becomes w
+action work(w: worker)
+  only when {work_guard}
+  task[w] becomes {{stage: {stage}, n: {work_n}}}
+action stash(w: worker)
+  only when boss is not nothing and spare is nothing
+  spare becomes {{who: {stash_who}, n: {stash_n}}}
+action drop
+  only when spare is not nothing
+  spare becomes nothing
+action note(w: worker)
+  only when log.size() < 2
+  log becomes log.remove_all(w).append(w)
+action forget
+  only when log is not []
+  log becomes log.rest()
+action switch(w: worker)
+  only when mode is off
+  mode becomes on(by: w)
+action stop
+  only when mode matches on
+  mode becomes off
+"#
         )
     }
 }

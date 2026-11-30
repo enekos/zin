@@ -11,16 +11,14 @@ that breaks it. [The language reference](../language.md) states each rule.
 ```zin
 system "Door"
 state
-  open is a boolean
-initially
-  open is false
+  open: boolean initially false
 action toggle
   open becomes not open
   open becomes false
 ```
 
 ```text
-spec: line 8: this value is already assigned in the same block
+spec: line 6: this value is already assigned in the same block
 ```
 
 ## Fix
@@ -30,9 +28,7 @@ Assign each variable at most once per action.
 ```zin
 system "Door"
 state
-  open is a boolean
-initially
-  open is false
+  open: boolean initially false
 action toggle
   open becomes not open
 ```

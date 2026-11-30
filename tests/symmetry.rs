@@ -108,20 +108,17 @@ fn a_broken_lock_has_the_same_verdict_and_a_real_counterexample() {
 #[test]
 fn lifted_safety_traces_relabel_calls_along_the_way() {
     let source = r#"system "Climbers"
-types
-  interchangeable climber is one of ann, ben, cid
+interchangeable type climber is one of ann, ben, cid
 state
-  level is a map from climber to an integer from 0 to 3
-initially
-  level of every climber is 0
+  level: map from climber to 0..3 initially map {each: 0}
 never
-  some a in climber satisfies some b in climber satisfies level of a is 3 and level of b is 2
-action climb(c is a climber)
-  requires level of c < 3
-  level of c becomes level of c + 1
-action fall(c is a climber)
-  requires level of c > 0
-  level of c becomes 0
+  some a in climber satisfies (some b in climber satisfies (level[a] is 3 and level[b] is 2))
+action climb(c: climber)
+  only when level[c] < 3
+  level[c] becomes level[c] + 1
+action fall(c: climber)
+  only when level[c] > 0
+  level[c] becomes 0
 "#;
     let error = assert_agree(source).expect("a violation");
     let trace = error.trace.expect("a counterexample");
@@ -138,22 +135,18 @@ action fall(c is a climber)
 #[test]
 fn lifted_loops_close_on_a_concrete_state() {
     let source = r#"system "Token ring"
-types
-  interchangeable node is one of ann, ben, cid
+interchangeable type node is one of ann, ben, cid
 state
-  has is a map from node to a boolean
-  done is a boolean
-initially
-  has of every node is false
-  done is false
-eventually done
-action grab(n is a node)
-  requires every m in node satisfies not has of m
-  has of n becomes true
-action pass(from is a node, to is a node)
-  requires has of from and not has of to
-  has of from becomes false
-  has of to becomes true
+  has: map from node to boolean initially map {each: false}
+  done: boolean initially false
+must reach done
+action grab(n: node)
+  only when every m in node satisfies (not has[m])
+  has[n] becomes true
+action pass(from: node, to: node)
+  only when has[from] and not has[to]
+  has[from] becomes false
+  has[to] becomes true
 "#;
     let error = assert_agree(source).expect("a violation");
     assert!(error.message.contains("can run forever"), "{error}");
@@ -165,8 +158,10 @@ action pass(from is a node, to is a node)
 
 #[test]
 fn liveness_under_fairness_turns_reduction_off() {
-    let source = MUTEX.replace("action leave", "fair action leave")
-        + "\nwhenever holder is not nobody eventually holder is nobody\n";
+    let source = MUTEX.replace(
+        "action leave(w: worker)",
+        "action leave(w: worker)\n  assume each call eventually runs if it stays enabled",
+    ) + "\nwhenever holder is not nobody\n  must reach holder is nobody\n";
     let verification = reduced(&source).unwrap();
     assert!(!verification.reduced);
     assert_eq!(verification.graph.state_count(), 48);
@@ -238,18 +233,28 @@ fn an_enumeration_holds_all_interchangeable_values_or_none() {
 fn short_circuiting_quantifiers_with_partial_bodies_use_concrete_evaluation() {
     for workers in ["ann, ben", "ben, ann"] {
         for (expr, kind) in [
-            ("1 / (1 - load of w) > 0", "division by zero"),
-            ("9223372036854775807 + load of w > 0", "integer overflow"),
-            ("valid of (load of w) is true", "is not a key"),
+            ("1 / (1 - load[w]) > 0", "division by zero"),
+            ("9223372036854775807 + load[w] > 0", "integer overflow"),
+            ("valid[load[w]] is true", "is not a key"),
         ] {
             let model = format!(
-                "system \"Workers\"\ntypes\n  interchangeable worker is one of {workers}\n  zero is an integer from 0 to 0\nstate\n  load is a map from worker to an integer from 0 to 1\n  valid is a map from zero to a boolean\ninitially\n  load of every worker is 0\n  valid of every zero is true\nalways some w in worker satisfies {expr}\naction start(w is a worker)\n  requires every v in worker satisfies load of v is 0\n  load of w becomes 1\n"
+                r#"system "Workers"
+interchangeable type worker is one of {workers}
+type zero is 0..0
+state
+  load: map from worker to 0..1 initially map {{each: 0}}
+  valid: map from zero to boolean initially map {{each: true}}
+always some w in worker satisfies ({expr})
+action start(w: worker)
+  only when every v in worker satisfies (load[v] is 0)
+  load[w] becomes 1
+"#
             );
             let error = reduced(&model).unwrap_err();
             assert_eq!(error, full(&model).unwrap_err());
             assert!(error.message.contains(kind), "{error}");
             assert_eq!(error.trace.unwrap().steps.len(), 1);
-            let safe = model.replace("load of w becomes 1", "load of w becomes 0");
+            let safe = model.replace("load[w] becomes 1", "load[w] becomes 0");
             let verification = reduced(&safe).unwrap();
             assert!(!verification.reduced);
             assert!(
@@ -265,21 +270,18 @@ fn short_circuiting_quantifiers_with_partial_bodies_use_concrete_evaluation() {
 #[test]
 fn model_fault_names_the_same_concrete_worker_as_its_prefix() {
     let model = r#"system "Climb"
-types
-  interchangeable worker is one of ann, ben
+interchangeable type worker is one of ann, ben
 state
-  load is a map from worker to an integer from 0 to 1
-initially
-  load of every worker is 0
-action increment(w is a worker)
-  load of w becomes load of w + 1
+  load: map from worker to 0..1 initially map {each: 0}
+action increment(w: worker)
+  load[w] becomes load[w] + 1
 "#;
     let error = reduced(model).unwrap_err();
     assert_eq!(error, full(model).unwrap_err());
     assert!(
         error
             .message
-            .starts_with("increment(ann): load of ann would become 2")
+            .starts_with("increment(ann): load[ann] would become 2")
     );
     assert_eq!(error.trace.unwrap().steps[0].call, "increment(ann)");
 }
@@ -297,32 +299,27 @@ fn representatives_cannot_become_concrete_plans() {
 #[test]
 fn bounded_arithmetic_in_quantifiers_keeps_the_reduction() {
     let source = include_str!("../examples/mutex.zin").replace(
-        "always possible holder is nobody",
-        "always possible holder is nobody\nalways every w in worker satisfies 0 + 1 > 0",
+        "from any state can reach holder is nobody",
+        "from any state can reach holder is nobody\nalways every w in worker satisfies (0 + 1 > 0)",
     );
     let verification = reduced(&source).unwrap();
     assert!(verification.reduced, "{:?}", verification.notes);
     assert_eq!(verification.graph.state_count(), 9);
 }
 
-const MARKED: &str = "\
-system \"Marked\"
-types
-  interchangeable worker is one of ann, ben, cid
+const MARKED: &str = r#"system "Marked"
+interchangeable type worker is one of ann, ben, cid
 state
-  load is a map from worker to an integer from 0 to 2
-  mark is a worker or nothing
-initially
-  load of every worker is 0
-  mark is nothing
-never some w in worker satisfies mark is w and load of w is 2
-action pick(w is a worker)
-  requires mark is nothing
+  load: map from worker to 0..2 initially map {each: 0}
+  mark: worker or nothing initially nothing
+never some w in worker satisfies (mark is w and load[w] is 2)
+action pick(w: worker)
+  only when mark is nothing
   mark becomes w
 action skew
-  requires mark is not nothing
-  load becomes {ann: 0, ben: 0, cid: 0}
-";
+  only when mark is not nothing
+  load becomes map {ann: 0, ben: 0, cid: 0}
+"#;
 
 #[test]
 fn a_map_literal_cannot_give_interchangeable_keys_different_values() {
@@ -330,19 +327,19 @@ fn a_map_literal_cannot_give_interchangeable_keys_different_values() {
     assert!(uniform.reduced);
     for (needle, replacement, line) in [
         (
-            "load becomes {ann: 0, ben: 0, cid: 0}",
-            "load becomes {ann: 0, ben: 0, cid: 2}",
-            16,
+            "load becomes map {ann: 0, ben: 0, cid: 0}",
+            "load becomes map {ann: 0, ben: 0, cid: 2}",
+            12,
         ),
         (
             "never some w",
-            "never load is {ann: 1, ben: 0, cid: 0}\nnever some w",
-            10,
+            "never load is map {ann: 1, ben: 0, cid: 0}\nnever some w",
+            6,
         ),
         (
-            "  load of every worker is 0\n",
-            "  load is {ann: 0, ben: 1, cid: 0}\n",
-            8,
+            "initially map {each: 0}\n",
+            "initially map {ann: 0, ben: 1, cid: 0}\n",
+            4,
         ),
     ] {
         let error = full(&MARKED.replacen(needle, replacement, 1)).unwrap_err();

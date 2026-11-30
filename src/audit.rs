@@ -155,7 +155,7 @@ fn variants(expr: &Expr) -> Vec<(String, Expr)> {
                 })
             })
             .collect(),
-        Expr::Record(members) => members
+        Expr::Record(members) | Expr::Case { members, .. } => members
             .iter()
             .enumerate()
             .flat_map(|(index, (_, value))| {
@@ -163,18 +163,19 @@ fn variants(expr: &Expr) -> Vec<(String, Expr)> {
                     .into_iter()
                     .map(move |(description, value)| {
                         let mut changed = members.clone();
-                        if let Some(member) = changed.get_mut(index) {
-                            member.1 = value;
-                        }
-                        (description, Expr::Record(changed))
+                        changed[index].1 = value;
+                        let node = match expr {
+                            Expr::Case { name, span, .. } => Expr::Case {
+                                name: name.clone(),
+                                span: *span,
+                                members: changed,
+                            },
+                            _ => Expr::Record(changed),
+                        };
+                        (description, node)
                     })
             })
             .collect(),
-        Expr::Index { map, key, span } => boxed(variants(key), |key| Expr::Index {
-            map: map.clone(),
-            key,
-            span: *span,
-        }),
         Expr::Unary { operator, value } => boxed(variants(value), |value| Expr::Unary {
             operator: *operator,
             value,

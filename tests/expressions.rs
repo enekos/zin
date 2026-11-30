@@ -12,14 +12,14 @@ state
   seen: set of Person initially set {}
   recent: list of at most 2 Person initially []
 action enter(p: Person)
-  requires p not in seen
+  only when p not in seen
   seen becomes seen.add(p)
   entries[p].phase becomes working(step: 1)
   recent becomes recent.remove_all(p).append(p)
 action reset
   entries[each].phase becomes idle
 always count(p in Person where p in seen) is recent.size()
-sometimes entries[ann].phase matches working
+can reach entries[ann].phase matches working
 scenario "Two arrivals"
   enter(ann)
   expect entries[ann].phase.step is 1
@@ -42,4 +42,21 @@ fn paths_collections_counts_and_payloads() {
                 .is_err()
         );
     }
+}
+
+#[test]
+fn whole_value_equality_and_case_tests_have_distinct_meanings() {
+    for (from, to) in [
+        ("matches working", "is working"),
+        ("matches working", "matches unrelated"),
+        ("recent.size()", "recent.length()"),
+    ] {
+        assert!(
+            parse(&MODEL.replace(from, to))
+                .and_then(|s| verify(&s))
+                .is_err()
+        );
+    }
+    let source = MODEL.replace("working(step: 1)", "\"working\"(step: 1)");
+    verify(&parse(&source).unwrap()).unwrap();
 }

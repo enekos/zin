@@ -329,7 +329,7 @@ fn run_scenarios(model: &Model, graph: &Graph) -> Result<Vec<ScenarioRun>> {
                         return Err(fail(
                             *line,
                             format!(
-                                "{} is not allowed here; a 'requires' rejects it",
+                                "{} is not allowed here; an 'only when' guard refuses it",
                                 model.call_text(*call)
                             ),
                             &trace,
