@@ -6,7 +6,7 @@
 //! path read, so the analysis needs no state and covers actions that no
 //! reachable state enables.
 
-use crate::ast::{BinaryOperator, Expr, Span, Spec, UnaryOperator, Value};
+use crate::ast::{BinaryOperator, Expr, Method, Span, Spec, UnaryOperator, Value};
 use crate::model::{Absence, Model, PartialRead, describe_expr};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -19,7 +19,7 @@ enum Operand {
     Items,
     /// A name or literal, such as an enum value, a parameter or a number.
     Plain(String),
-    /// `name with {...}`: a case with members.
+    /// `name(member: value)`: a case with members.
     Case(String),
     /// Anything else, which tells nothing about presence.
     Other,
@@ -80,7 +80,7 @@ pub(crate) fn unguarded(spec: &Spec, model: &Model) -> Vec<Unguarded> {
 /// A read that can find no value and that nothing guards.
 pub(crate) struct Unguarded {
     pub span: Span,
-    /// The expression that reads, such as `left of lease`.
+    /// The expression that reads, such as `lease.left`.
     pub read: String,
     pub subject: String,
     pub absence: Absence,
@@ -97,22 +97,44 @@ struct Walk<'a> {
 impl Walk<'_> {
     fn visit(&mut self, expr: &Expr, facts: &mut Vec<Fact>) {
         match expr {
-            Expr::Literal(_) | Expr::Every(_) => {}
+            Expr::Literal(_) | Expr::Each => {}
             Expr::Name { span, .. } => self.check(expr, *span, facts),
-            Expr::Index { key, span, .. } => {
+            Expr::Map { entries, default } => {
+                for value in entries.iter().map(|(_, v)| v).chain(default.as_deref()) {
+                    self.visit(value, facts);
+                }
+            }
+            Expr::Matches { value, .. } => self.visit(value, facts),
+            Expr::Member { base, span, .. } => {
                 self.check(expr, *span, facts);
-                self.visit(key, facts);
+                self.visit(base, facts);
+            }
+            Expr::Call {
+                base,
+                argument,
+                span,
+                ..
+            } => {
+                self.check(expr, *span, facts);
+                self.visit(base, facts);
+                if let Some(argument) = argument {
+                    self.visit(argument, facts);
+                }
+            }
+            Expr::In { item, collection } => {
+                self.visit(item, facts);
+                self.visit(collection, facts);
             }
             Expr::Subscript { base, key } => {
                 self.visit(base, facts);
                 self.visit(key, facts);
             }
-            Expr::Record(members) => {
+            Expr::Record(members) | Expr::Case { members, .. } => {
                 for (_, value) in members {
                     self.visit(value, facts);
                 }
             }
-            Expr::Items(items) => {
+            Expr::Set(items) | Expr::List(items) => {
                 for item in items {
                     self.visit(item, facts);
                 }
@@ -237,16 +259,29 @@ fn assume(expr: &Expr, holds: bool, fields: &HashSet<&str>, facts: &mut Vec<Fact
                 compare(left, right, equal, fields, facts);
                 compare(right, left, equal, fields, facts);
             }
-            (BinaryOperator::Has, true) => {
-                if let Some(subject) = path(left) {
-                    facts.push(Fact {
-                        subject,
-                        claim: Claim::NotEmpty,
-                    });
-                }
-            }
             _ => length(*operator, left, right, holds, facts),
         },
+        Expr::In { collection, .. } if holds => {
+            if let Some(subject) = path(collection) {
+                facts.push(Fact {
+                    subject,
+                    claim: Claim::NotEmpty,
+                });
+            }
+        }
+        Expr::Matches { value, case, .. } => {
+            if let Some(subject) = path(value) {
+                let case = Operand::Plain(case.clone());
+                facts.push(Fact {
+                    subject,
+                    claim: if holds {
+                        Claim::Equals(case)
+                    } else {
+                        Claim::Differs(case)
+                    },
+                });
+            }
+        }
         _ => {}
     }
 }
@@ -279,7 +314,7 @@ fn compare(
     });
 }
 
-/// A comparison of `length of l` with a number that rules out 0.
+/// A comparison of `l.size()` with a number that rules out 0.
 fn length(operator: BinaryOperator, left: &Expr, right: &Expr, holds: bool, facts: &mut Vec<Fact>) {
     let (list, bound, operator) = match (length_of(left), number(right)) {
         (Some(list), Some(bound)) => (list, bound, operator),
@@ -317,7 +352,11 @@ fn mirror(operator: BinaryOperator) -> BinaryOperator {
 
 fn length_of(expr: &Expr) -> Option<String> {
     match expr {
-        Expr::Index { map, key, .. } if map == "length" => path(key),
+        Expr::Call {
+            base,
+            method: Method::Size,
+            ..
+        } => path(base),
         _ => None,
     }
 }
@@ -333,7 +372,10 @@ fn number(expr: &Expr) -> Option<i64> {
 fn path(expr: &Expr) -> Option<String> {
     matches!(
         expr,
-        Expr::Name { .. } | Expr::Index { .. } | Expr::Subscript { .. }
+        Expr::Name { .. }
+            | Expr::Member { .. }
+            | Expr::Subscript { .. }
+            | Expr::Call { argument: None, .. }
     )
     .then(|| describe_expr(expr))
 }
@@ -341,23 +383,14 @@ fn path(expr: &Expr) -> Option<String> {
 fn operand(expr: &Expr) -> Operand {
     match expr {
         Expr::Literal(Value::Nothing) => Operand::Nothing,
-        Expr::Items(items) if items.is_empty() => Operand::EmptyList,
-        Expr::Items(_) => Operand::Items,
+        Expr::Set(items) | Expr::List(items) if items.is_empty() => Operand::EmptyList,
+        Expr::Set(_) | Expr::List(_) => Operand::Items,
         Expr::Name { name, .. } => Operand::Plain(name.clone()),
         Expr::Literal(Value::Symbol(name)) => Operand::Plain(name.clone()),
         Expr::Literal(value @ (Value::Integer(_) | Value::Boolean(_))) => {
             Operand::Plain(value.source())
         }
-        Expr::Binary {
-            operator: BinaryOperator::With,
-            left,
-            right,
-        } if matches!(right.as_ref(), Expr::Record(_)) => match left.as_ref() {
-            Expr::Name { name, .. } | Expr::Literal(Value::Symbol(name)) => {
-                Operand::Case(name.clone())
-            }
-            _ => Operand::Other,
-        },
+        Expr::Case { name, .. } => Operand::Case(name.clone()),
         _ => Operand::Other,
     }
 }

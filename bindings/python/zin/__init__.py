@@ -377,9 +377,9 @@ class _Runner:
         }
         self.types = {field["name"]: field["type"] for field in plan.get("fields") or ()}
 
-    def text(self, step: list) -> str:
+    def text(self, step: list, refusal: str = "reject") -> str:
         call = self.plan["calls"][step[0]]["text"]
-        return call if step[1] >= 0 else f"reject {call}"
+        return call if step[1] >= 0 else f"{refusal} {call}"
 
     def compare(self, adapter: Any, state: int, after: str, progress: Optional[dict] = None) -> Optional[str]:
         observe = getattr(adapter, "observe", None)
@@ -510,7 +510,7 @@ class _Runner:
         taken = steps[:failed]
         digest = self.plan.get("fingerprint", "")
         scenario = 'scenario "Replay divergence"\n' + (
-            "\n".join("  " + self.text(step) for step in taken) or "  expect true"
+            "\n".join("  " + self.text(step, "expect refusal of") for step in taken) or "  expect true"
         )
         report = (
             f"{self.plan['system']}: implementation diverges from the specification "

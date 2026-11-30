@@ -14,11 +14,9 @@ values of each kind to show its behaviour.
 system "Clock"
 explore at most 10 states
 state
-  minutes is an integer from 0 to 59
-initially
-  minutes is 0
+  minutes: 0..59 initially 0
 action tick
-  minutes becomes (minutes + 1) - 60 * ((minutes + 1) / 60)
+  minutes becomes minutes + 1 - 60 * ((minutes + 1) / 60)
 ```
 
 ```text
@@ -33,9 +31,7 @@ Make room for every reachable state.
 system "Clock"
 explore at most 100 states
 state
-  minutes is an integer from 0 to 59
-initially
-  minutes is 0
+  minutes: 0..59 initially 0
 action tick
-  minutes becomes (minutes + 1) - 60 * ((minutes + 1) / 60)
+  minutes becomes minutes + 1 - 60 * ((minutes + 1) / 60)
 ```

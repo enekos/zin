@@ -345,18 +345,12 @@ mod tests {
     fn values_are_distinct_and_counted() {
         let spec = crate::parse(
             r#"system "Compound"
-types
-  color is one of red, blue
+type color is one of red, blue
 state
-  lease is a record with (holder is color, left is an integer from 1 to 2) or nothing
-  queue is a list of at most 2 color or nothing
-  job is one of queued, running with (by is color or nothing), failed with (reasons is a set of color)
-  marks is a map from color to a list of at most 1 color
-initially
-  lease is nothing
-  queue is []
-  job is queued
-  marks of every color is []
+  lease: record(holder: color, left: 1..2) or nothing initially nothing
+  queue: list of at most 2 color or nothing initially []
+  job: one of queued, running(by: color or nothing), failed(reasons: set of color) initially queued
+  marks: map from color to list of at most 1 color initially map {each: []}
 "#,
         )
         .unwrap();

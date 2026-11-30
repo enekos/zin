@@ -3,52 +3,47 @@ system "Channel"
 # A bounded channel delivers messages in the order they were sent. The
 # queue and the received log are lists, so order is part of the state.
 
-types
-  message is one of ping, pong
+type message is one of ping, pong
 
 state
-  queue is a list of at most 2 message
-  received is a list of at most 3 message
-  sent is an integer from 0 to 3
-  log is a list of at most 3 message
-
-initially
-  queue is []
-  received is []
-  sent is 0
-  log is []
+  queue: list of at most 2 message initially []
+  received: list of at most 3 message initially []
+  sent: 0..3 initially 0
+  log: list of at most 3 message initially []
 
 always
-  length of queue + length of received is sent
-  length of log is sent
-  every m in received satisfies log has m
+  queue.size() + received.size() is sent
+  log.size() is sent
+  every m in received satisfies (m in log)
 
-sometimes
+can reach
   received is [pong, ping]
-  length of queue is 2
+  queue.size() is 2
 
-whenever queue is not [] eventually queue is []
+whenever queue is not []
+  must reach queue is []
 
-action send(m is a message)
-  requires sent < 3 and length of queue < 2
-  queue becomes queue with m
+action send(m: message)
+  only when sent < 3 and queue.size() < 2
+  queue becomes queue.append(m)
   sent becomes sent + 1
-  log becomes log with m
+  log becomes log.append(m)
 
-fair action deliver
-  requires queue is not []
-  received becomes received with first of queue
-  queue becomes rest of queue
+action deliver
+  assume each call eventually runs if it stays enabled
+  only when queue is not []
+  received becomes received.append(queue.first())
+  queue becomes queue.rest()
 
 scenario "Delivered in order"
-  reject deliver
+  expect refusal of deliver
   send(ping)
   send(pong)
-  reject send(ping)
+  expect refusal of send(ping)
   deliver
   expect queue is [pong] and received is [ping]
   deliver
-  expect received is [ping, pong] and last of received is pong
-  reject deliver
+  expect received is [ping, pong] and received.last() is pong
+  expect refusal of deliver
   send(ping)
-  reject send(ping)
+  expect refusal of send(ping)

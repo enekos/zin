@@ -174,7 +174,7 @@ count of tests:
 $ pytest -v test_loan.py
 test_loan.py::LoanConformance::test_1_scenario_a_reservation_blocks_renewal PASSED
 test_loan.py::LoanConformance::test_2_scenario_only_the_holder_s_book_can_come_back PASSED
-test_loan.py::LoanConformance::test_3_reaches_sometimes_renewals_is_2 PASSED
+test_loan.py::LoanConformance::test_3_reaches_can_reach_renewals_is_2 PASSED
 test_loan.py::LoanConformance::test_4_tour_1 PASSED
 ```
 
@@ -302,66 +302,60 @@ up to two renewals, and a reservation list.
 ```zin
 system "Library loan"
 
-types
-  member is one of ana, ben
+type member is one of ana, ben
 
 state
-  holder is a member or nothing
-  renewals is an integer from 0 to 2
-  waiting is a set of member
-
-initially
-  holder is nothing
-  renewals is 0
-  waiting is []
+  holder: member or nothing initially nothing
+  renewals: 0..2 initially 0
+  waiting: set of member initially set {}
 
 always
   holder is nothing implies renewals is 0
-  holder is nothing or not waiting has holder
+  holder is nothing or holder not in waiting
 
-sometimes
+can reach
   renewals is 2
 
-action borrow(m is a member)
-  requires holder is nothing
-  requires waiting is [] or waiting has m
+action borrow(m: member)
+  only when holder is nothing
+  only when waiting is set {} or m in waiting
   holder becomes m
-  waiting becomes waiting without m
+  waiting becomes waiting.remove(m)
 
 action renew
-  requires holder is not nothing
-  requires waiting is []
-  requires renewals < 2
+  only when holder is not nothing
+  only when waiting is set {}
+  only when renewals < 2
   renewals becomes renewals + 1
 
 action give_back
-  requires holder is not nothing
+  only when holder is not nothing
   holder becomes nothing
   renewals becomes 0
 
-action reserve(m is a member)
-  requires holder is not nothing
-  requires holder is not m
-  requires not waiting has m
-  waiting becomes waiting with m
+action reserve(m: member)
+  only when holder is not nothing
+  only when holder is not m
+  only when m not in waiting
+  waiting becomes waiting.add(m)
 
 scenario "A reservation blocks renewal"
   borrow(ana)
   renew
   reserve(ben)
-  reject renew
+  expect refusal of renew
   expect renewals is 1
 
 scenario "Only the holder's book can come back"
-  reject give_back
-  reject reserve(ana)
+  expect refusal of give_back
+  expect refusal of reserve(ana)
   borrow(ana)
-  reject borrow(ben)
+  expect refusal of borrow(ben)
   reserve(ben)
-  reject reserve(ben)
+  expect refusal of reserve(ben)
   give_back
   expect holder is nothing
-  reject borrow(ana)
+  expect refusal of borrow(ana)
   borrow(ben)
 ```
 
@@ -452,7 +446,7 @@ scenario "Replay divergence"
   borrow(ana)
   renew
   reserve(ben)
-  reject renew
+  expect refusal of renew
 ```
 
 ## Troubleshooting

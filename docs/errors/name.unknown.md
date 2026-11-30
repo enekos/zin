@@ -12,22 +12,19 @@ value that reads as a keyword (`on`, `nothing`) must be quoted.
 
 ```zin
 system "Light"
-types
-  setting is one of off, dim, bright
+type setting is one of off, dim, bright
 state
-  light is a setting
-initially
-  light is off
+  light: setting initially off
 action brighten
-  requires light is dmi
+  only when light is dmi
   light becomes bright
 ```
 
 ```text
-spec: line 9: unknown name dmi; declare it or use a quoted enum value
+spec: line 6: unknown name dmi; declare it or use a quoted enum value
   hint: did you mean `dim`?
-    9 |   requires light is dim
-      |                     ^^^
+    6 |   only when light is dim
+      |                      ^^^
   = see: zin explain name.unknown
 ```
 
@@ -37,13 +34,10 @@ Use the declared name.
 
 ```zin
 system "Light"
-types
-  setting is one of off, dim, bright
+type setting is one of off, dim, bright
 state
-  light is a setting
-initially
-  light is off
+  light: setting initially off
 action brighten
-  requires light is dim
+  only when light is dim
   light becomes bright
 ```

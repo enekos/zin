@@ -1,7 +1,7 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl, TypeExpr, UnaryOperator, Value,
-    display_call,
+    Method, PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl, TypeExpr, UnaryOperator,
+    Value, display_call,
 };
 use crate::explain::{self, Code};
 use crate::{Error, Result, State};
@@ -603,7 +603,7 @@ impl Model {
                 return Err(Fault {
                     line: write.line,
                     message: format!(
-                        "{} would become {}, but it is {}; add a 'requires' that rules this out",
+                        "{} would become {}, but it is {}; add an 'only when' guard that rules this out",
                         slot.label,
                         self.value(&slot.domain, write.raw),
                         self.describe(&slot.domain)
@@ -925,9 +925,6 @@ fn run(ir: &Ir, state: &[i64], locals: &mut [i64]) -> std::result::Result<i64, S
                         return Err("division by zero".into());
                     }
                     left.checked_div(right).ok_or("integer overflow")?
-                }
-                BinaryOperator::Has | BinaryOperator::With | BinaryOperator::Without => {
-                    return Err("internal error: a set operator was evaluated".into());
                 }
             }
         }
@@ -1474,7 +1471,9 @@ fn unwrap(ir: Ir, ty: Ty, message: &str) -> (Ir, Ty) {
 /// The name that starts the read `expr`, if it is one.
 fn read_span(expr: &Expr) -> Option<Span> {
     match expr {
-        Expr::Name { span, .. } | Expr::Index { span, .. } => Some(*span),
+        Expr::Name { span, .. } | Expr::Member { span, .. } | Expr::Call { span, .. } => {
+            Some(*span)
+        }
         Expr::Subscript { base, .. } => read_span(base),
         _ => None,
     }
@@ -1502,7 +1501,18 @@ fn can_be_absent(ir: &Ir) -> bool {
 pub(crate) fn describe_expr(expr: &Expr) -> String {
     match expr {
         Expr::Name { name, .. } => name.clone(),
-        Expr::Index { map, key, .. } => format!("{map} of {}", describe_expr(key)),
+        Expr::Member { base, name, .. } => format!("{}.{name}", describe_expr(base)),
+        Expr::Call {
+            base,
+            method,
+            argument,
+            ..
+        } => format!(
+            "{}.{}({})",
+            describe_expr(base),
+            method.name(),
+            argument.as_deref().map(describe_expr).unwrap_or_default()
+        ),
         Expr::Subscript { base, key } => format!("{}[{}]", describe_expr(base), describe_expr(key)),
         Expr::Literal(value) => value.source(),
         Expr::OrElse { value, default } => {
@@ -1522,7 +1532,7 @@ pub(crate) fn describe_expr(expr: &Expr) -> String {
 struct Place {
     offset: usize,
     steps: Vec<KeyStep>,
-    /// Set by `of every <type>`: the number of entries and the slots between them.
+    /// Set by `[each]`: the number of entries and the slots between them.
     every: Option<(usize, usize)>,
     kind: FieldType,
     label: String,
@@ -1556,7 +1566,7 @@ impl Place {
             steps: self.steps.clone(),
             every: self.every,
             kind: kind.clone(),
-            label: format!("{name} of {}", self.label),
+            label: format!("{}.{name}", self.label),
         })
     }
 }
@@ -1588,7 +1598,12 @@ fn tuple(mut parts: Vec<Ir>) -> Ir {
 fn record_literal(expr: &Expr) -> bool {
     matches!(
         expr,
-        Expr::Record(_) | Expr::Items(_) | Expr::Literal(Value::Nothing)
+        Expr::Record(_)
+            | Expr::Case { .. }
+            | Expr::Map { .. }
+            | Expr::Set(_)
+            | Expr::List(_)
+            | Expr::Literal(Value::Nothing)
     )
 }
 
@@ -1601,6 +1616,8 @@ struct Compiler<'a> {
     field_ids: HashMap<String, usize>,
     slots: Vec<Slot>,
     scope: Vec<(String, Ty)>,
+    expanding: Vec<String>,
+    definition_budget: usize,
     /// Every enumeration with members, for building one from a case name.
     variants: Vec<Ty>,
     /// Quantifier variables that stand for a list item: the local holding
@@ -1628,6 +1645,8 @@ impl<'a> Compiler<'a> {
             field_ids: HashMap::new(),
             slots: Vec::new(),
             scope: Vec::new(),
+            expanding: Vec::new(),
+            definition_budget: 100_000,
             views: Vec::new(),
             variants: Vec::new(),
             locals: 0,
@@ -1649,6 +1668,27 @@ impl<'a> Compiler<'a> {
         for field in &spec.state {
             self.declare_field(&field.name, &field.kind, field.line)
                 .map_err(|e| e.within(field.span))?;
+        }
+        for field in &spec.state {
+            if self.symbol_ids.contains_key(&field.name) {
+                return Err(Error::at(
+                    field.line,
+                    format!(
+                        "state {} conflicts with the enum case of the same name",
+                        field.name
+                    ),
+                )
+                .spanned(field.span));
+            }
+        }
+        for (name, condition) in &spec.definitions {
+            if self.field_ids.contains_key(name) || self.symbol_ids.contains_key(name) {
+                return Err(Error::at(
+                    condition.line,
+                    format!("definition {name} conflicts with a field or enum case"),
+                ));
+            }
+            self.condition(condition)?;
         }
         let mut signatures = Vec::new();
         for action in &spec.actions {
@@ -1715,6 +1755,8 @@ impl<'a> Compiler<'a> {
             field_ids: self.field_ids,
             slots: Vec::new(),
             scope: Vec::new(),
+            expanding: Vec::new(),
+            definition_budget: 100_000,
             views: Vec::new(),
             variants: self.variants,
             locals: model.locals,
@@ -2044,12 +2086,12 @@ impl<'a> Compiler<'a> {
             FieldType::Map { keys, value, .. } => {
                 for key in keys.raws() {
                     let key = self.raw_value(keys, key);
-                    self.lay_out(value, &format!("{label} of {key}"));
+                    self.lay_out(value, &format!("{label}[{key}]"));
                 }
             }
             FieldType::Record(members) => {
                 for (name, kind) in members {
-                    self.lay_out(kind, &format!("{name} of {label}"));
+                    self.lay_out(kind, &format!("{label}.{name}"));
                 }
             }
             FieldType::Optional(value) => {
@@ -2075,7 +2117,7 @@ impl<'a> Compiler<'a> {
                 });
                 for (_, members) in cases {
                     for (member, kind) in members {
-                        self.lay_out(kind, &format!("{member} of {label}"));
+                        self.lay_out(kind, &format!("{label}.{member}"));
                     }
                 }
             }
@@ -2085,7 +2127,7 @@ impl<'a> Compiler<'a> {
                         min: 0,
                         max: i64::try_from(*capacity).unwrap_or(i64::MAX),
                     },
-                    label: format!("length of {label}"),
+                    label: format!("{label}.size()"),
                 });
                 for position in 0..*capacity {
                     self.lay_out(element, &format!("item {} of {label}", position + 1));
@@ -2205,7 +2247,7 @@ impl<'a> Compiler<'a> {
         for (cell, slot) in state.iter().zip(&self.slots) {
             initial.push(cell.ok_or_else(|| {
                 Error::new(format!(
-                    "{} has no initial value; set it in the initially block",
+                    "{} has no initial value; give its field an initializer",
                     slot.label
                 ))
             })?);
@@ -2325,7 +2367,7 @@ impl<'a> Compiler<'a> {
                     .join(", ");
                 return Err(Error::at(
                     line,
-                    format!("{name} carries members; write '{name} with {{{example}}}'"),
+                    format!("{name} carries members; write '{name}({example})'"),
                 )
                 .coded(Code::TypeMismatch));
             }
@@ -2333,7 +2375,7 @@ impl<'a> Compiler<'a> {
                 return Err(Error::at(
                     line,
                     format!(
-                        "{name} is a map; assign '{name} of <{key_type}>' or '{name} of every {key_type}'",
+                        "{name} is a map; assign '{name}[<{key_type}>]' or '{name}[each]'",
                         name = place.label
                     ),
                 ));
@@ -2546,7 +2588,7 @@ impl<'a> Compiler<'a> {
         if place.every.is_some() {
             return Err(Error::at(
                 line,
-                "'of every' names all entries at once, so it can only be assigned",
+                "'[each]' names all entries at once, so it can only be assigned",
             ));
         }
         let read = (0..place.kind.width())
@@ -2570,11 +2612,11 @@ impl<'a> Compiler<'a> {
             Expr::Name { name, span } => self
                 .name(name, line)
                 .map_err(|e| self.suggest_name(e, name, want).within(*span)),
-            Expr::Index { map, key, span } => {
+            Expr::Member { base, name, span } => {
                 let saved = self.reading.replace(*span);
-                let operand = self.of(map, key, line).map_err(|e| e.within(*span));
+                let result = self.access(name, base, line).map_err(|e| e.within(*span));
                 self.reading = saved;
-                operand
+                result
             }
             Expr::Subscript { base, key } => match self.operand(base, None, line)? {
                 Operand::Place(place) => Ok(Operand::Place(self.index(place, key, line)?)),
@@ -2611,28 +2653,55 @@ impl<'a> Compiler<'a> {
             Expr::Literal(Value::List(_)) => Err(Error::at(line, "list values are written [a, b]")),
             Expr::Literal(Value::Tagged { .. }) => Err(Error::at(
                 line,
-                "enum values with members are written 'name with {member: value}'",
+                "write a case with members as 'name(member: value)'",
             )),
-            Expr::Binary {
-                operator: BinaryOperator::With,
-                left,
-                right,
-            } if matches!(right.as_ref(), Expr::Record(_)) && self.case_name(left).is_some() => {
-                let (Some(tag), Expr::Record(members)) = (self.case_name(left), right.as_ref())
-                else {
-                    return Err(Error::at(line, "internal error: not a case"));
+            Expr::Case {
+                name,
+                members,
+                span,
+            } => self
+                .construct(name, members, want, line)
+                .map_err(|error| error.within(*span)),
+            Expr::Map { entries, default } => {
+                let Some(Ty::Map { keys, value }) = want else {
+                    return Err(Error::at(line, "a map literal needs a map type"));
                 };
-                self.construct(&tag, members, want, line)
+                self.map_literal(entries, default.as_deref(), keys, value, line)
             }
-            Expr::Name { .. } | Expr::Index { .. } | Expr::Subscript { .. } => {
+            Expr::Call {
+                base,
+                method,
+                argument,
+                span,
+            } => {
+                let saved = self.reading.replace(*span);
+                let result = self
+                    .call(base, *method, argument.as_deref(), line)
+                    .map_err(|e| e.within(*span));
+                self.reading = saved;
+                result
+            }
+            Expr::In { item, collection } => self.contains(item, collection, line),
+            Expr::Matches { value, case, span } => {
+                let case = Expr::Literal(Value::Symbol(case.clone()));
+                self.binary(BinaryOperator::Equal, value, &case, true, line)
+                    .map_err(|e| e.within(*span))
+            }
+            Expr::Name { .. } | Expr::Member { .. } | Expr::Subscript { .. } => {
                 self.expr_as(expr, want, line)
             }
-            Expr::Every(domain) => Err(Error::at(
+            Expr::Each => Err(Error::at(
                 line,
-                format!("'every {domain}' names all keys at once, so it can only be assigned to"),
+                "'[each]' names all keys at once, so it can only be assigned to",
             )),
             Expr::Record(members) => self.record(members, want, line),
-            Expr::Items(items) => self.items(items, want, line),
+            Expr::Set(members) => self.set_literal(members, want, line),
+            Expr::List(items) => match want {
+                Some(Ty::List { capacity, element }) => {
+                    self.list_literal(items, *capacity, element, line)
+                }
+                _ => Err(literal_needs("[...]", "list", want, line)),
+            },
             Expr::Unary { operator, value } => {
                 let (value, ty) = self.expr(value, line)?;
                 match operator {
@@ -2650,7 +2719,7 @@ impl<'a> Compiler<'a> {
                 operator,
                 left,
                 right,
-            } => self.binary(*operator, left, right, line),
+            } => self.binary(*operator, left, right, false, line),
             Expr::If {
                 condition,
                 then,
@@ -2721,8 +2790,8 @@ impl<'a> Compiler<'a> {
         want: Option<&Ty>,
         line: usize,
     ) -> Result<(Ir, Ty)> {
-        if let Some(Ty::Map { keys, value }) = want {
-            return self.map_literal(members, keys, value, line);
+        if matches!(want, Some(Ty::Map { .. })) {
+            return Err(Error::at(line, "write a map literal as map {key: value}"));
         }
         let order: Vec<(String, Option<Ty>)> = match want {
             Some(Ty::Record(wanted)) => {
@@ -2769,6 +2838,7 @@ impl<'a> Compiler<'a> {
     fn map_literal(
         &mut self,
         members: &[(String, Expr)],
+        default: Option<&Expr>,
         keys: &Domain,
         value: &Ty,
         line: usize,
@@ -2783,11 +2853,16 @@ impl<'a> Compiler<'a> {
                 .coded(Code::NameUnknown)
                 .suggest_closest(extra, names.iter().map(String::as_str)));
         }
-        self.check_symmetric_map_literal(members, keys, line)?;
+        self.check_symmetric_map_literal(members, default, keys, line)?;
         let mut entries = Vec::with_capacity(names.len());
         let mut joined = value.clone();
         for name in names {
-            let Some((_, entry)) = members.iter().find(|(member, _)| *member == name) else {
+            let Some(entry) = members
+                .iter()
+                .find(|(member, _)| *member == name)
+                .map(|(_, entry)| entry)
+                .or(default)
+            else {
                 return Err(Error::at(
                     line,
                     format!("this map needs a value for every key, and {name} has none"),
@@ -2818,6 +2893,7 @@ impl<'a> Compiler<'a> {
     fn check_symmetric_map_literal(
         &self,
         members: &[(String, Expr)],
+        default: Option<&Expr>,
         keys: &Domain,
         line: usize,
     ) -> Result<()> {
@@ -2827,7 +2903,7 @@ impl<'a> Compiler<'a> {
         let Some(kind) = ids.iter().find_map(|id| self.unnamed.get(id)) else {
             return Ok(());
         };
-        let mut entries = members.iter().map(|(_, entry)| entry);
+        let mut entries = members.iter().map(|(_, entry)| entry).chain(default);
         let first = entries.next();
         if entries.all(|entry| Some(entry) == first) {
             return Ok(());
@@ -2849,6 +2925,29 @@ impl<'a> Compiler<'a> {
             }
             let ty = self.scope.get(local).map_or(Ty::Int, |(_, ty)| ty.clone());
             return Ok(Operand::Value(Ir::Local(local), ty));
+        }
+        if let Some(definition) = self.spec.definitions.get(name) {
+            if self.expanding.iter().any(|n| n == name) {
+                return Err(Error::at(line, format!("recursive definition {name}")));
+            }
+            if self.expanding.len() >= 64 || self.definition_budget == 0 {
+                return Err(Error::at(line, "definition expansion limit exceeded"));
+            }
+            self.definition_budget -= 1;
+            self.expanding.push(name.to_owned());
+            // Keep slot numbers for outer locals, but hide their names in this lexical scope.
+            let names: Vec<_> = self
+                .scope
+                .iter_mut()
+                .map(|(n, _)| std::mem::take(n))
+                .collect();
+            let result = self.expr(&definition.expr, definition.line);
+            for ((n, _), saved) in self.scope.iter_mut().zip(names) {
+                *n = saved;
+            }
+            self.expanding.pop();
+            let (ir, ty) = result?;
+            return Ok(Operand::Value(ir, ty));
         }
         if let Some(place) = self.field(name) {
             return Ok(Operand::Place(place));
@@ -2910,13 +3009,6 @@ impl<'a> Compiler<'a> {
             .collect()
     }
 
-    fn map_fields(&self) -> impl Iterator<Item = &str> {
-        self.fields
-            .iter()
-            .filter(|field| matches!(field.kind, FieldType::Map { .. }))
-            .map(|field| field.name.as_str())
-    }
-
     /// Named integer, boolean and enum types, which quantifiers, sets and
     /// map keys range over.
     fn scalar_types(&self) -> impl Iterator<Item = &str> {
@@ -2940,95 +3032,73 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    /// `name of key`: the member `name` of the record `key`, or else the
-    /// entry `key` of the map field `name`. A record that may be nothing is
-    /// read first; reading a member of nothing is a fault.
-    fn of(&mut self, name: &str, key: &Expr, line: usize) -> Result<Operand> {
-        if !matches!(key, Expr::Every(_)) {
-            let base = match self.operand(key, None, line) {
-                Ok(Operand::Place(place)) if matches!(place.kind, FieldType::Optional(_)) => self
-                    .read(&place, line)
-                    .map(|(ir, ty)| Operand::Value(ir, ty)),
-                other => other,
-            };
-            let base = match base {
-                Ok(Operand::Value(ir, ty @ Ty::Optional(_))) => {
-                    self.partial(&describe_expr(key), Absence::Nothing);
-                    let (ir, ty) = unwrap(ir, ty, &format!("{} is nothing", describe_expr(key)));
-                    Ok(Operand::Value(ir, ty))
-                }
-                Ok(Operand::Place(place))
-                    if matches!(
-                        place.kind,
-                        FieldType::Set { .. } | FieldType::List { .. } | FieldType::Variant { .. }
-                    ) =>
-                {
-                    self.read(&place, line)
-                        .map(|(ir, ty)| Operand::Value(ir, ty))
-                }
-                other => other,
-            };
-            if let Ok(Operand::Value(ir, ty @ (Ty::Set(_) | Ty::List { .. } | Ty::Variant(_)))) =
-                &base
+    /// `base.name`: the member `name` of a record or of a case. A record that
+    /// may be nothing is read first; reading a member of nothing is a fault.
+    fn access(&mut self, name: &str, base: &Expr, line: usize) -> Result<Operand> {
+        let subject = describe_expr(base);
+        let operand = match self.operand(base, None, line)? {
+            Operand::Place(place)
+                if matches!(
+                    place.kind,
+                    FieldType::Optional(_)
+                        | FieldType::Set { .. }
+                        | FieldType::List { .. }
+                        | FieldType::Variant { .. }
+                ) =>
             {
-                let what = describe_expr(key);
-                if let Some(result) = collection_property(name, ir, ty, &what, line) {
-                    if result.is_ok() && matches!(name, "first" | "last" | "rest") {
-                        self.partial(&what, Absence::Empty);
-                    }
-                    return result.map(|(ir, ty)| Operand::Value(ir, ty));
-                }
-                if let Some(result) = self.case_member(name, ir, ty, &what, line) {
-                    if result.is_ok()
-                        && let Some(absence) = self.missing_member(name, ty)
-                    {
-                        self.partial(&what, absence);
-                    }
-                    return result.map(|(ir, ty)| Operand::Value(ir, ty));
-                }
+                let (ir, ty) = self.read(&place, line)?;
+                Operand::Value(ir, ty)
             }
-            match base {
-                Ok(Operand::Place(place)) if place.kind.member(name).is_some() => {
-                    return Ok(Operand::Place(place.member(name).unwrap_or(place)));
+            operand => operand,
+        };
+        let operand = match operand {
+            Operand::Value(ir, ty @ Ty::Optional(_)) => {
+                self.partial(&subject, Absence::Nothing);
+                let (ir, ty) = unwrap(ir, ty, &format!("{subject} is nothing"));
+                Operand::Value(ir, ty)
+            }
+            operand => operand,
+        };
+        let missing = || {
+            let call = Method::named(name)
+                .map(|method| format!("; a method is called as {subject}.{}", method.usage()))
+                .unwrap_or_default();
+            Error::at(line, format!("{subject} has no member {name}{call}"))
+                .coded(Code::NameUnknown)
+        };
+        match operand {
+            Operand::Place(place) => {
+                let member = place.member(name).ok_or_else(|| {
+                    if let FieldType::Record(members) = &place.kind {
+                        missing().suggest_closest(name, members.iter().map(|(m, _)| m.as_str()))
+                    } else {
+                        missing()
+                    }
+                })?;
+                Ok(Operand::Place(member))
+            }
+            Operand::Value(ir, ty) => {
+                if let Some(result) = self.case_member(name, &ir, &ty, &subject, line) {
+                    let (ir, value) = result?;
+                    if let Some(absence) = self.missing_member(name, &ty) {
+                        self.partial(&subject, absence);
+                    }
+                    return Ok(Operand::Value(ir, value));
                 }
-                Ok(Operand::Value(ir, ty)) if ty.member(name).is_some() => {
-                    let (offset, member) = ty.member(name).unwrap_or((0, &ty));
-                    let member = member.clone();
-                    let width = member.width();
-                    let slice = parts(ir).into_iter().skip(offset).take(width).collect();
-                    return Ok(Operand::Value(tuple(slice), member));
-                }
-                Ok(Operand::Place(place)) if self.field(name).is_none() => {
-                    let error = match &place.kind {
-                        FieldType::Record(members) => {
-                            Error::at(line, format!("{} has no member {name}", place.label))
-                                .suggest_closest(name, members.iter().map(|(m, _)| m.as_str()))
-                        }
-                        _ => Error::at(line, format!("unknown map {name}"))
-                            .suggest_closest(name, self.map_fields()),
-                    };
-                    return Err(error.coded(Code::NameUnknown));
-                }
-                Err(error) if self.field(name).is_none() => return Err(error),
-                _ => {}
+                let (offset, member) = ty.member(name).ok_or_else(missing)?;
+                let slice = parts(ir)
+                    .into_iter()
+                    .skip(offset)
+                    .take(member.width())
+                    .collect();
+                Ok(Operand::Value(tuple(slice), member.clone()))
             }
         }
-        let place = self.field(name).ok_or_else(|| {
-            Error::at(line, format!("unknown map {name}"))
-                .coded(Code::NameUnknown)
-                .suggest_closest(name, self.map_fields())
-        })?;
-        Ok(Operand::Place(self.index(place, key, line)?))
     }
 
     /// The entry `key` of the map at `place`.
     fn index(&mut self, place: Place, key: &Expr, line: usize) -> Result<Place> {
-        let FieldType::Map {
-            key_type,
-            keys,
-            value,
-        } = &place.kind
-        else {
+        let FieldType::Map { keys, value, .. } = &place.kind else {
             return Err(Error::at(line, format!("{} is not a map", place.label)));
         };
         let stride = value.width();
@@ -3036,17 +3106,11 @@ impl<'a> Compiler<'a> {
             kind: value.as_ref().clone(),
             ..place.clone()
         };
-        if let Expr::Every(named) = key {
-            if named != key_type {
-                return Err(Error::at(
-                    line,
-                    format!("{} is keyed by {key_type}, not {named}", place.label),
-                ));
-            }
+        if matches!(key, Expr::Each) {
             if place.every.is_some() || !place.steps.is_empty() {
                 return Err(Error::at(
                     line,
-                    "'of every' cannot follow a key that is not a constant, or another 'of every'",
+                    "'[each]' cannot follow a key that is not a constant, or another '[each]'",
                 ));
             }
             entry.every = Some((keys.size(), stride));
@@ -3061,7 +3125,7 @@ impl<'a> Compiler<'a> {
                 if place.every.is_some() {
                     return Err(Error::at(
                         line,
-                        "after 'of every', every key must be a constant",
+                        "after '[each]', every key must be a constant",
                     ));
                 }
                 entry.steps.push(KeyStep {
@@ -3075,16 +3139,10 @@ impl<'a> Compiler<'a> {
         Ok(entry)
     }
 
-    /// `[a, b]` where a set is expected.
-    fn items(&mut self, items: &[Expr], want: Option<&Ty>, line: usize) -> Result<(Ir, Ty)> {
-        if let Some(Ty::List { capacity, element }) = want {
-            return self.list_literal(items, *capacity, element, line);
-        }
+    /// `set {a, b}`, which takes its member type from the context.
+    fn set_literal(&mut self, items: &[Expr], want: Option<&Ty>, line: usize) -> Result<(Ir, Ty)> {
         let Some(Ty::Set(elements)) = want else {
-            return Err(Error::at(
-                line,
-                "a [...] literal needs a set on the other side of 'is' or 'becomes'",
-            ));
+            return Err(literal_needs("set {...}", "set", want, line));
         };
         let elements = elements.clone();
         let mut members = Vec::with_capacity(items.len());
@@ -3122,67 +3180,133 @@ impl<'a> Compiler<'a> {
         Ok(ir)
     }
 
-    /// `s has x`, `s with x` and `s without x`, where `x` is a value or a set.
-    fn set_operator(
+    /// `base.method(argument)`: an operation on a set or a list. One that
+    /// may be nothing is read first; calling a method of nothing is a fault.
+    fn call(
         &mut self,
-        operator: BinaryOperator,
-        left: &Expr,
-        right: &Expr,
+        base: &Expr,
+        method: Method,
+        argument: Option<&Expr>,
         line: usize,
     ) -> Result<(Ir, Ty)> {
-        let (set, set_ty) = self.expr_as(left, None, line)?;
-        if let Ty::List { capacity, element } = &set_ty {
-            let what = describe_expr(left);
-            return self.list_operator(operator, set, *capacity, element, right, &what, line);
+        let subject = describe_expr(base);
+        let (mut ir, mut ty) = self.expr_as(base, None, line)?;
+        if matches!(ty, Ty::Optional(_)) {
+            self.partial(&subject, Absence::Nothing);
+            (ir, ty) = unwrap(ir, ty, &format!("{subject} is nothing"));
         }
-        let Ty::Set(elements) = set_ty.clone() else {
-            let word = match operator {
-                BinaryOperator::Has => "'has'",
-                BinaryOperator::With => "'with'",
-                _ => "'without'",
-            };
-            return Err(Error::at(
-                line,
-                format!("{word} needs a set on its left, found {}", set_ty.noun()),
-            )
-            .coded(Code::TypeMismatch));
-        };
-        let held = parts(set);
-        if operator == BinaryOperator::Has {
-            let element = self.element(right, &elements, line)?;
-            let what = format!("one of {}", self.describe(&elements));
-            return Ok((select(element, &elements, held, what), Ty::Bool));
-        }
-        let with = operator == BinaryOperator::With;
-        let (other, other_ty) = self.expr_as(right, Some(&set_ty), line)?;
-        let combined = if other_ty == set_ty {
-            held.into_iter()
-                .zip(parts(other))
-                .map(|(mine, theirs)| {
-                    if with {
-                        or(mine, theirs)
-                    } else {
-                        and(mine, Ir::Not(Box::new(theirs)))
-                    }
-                })
-                .collect()
-        } else {
-            let element = self.element(right, &elements, line)?;
-            held.into_iter()
-                .zip(elements.raws())
-                .map(|(mine, raw)| {
-                    let hit = is_raw(&element, raw);
-                    match (hit, with) {
+        match (&ty, method, argument) {
+            (Ty::Set(_), Method::Size, None) => Ok((set_size(ir), Ty::Int)),
+            (
+                Ty::List { capacity, element },
+                Method::Size | Method::First | Method::Last | Method::Rest,
+                None,
+            ) => {
+                if method != Method::Size {
+                    self.partial(&subject, Absence::Empty);
+                }
+                Ok(list_property(method, ir, *capacity, element, &subject))
+            }
+            (Ty::Set(elements), Method::Add | Method::Remove, Some(member)) => {
+                let member = self.element(member, elements, line)?;
+                let add = method == Method::Add;
+                let held = parts(ir)
+                    .into_iter()
+                    .zip(elements.raws())
+                    .map(|(mine, raw)| match (is_raw(&member, raw), add) {
                         (Ir::Const(0), _) => mine,
                         (Ir::Const(_), true) => Ir::Const(1),
                         (Ir::Const(_), false) => Ir::Const(0),
                         (hit, true) => or(hit, mine),
                         (hit, false) => and(Ir::Not(Box::new(hit)), mine),
-                    }
-                })
-                .collect()
-        };
-        Ok((tuple(combined), set_ty))
+                    })
+                    .collect();
+                Ok((tuple(held), ty))
+            }
+            (Ty::Set(_), Method::Union | Method::Difference, Some(other)) => {
+                let (other, other_ty) = self.expr_as(other, Some(&ty), line)?;
+                if other_ty != ty {
+                    return Err(Error::at(
+                        line,
+                        format!(
+                            "{} combines {} with another like it, not with {}",
+                            method.name(),
+                            self.describe_ty(&ty),
+                            self.describe_ty(&other_ty)
+                        ),
+                    )
+                    .coded(Code::TypeMismatch));
+                }
+                let union = method == Method::Union;
+                let held = parts(ir)
+                    .into_iter()
+                    .zip(parts(other))
+                    .map(|(mine, theirs)| {
+                        if union {
+                            or(mine, theirs)
+                        } else {
+                            and(mine, Ir::Not(Box::new(theirs)))
+                        }
+                    })
+                    .collect();
+                Ok((tuple(held), ty))
+            }
+            (Ty::List { capacity, element }, Method::Append, Some(item)) => {
+                let item = self.item(item, element, line)?;
+                Ok((list_append(ir, *capacity, element, item, &subject), ty))
+            }
+            (Ty::List { capacity, element }, Method::RemoveAll, Some(item)) => {
+                if capacity
+                    .saturating_mul(*capacity)
+                    .saturating_mul(element.width())
+                    > MAX_SLOTS
+                {
+                    return Err(Error::at(
+                        line,
+                        format!("remove_all needs a smaller list than {subject}"),
+                    ));
+                }
+                let item = self.item(item, element, line)?;
+                Ok((list_remove_all(ir, *capacity, element, &item), ty))
+            }
+            _ => Err(Error::at(line, no_method(&subject, &ty, method)).coded(Code::TypeMismatch)),
+        }
+    }
+
+    /// `item in collection`, where the collection is a set or a list.
+    fn contains(&mut self, item: &Expr, collection: &Expr, line: usize) -> Result<(Ir, Ty)> {
+        let (held, ty) = self.expr_as(collection, None, line)?;
+        match &ty {
+            Ty::Set(elements) => {
+                let member = self.element(item, elements, line)?;
+                let what = format!("one of {}", self.describe(elements));
+                Ok((select(member, elements, parts(held), what), Ty::Bool))
+            }
+            Ty::List { element, .. } => {
+                let item = self.item(item, element, line)?;
+                let (length, items) = split_list(held, element.width());
+                let found = items
+                    .into_iter()
+                    .enumerate()
+                    .map(|(position, held)| {
+                        and(
+                            longer(&length, position),
+                            equal_as(held, item.clone(), element),
+                        )
+                    })
+                    .reduce(or)
+                    .unwrap_or(Ir::Const(0));
+                Ok((found, Ty::Bool))
+            }
+            _ => Err(Error::at(
+                line,
+                format!(
+                    "'in' needs a set or a list on its right, found {}",
+                    ty.noun()
+                ),
+            )
+            .coded(Code::TypeMismatch)),
+        }
     }
 
     fn binary(
@@ -3190,20 +3314,39 @@ impl<'a> Compiler<'a> {
         operator: BinaryOperator,
         left: &Expr,
         right: &Expr,
+        case_test: bool,
         line: usize,
     ) -> Result<(Ir, Ty)> {
-        if matches!(
-            operator,
-            BinaryOperator::Has | BinaryOperator::With | BinaryOperator::Without
-        ) {
-            return self.set_operator(operator, left, right, line);
-        }
         let ((left, left_ty), (right, right_ty)) =
             if matches!(operator, BinaryOperator::Equal | BinaryOperator::NotEqual) {
                 self.pair(left, right, None, line)?
             } else {
                 (self.expr(left, line)?, self.expr(right, line)?)
             };
+        if case_test && !matches!(left_ty, Ty::Variant(_) | Ty::Enum(_)) {
+            return Err(Error::at(
+                line,
+                format!(
+                    "'matches' tests which case a 'one of' value is in, and this is {}",
+                    left_ty.noun()
+                ),
+            )
+            .coded(Code::TypeMismatch));
+        }
+        if let (Ty::Variant(cases), Ty::Enum(ids)) | (Ty::Enum(ids), Ty::Variant(cases)) =
+            (&left_ty, &right_ty)
+        {
+            if !ids.iter().all(|id| cases.iter().any(|(tag, _)| tag == id)) {
+                return Err(Error::at(line, "the case does not belong to this variant")
+                    .coded(Code::TypeMismatch));
+            }
+            if !case_test && !bare_tags(cases, ids) {
+                return Err(
+                    Error::at(line, "use 'matches' to test a case that carries members")
+                        .coded(Code::TypeMismatch),
+                );
+            }
+        }
         if !left_ty.is_scalar() || !right_ty.is_scalar() {
             return self.compare_compound(operator, (left, left_ty), (right, right_ty), line);
         }
@@ -3258,12 +3401,6 @@ impl<'a> Compiler<'a> {
                 expect(&left_ty, &Ty::Int, "arithmetic", line)?;
                 expect(&right_ty, &Ty::Int, "arithmetic", line)?;
                 Ty::Int
-            }
-            BinaryOperator::Has | BinaryOperator::With | BinaryOperator::Without => {
-                return Err(Error::at(
-                    line,
-                    "internal error: a set operator was not compiled",
-                ));
             }
         };
         Ok((Ir::Binary(operator, Box::new(left), Box::new(right)), ty))
@@ -3438,111 +3575,6 @@ impl<'a> Compiler<'a> {
         Ok(coerce(parts(ir), &ty, element))
     }
 
-    /// `l has x`, `l with x` (append) and `l without x` (remove every `x`).
-    #[allow(clippy::too_many_arguments)]
-    fn list_operator(
-        &mut self,
-        operator: BinaryOperator,
-        list: Ir,
-        capacity: usize,
-        element: &Ty,
-        right: &Expr,
-        what: &str,
-        line: usize,
-    ) -> Result<(Ir, Ty)> {
-        let list_ty = Ty::List {
-            capacity,
-            element: Box::new(element.clone()),
-        };
-        let (length, items) = split_list(list, element.width());
-        let value = self.item(right, element, line)?;
-        let same = |item: &[Ir]| equal_as(item.to_vec(), value.clone(), element);
-        match operator {
-            BinaryOperator::Has => Ok((
-                items
-                    .iter()
-                    .enumerate()
-                    .map(|(position, item)| and(longer(&length, position), same(item)))
-                    .reduce(or)
-                    .unwrap_or(Ir::Const(0)),
-                Ty::Bool,
-            )),
-            BinaryOperator::With => {
-                let room = Ir::Binary(
-                    BinaryOperator::Less,
-                    Box::new(length.clone()),
-                    Box::new(Ir::Const(i64::try_from(capacity).unwrap_or(i64::MAX))),
-                );
-                let grown = Ir::Binary(
-                    BinaryOperator::Add,
-                    Box::new(length.clone()),
-                    Box::new(Ir::Const(1)),
-                );
-                let full = Ir::Fail(format!("{what} is full"));
-                let mut out = vec![Ir::If(Box::new(room), Box::new(grown), Box::new(full))];
-                for (position, item) in items.into_iter().enumerate() {
-                    let here = is_raw(&length, i64::try_from(position).unwrap_or(i64::MAX));
-                    out.extend(item.into_iter().zip(&value).map(|(old, new)| match &here {
-                        Ir::Const(0) => old,
-                        Ir::Const(_) => new.clone(),
-                        here => {
-                            Ir::If(Box::new(here.clone()), Box::new(new.clone()), Box::new(old))
-                        }
-                    }));
-                }
-                Ok((tuple(out), list_ty))
-            }
-            _ => {
-                if capacity
-                    .saturating_mul(capacity)
-                    .saturating_mul(element.width())
-                    > MAX_SLOTS
-                {
-                    return Err(Error::at(
-                        line,
-                        format!("'without' needs a smaller list than {what}"),
-                    ));
-                }
-                let kept: Vec<Ir> = items
-                    .iter()
-                    .enumerate()
-                    .map(|(position, item)| {
-                        and(longer(&length, position), Ir::Not(Box::new(same(item))))
-                    })
-                    .collect();
-                let add = |left: Ir, right: Ir| {
-                    Ir::Binary(BinaryOperator::Add, Box::new(left), Box::new(right))
-                };
-                let before: Vec<Ir> = (0..capacity)
-                    .map(|position| {
-                        kept.iter()
-                            .take(position)
-                            .cloned()
-                            .reduce(add)
-                            .unwrap_or(Ir::Const(0))
-                    })
-                    .collect();
-                let mut out = vec![kept.iter().cloned().reduce(add).unwrap_or(Ir::Const(0))];
-                for target in 0..capacity {
-                    let target_raw = i64::try_from(target).unwrap_or(i64::MAX);
-                    let mut chosen = vec![Ir::Const(0); element.width()];
-                    for source in (target..capacity).rev() {
-                        let lands = and(kept[source].clone(), is_raw(&before[source], target_raw));
-                        for (slot, part) in chosen.iter_mut().zip(&items[source]) {
-                            *slot = Ir::If(
-                                Box::new(lands.clone()),
-                                Box::new(part.clone()),
-                                Box::new(std::mem::replace(slot, Ir::Const(0))),
-                            );
-                        }
-                    }
-                    out.extend(chosen);
-                }
-                Ok((tuple(out), list_ty))
-            }
-        }
-    }
-
     /// `every m in l satisfies ...` over the items of the list field `l`.
     fn over_list(
         &mut self,
@@ -3604,25 +3636,7 @@ impl<'a> Compiler<'a> {
         ))
     }
 
-    /// The case named by `expr` when it is a bare name of a case with members.
-    fn case_name(&self, expr: &Expr) -> Option<String> {
-        let name = match expr {
-            Expr::Name { name, .. } if self.field(name).is_none() => name,
-            Expr::Literal(Value::Symbol(name)) => name,
-            _ => return None,
-        };
-        if self.scope.iter().any(|(local, _)| local == name) {
-            return None;
-        }
-        let id = *self.symbol_ids.get(name)?;
-        self.variants
-            .iter()
-            .any(|ty| matches!(ty, Ty::Variant(cases) if cases.iter().any(|(tag, members)| *tag == id && !members.is_empty())))
-            .then(|| name.clone())
-    }
-
-    /// `running with {attempts: 1}`: a value of the enumeration that has the
-    /// case, the one the context expects when several do.
+    /// Construct a tagged value using the expected type when several types share a case.
     fn construct(
         &mut self,
         tag: &str,
@@ -3630,14 +3644,16 @@ impl<'a> Compiler<'a> {
         want: Option<&Ty>,
         line: usize,
     ) -> Result<(Ir, Ty)> {
-        let id = self.symbol_ids.get(tag).copied().unwrap_or(u32::MAX);
+        let unknown = || Error::at(line, format!("unknown case {tag}")).coded(Code::NameUnknown);
+        let id = self.symbol_ids.get(tag).copied().ok_or_else(unknown)?;
         let has =
             |ty: &Ty| matches!(ty, Ty::Variant(cases) if cases.iter().any(|(case, _)| *case == id));
         let ty = match want {
             Some(want) if has(want) => want.clone(),
             _ => {
                 let mut candidates = self.variants.iter().filter(|ty| has(ty));
-                let (Some(first), None) = (candidates.next(), candidates.next()) else {
+                let first = candidates.next().ok_or_else(unknown)?;
+                if candidates.next().is_some() {
                     return Err(Error::at(
                         line,
                         format!(
@@ -3943,94 +3959,185 @@ fn select(key: Ir, keys: &Domain, mut options: Vec<Ir>, what: String) -> Ir {
     }
 }
 
-/// `size of s`, and `length`, `first`, `last` and `rest of` a list. `None`
-/// when `ty` is not a collection. `what` names the collection in faults.
-fn collection_property(
-    name: &str,
-    ir: &Ir,
-    ty: &Ty,
-    what: &str,
-    line: usize,
-) -> Option<Result<(Ir, Ty)>> {
-    match ty {
-        Ty::Set(_) => Some(match name {
-            "size" => Ok((
-                parts(ir.clone())
-                    .into_iter()
-                    .reduce(|sum, next| {
-                        Ir::Binary(BinaryOperator::Add, Box::new(sum), Box::new(next))
-                    })
-                    .unwrap_or(Ir::Const(0)),
-                Ty::Int,
-            )),
-            _ => Err(Error::at(
-                line,
-                format!("a set has no {name}; 'size of' counts its members"),
-            )),
-        }),
-        Ty::List { capacity, element } => {
-            let (length, items) = split_list(ir.clone(), element.width());
-            let empty = format!("{what} is empty");
-            let guarded = |part: Ir| {
-                Ir::If(
-                    Box::new(longer(&length, 0)),
-                    Box::new(part),
-                    Box::new(Ir::Absent(empty.clone())),
-                )
-            };
-            Some(match name {
-                "length" => Ok((length.clone(), Ty::Int)),
-                "first" => Ok((
-                    tuple(
-                        items
-                            .first()
-                            .cloned()
-                            .unwrap_or_default()
-                            .into_iter()
-                            .map(guarded)
-                            .collect(),
-                    ),
-                    (**element).clone(),
-                )),
-                "last" => {
-                    let at = positions(*capacity);
-                    let last = Ir::Binary(
-                        BinaryOperator::Subtract,
-                        Box::new(length.clone()),
-                        Box::new(Ir::Const(1)),
-                    );
-                    let item = (0..element.width())
-                        .map(|part| {
-                            guarded(select(
-                                last.clone(),
-                                &at,
-                                items.iter().map(|item| item[part].clone()).collect(),
-                                format!("a position in {what}"),
-                            ))
-                        })
-                        .collect();
-                    Ok((tuple(item), (**element).clone()))
-                }
-                "rest" => {
-                    let mut out = vec![guarded(Ir::Binary(
-                        BinaryOperator::Subtract,
-                        Box::new(length.clone()),
-                        Box::new(Ir::Const(1)),
-                    ))];
-                    for item in items.iter().skip(1) {
-                        out.extend(item.iter().cloned());
-                    }
-                    out.extend(std::iter::repeat_with(|| Ir::Const(0)).take(element.width()));
-                    Ok((tuple(out), ty.clone()))
-                }
-                _ => Err(Error::at(
-                    line,
-                    format!("a list has no {name}; use length, first, last or rest"),
-                )),
-            })
-        }
-        _ => None,
+/// What a literal that takes its type from the context reports without one.
+fn literal_needs(literal: &str, kind: &str, want: Option<&Ty>, line: usize) -> Error {
+    match want {
+        Some(other) => Error::at(
+            line,
+            format!(
+                "{literal} writes a {kind}, and {} is needed here",
+                other.noun()
+            ),
+        )
+        .coded(Code::TypeMismatch),
+        None => Error::at(
+            line,
+            format!("{literal} needs a {kind} on the other side of 'is' or 'becomes'"),
+        ),
     }
+}
+
+/// Why `subject`, a value of type `ty`, cannot take `method`.
+fn no_method(subject: &str, ty: &Ty, method: Method) -> String {
+    let offered = |on_sets: bool| {
+        Method::ALL
+            .into_iter()
+            .filter(|method| method.applies_to(on_sets))
+            .map(Method::usage)
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let name = method.name();
+    match ty {
+        Ty::Set(_) => format!("a set has no {name}; its methods are {}", offered(true)),
+        Ty::List { .. } => format!("a list has no {name}; its methods are {}", offered(false)),
+        _ => format!(
+            "{subject} is {}, and only sets and lists have methods",
+            ty.noun()
+        ),
+    }
+}
+
+/// `s.size()`: how many members the set holds.
+fn set_size(set: Ir) -> Ir {
+    parts(set)
+        .into_iter()
+        .reduce(|sum, next| Ir::Binary(BinaryOperator::Add, Box::new(sum), Box::new(next)))
+        .unwrap_or(Ir::Const(0))
+}
+
+/// `size()`, `first()`, `last()` or `rest()` of a list. `what` names the list
+/// in faults.
+fn list_property(method: Method, list: Ir, capacity: usize, element: &Ty, what: &str) -> (Ir, Ty) {
+    let (length, items) = split_list(list, element.width());
+    let empty = format!("{what} is empty");
+    let guarded = |part: Ir| {
+        Ir::If(
+            Box::new(longer(&length, 0)),
+            Box::new(part),
+            Box::new(Ir::Absent(empty.clone())),
+        )
+    };
+    match method {
+        Method::First => (
+            tuple(
+                items
+                    .first()
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(guarded)
+                    .collect(),
+            ),
+            element.clone(),
+        ),
+        Method::Last => {
+            let at = positions(capacity);
+            let last = Ir::Binary(
+                BinaryOperator::Subtract,
+                Box::new(length.clone()),
+                Box::new(Ir::Const(1)),
+            );
+            let item = (0..element.width())
+                .map(|part| {
+                    guarded(select(
+                        last.clone(),
+                        &at,
+                        items.iter().map(|item| item[part].clone()).collect(),
+                        format!("a position in {what}"),
+                    ))
+                })
+                .collect();
+            (tuple(item), element.clone())
+        }
+        Method::Rest => {
+            let mut out = vec![guarded(Ir::Binary(
+                BinaryOperator::Subtract,
+                Box::new(length.clone()),
+                Box::new(Ir::Const(1)),
+            ))];
+            for item in items.iter().skip(1) {
+                out.extend(item.iter().cloned());
+            }
+            out.extend(std::iter::repeat_with(|| Ir::Const(0)).take(element.width()));
+            (
+                tuple(out),
+                Ty::List {
+                    capacity,
+                    element: Box::new(element.clone()),
+                },
+            )
+        }
+        _ => (length, Ty::Int),
+    }
+}
+
+/// `l.append(x)`: `value` in the first free position. Appending to a full
+/// list is a fault; `what` names the list in it.
+fn list_append(list: Ir, capacity: usize, element: &Ty, value: Vec<Ir>, what: &str) -> Ir {
+    let (length, items) = split_list(list, element.width());
+    let room = Ir::Binary(
+        BinaryOperator::Less,
+        Box::new(length.clone()),
+        Box::new(Ir::Const(i64::try_from(capacity).unwrap_or(i64::MAX))),
+    );
+    let grown = Ir::Binary(
+        BinaryOperator::Add,
+        Box::new(length.clone()),
+        Box::new(Ir::Const(1)),
+    );
+    let full = Ir::Fail(format!("{what} is full"));
+    let mut out = vec![Ir::If(Box::new(room), Box::new(grown), Box::new(full))];
+    for (position, item) in items.into_iter().enumerate() {
+        let here = is_raw(&length, i64::try_from(position).unwrap_or(i64::MAX));
+        out.extend(item.into_iter().zip(&value).map(|(old, new)| match &here {
+            Ir::Const(0) => old,
+            Ir::Const(_) => new.clone(),
+            here => Ir::If(Box::new(here.clone()), Box::new(new.clone()), Box::new(old)),
+        }));
+    }
+    tuple(out)
+}
+
+/// `l.remove_all(x)`: the items that differ from `value`, moved up in order.
+fn list_remove_all(list: Ir, capacity: usize, element: &Ty, value: &[Ir]) -> Ir {
+    let (length, items) = split_list(list, element.width());
+    let kept: Vec<Ir> = items
+        .iter()
+        .enumerate()
+        .map(|(position, item)| {
+            let same = equal_as(item.clone(), value.to_vec(), element);
+            and(longer(&length, position), Ir::Not(Box::new(same)))
+        })
+        .collect();
+    let add =
+        |left: Ir, right: Ir| Ir::Binary(BinaryOperator::Add, Box::new(left), Box::new(right));
+    let before: Vec<Ir> = (0..capacity)
+        .map(|position| {
+            kept.iter()
+                .take(position)
+                .cloned()
+                .reduce(add)
+                .unwrap_or(Ir::Const(0))
+        })
+        .collect();
+    let mut out = vec![kept.iter().cloned().reduce(add).unwrap_or(Ir::Const(0))];
+    for target in 0..capacity {
+        let target_raw = i64::try_from(target).unwrap_or(i64::MAX);
+        let mut chosen = vec![Ir::Const(0); element.width()];
+        for source in (target..capacity).rev() {
+            let lands = and(kept[source].clone(), is_raw(&before[source], target_raw));
+            for (slot, part) in chosen.iter_mut().zip(&items[source]) {
+                *slot = Ir::If(
+                    Box::new(lands.clone()),
+                    Box::new(part.clone()),
+                    Box::new(std::mem::replace(slot, Ir::Const(0))),
+                );
+            }
+        }
+        out.extend(chosen);
+    }
+    tuple(out)
 }
 
 /// The positions of a list: 0 up to `capacity - 1`.

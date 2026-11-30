@@ -32,33 +32,29 @@ calls that change them, in plain English, and the `zin` tool does three things w
 system "Bank account"
 
 state
-  balance is an integer from 0 to 20
-  status is one of open, closed
-
-initially
-  balance is 0
-  status is open
+  balance: 0..20 initially 0
+  status: one of open, closed initially open
 
 always
   status is closed implies balance is 0
 
-action deposit(amount is an integer from 1 to 5)
-  requires status is open
-  requires balance + amount is at most 20
+action deposit(amount: 1..5)
+  only when status is open
+  only when balance + amount <= 20
   balance becomes balance + amount
 
-action withdraw(amount is an integer from 1 to 5)
-  requires status is open
-  requires amount is at most balance
+action withdraw(amount: 1..5)
+  only when status is open
+  only when amount <= balance
   balance becomes balance - amount
 
 action close
-  requires status is open
-  requires balance is 0
+  only when status is open
+  only when balance is 0
   status becomes closed
 
 action reopen
-  requires status is closed
+  only when status is closed
   status becomes open
 ```
 
@@ -123,11 +119,11 @@ The same adapter exists for [JavaScript and TypeScript](bindings/javascript.md),
 | --- | --- |
 | `always <condition>` | the condition holds in all of them |
 | `never <condition>` | it holds in none of them |
-| `sometimes <condition>` | at least one satisfies it (the model is not vacuous) |
-| `eventually <condition>` | every execution reaches it |
-| `whenever <p> eventually <q>` | after any state where `p` holds, `q` always follows |
-| `always possible <condition>` | from every state there is still a way to reach it |
-| `terminal when <condition>` | the system only stops where you said it may; anything else is a deadlock |
+| `can reach <condition>` | at least one satisfies it (the model is not vacuous) |
+| `must reach <condition>` | every execution reaches it |
+| `whenever <p>` with an indented `must reach <q>` | after any state where `p` holds, `q` always follows |
+| `from any state can reach <condition>` | from every state there is still a way to reach it |
+| `may stop only when <condition>` | the system only stops where you said it may; anything else is a deadlock |
 {: .proof-table }
 
 Exploration is exhaustive within the declared finite domains. Hitting the state limit is an error,

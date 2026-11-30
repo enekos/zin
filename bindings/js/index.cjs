@@ -338,9 +338,9 @@ class Runner {
     this.types = new Map((plan.fields ?? []).map((field) => [field.name, field.type]));
   }
 
-  text([call, to]) {
+  text([call, to], refusal = "reject") {
     const text = this.plan.calls[call].text;
-    return to >= 0 ? text : `reject ${text}`;
+    return to >= 0 ? text : `${refusal} ${text}`;
   }
 
   listing(steps) {
@@ -476,7 +476,7 @@ class Runner {
     const digest = this.plan.fingerprint ?? "";
     const scenario =
       'scenario "Replay divergence"\n' +
-      (taken.map((step) => `  ${this.text(step)}`).join("\n") || "  expect true");
+      (taken.map((step) => `  ${this.text(step, "expect refusal of")}`).join("\n") || "  expect true");
     let report =
       `${this.plan.system}: implementation diverges from the specification ` +
       `in test "${test.name}" at step ${failed}\n${message}\nsteps taken:\n${this.listing(taken)}` +

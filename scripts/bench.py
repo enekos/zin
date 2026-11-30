@@ -29,36 +29,31 @@ def workloads(directory):
     ))
     counter = write("counter.zin", '''system "Counter"
 state
-  value is an integer from 0 to 400
-initially
-  value is 0
+  value: 0..400 initially 0
 action increment
-  requires value < 400
+  only when value < 400
   value becomes value + 1
 ''')
     sparse = write("sparse.zin", '''system "One enabled call per state"
 state
-  current is an integer from 0 to 64
-initially
-  current is 0
-action advance(n is an integer from 1 to 64)
-  requires n is current + 1
+  current: 0..64 initially 0
+action advance(n: 1..64)
+  only when n is current + 1
   current becomes n
 ''')
     retry = write("retry.zin", '''system "Retry under a fair scheduler"
 state
-  phase is one of idle, running, done
-initially
-  phase is idle
-eventually phase is done
+  phase: one of idle, running, done initially idle
+must reach phase is done
 action start
-  requires phase is idle
+  only when phase is idle
   phase becomes running
 action pause
-  requires phase is running
+  only when phase is running
   phase becomes idle
-strongly fair action finish
-  requires phase is running
+action finish
+  assume each call eventually runs if enabled infinitely often
+  only when phase is running
   phase becomes done
 ''')
     editor = str(ROOT / "examples/editor.zin")
@@ -72,8 +67,8 @@ strongly fair action finish
     lines = "".join(json.dumps(event, separators=(",", ":")) + "\n" for event in round_trip)
     events = write("editor.jsonl", lines * 20_000)
     audit = write("mutations.zin",
-        'system "Mutation cap"\nstate\n  value is an integer from 0 to 0\ninitially\n  value is 0\n'
-        + "".join(f"action op{i}\n  requires value is 0 and value is 0\n  value becomes value\n"
+        'system "Mutation cap"\nstate\n  value: 0..0 initially 0\n'
+        + "".join(f"action op{i}\n  only when value is 0 and value is 0\n  value becomes value\n"
                   for i in range(70))
     )
     return [

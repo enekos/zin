@@ -384,18 +384,15 @@ fn shipped_examples_have_no_surviving_mutants() {
 fn audit_points_at_guards_nothing_checks() {
     let spec = r#"system "Light"
 state
-  on is a boolean
-  uses is an integer from 0 to 3
-initially
-  on is false
-  uses is 0
+  on: boolean initially false
+  uses: 0..3 initially 0
 action switch_on
-  requires not on
-  requires uses < 3
+  only when not on
+  only when uses < 3
   on becomes true
   uses becomes uses + 1
 action switch_off
-  requires on
+  only when on
   on becomes false
 "#;
     let audit = audit(&parse(spec).unwrap()).unwrap();

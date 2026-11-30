@@ -22,17 +22,17 @@ where it can, a suggested fix that `--fix` applies for you.
 
 ```console
 $ zin check typo.zin
-spec: typo.zin:7:22: unknown name drat; declare it or use a quoted enum value
+spec: typo.zin:7:23: unknown name drat; declare it or use a quoted enum value
   hint: did you mean `draft`?
-    7 |   requires status is draft
-      |                      ^^^^^
+    7 |   only when status is draft
+      |                       ^^^^^
   = see: zin explain name.unknown
 ```
 
 | Part | Meaning |
 | --- | --- |
 | `spec:` | the kind: `spec`, `model`, `violation`, `limit` or `usage` |
-| `typo.zin:7:22` | file, line and column of the offending token |
+| `typo.zin:7:23` | file, line and column of the offending token |
 | the message | what is wrong, in terms of your specification |
 | `hint:` | a suggested replacement, shown as the line would read with it |
 | `^^^^^` | the span the fix would replace |
@@ -73,11 +73,11 @@ violation                     A property does not hold; the counterexample shows
 limit                         Exploration stopped at a limit before it could decide.
 name.unknown                  A name that nothing declares.
 type.mismatch                 A value of one type where another is needed.
-component.field_conflict      Two system blocks declare the same state field.
-component.duplicate_action    One system block declares an action twice.
-component.foreign_field       A system block touches a field that another block owns.
-component.type_conflict       Two system blocks declare a type under one name with different values.
-component.parameter_conflict  Two system blocks give a shared action's parameter different types.
+component.field_conflict      A component declares the same state field twice.
+component.duplicate_action    A component declares the same action twice.
+component.foreign_field       An action or initializer accesses another component’s state.
+component.type_conflict       Components declare the same type name with different definitions.
+component.parameter_conflict  A handler binds a parameter outside its shared signature.
 ```
 
 Each code has a page: [diagnostic codes](../errors/README.md). New codes may
@@ -97,13 +97,13 @@ the error suggests that name.
 
   ```console
   $ zin check mode.zin
-  spec: mode.zin:7:20: unknown name cap; declare it or use a quoted enum value
+  spec: mode.zin:7:21: unknown name cap; declare it or use a quoted enum value
     hint: did you mean `car`?
-      7 |   requires mode is car
-        |                    ^^^
+      7 |   only when mode is car
+        |                     ^^^
     hint: did you mean `cat`?
-      7 |   requires mode is cat
-        |                    ^^^
+      7 |   only when mode is cat
+        |                     ^^^
     = see: zin explain name.unknown
   ```
 
@@ -117,7 +117,7 @@ fix. It edits the file in place and prints each change:
 
 ```console
 $ zin check --fix typo.zin
-fixed typo.zin:7:22: drat -> draft
+fixed typo.zin:7:23: drat -> draft
 fixed typo.zin:8:18: pendng -> pending
 ok Typo: 3 states, 2 transitions, 0 properties, 0 scenarios
 ```
@@ -145,13 +145,13 @@ $ zin check --format json typo.zin
         "kind": "spec",
         "code": "name.unknown",
         "line": 7,
-        "span": {"file": "typo.zin", "line": 7, "column": 22, "end_column": 26},
+        "span": {"file": "typo.zin", "line": 7, "column": 23, "end_column": 27},
         "related": null,
         "message": "unknown name drat; declare it or use a quoted enum value",
         "trace": null,
         "fixes": [
           {
-            "span": {"file": "typo.zin", "line": 7, "column": 22, "end_column": 26},
+            "span": {"file": "typo.zin", "line": 7, "column": 23, "end_column": 27},
             "replacement": "draft",
             "label": "did you mean `draft`?"
           }
@@ -199,7 +199,7 @@ ok Never: 3 states, 2 transitions, 0 properties, 0 scenarios
 ```
 
 An action no reachable state enables is dead code in the model, and the plan
-can only test that it is always refused. Usually a `requires` is too strict
+can only test that it is always refused. Usually an `only when` guard is too strict
 or a range too small.
 
 ### Unguarded reads
@@ -210,41 +210,37 @@ even if no reachable state makes it fault:
 
 ```zin
 system "Lease"
-types
-  worker is one of ann, ben
+type worker is one of ann, ben
 state
-  lease is a record with (holder is a worker, left is an integer from 0 to 2) or nothing
-  ticks is an integer from 0 to 2
-initially
-  lease is nothing
-  ticks is 0
-action acquire(w is a worker)
-  requires lease is nothing
+  lease: record(holder: worker, left: 0..2) or nothing initially nothing
+  ticks: 0..2 initially 0
+action acquire(w: worker)
+  only when lease is nothing
   lease becomes {holder: w, left: 2}
   ticks becomes 1
 action tick
-  requires ticks is 1
-  ticks becomes left of lease
+  only when ticks is 1
+  ticks becomes lease.left
   lease becomes nothing
 ```
 
 ```console
 $ zin check lease.zin
 ok Lease: 4 states, 6 transitions, 0 properties, 0 scenarios
-  note: lease.zin:16:17: 'left of lease' faults if lease is nothing; no reachable state gets there, but nothing guards it: write 'lease is not nothing and ...' before it, or 'left of lease or else ...'
+  note: lease.zin:12:23: 'lease.left' faults if lease is nothing; no reachable state gets there, but nothing guards it: write 'lease is not nothing and ...' before it, or 'lease.left or else ...'
 ```
 
 `tick` is safe only because `ticks` happens to be 1 exactly while there is a
-lease. A change elsewhere can break that. Write the guard (`requires lease is
-not nothing`) or the default (`left of lease or else 0`). The rules for what
+lease. A change elsewhere can break that. Write the guard (`only when lease is
+not nothing`) or the default (`lease.left or else 0`). The rules for what
 counts as a guard are in [expressions](expressions.md#guards-the-checker-recognizes).
 
 In JSON each one is also listed under `unguarded_reads`:
 
 ```json
-{"code": "read.unguarded", "read": "left of lease", "subject": "lease",
- "span": {"file": "lease.zin", "line": 16, "column": 17, "end_column": 21},
- "message": "'left of lease' faults if lease is nothing; ..."}
+{"code": "read.unguarded", "read": "lease.left", "subject": "lease",
+ "span": {"file": "lease.zin", "line": 12, "column": 23, "end_column": 27},
+ "message": "'lease.left' faults if lease is nothing; ..."}
 ```
 
 ### Symmetry and induction
@@ -284,16 +280,13 @@ Exploration stops with an error, never a partial answer:
 system "Big"
 explore at most 50 states
 state
-  a is an integer from 0 to 9
-  b is an integer from 0 to 9
-initially
-  a is 0
-  b is 0
+  a: 0..9 initially 0
+  b: 0..9 initially 0
 action ia
-  requires a < 9
+  only when a < 9
   a becomes a + 1
 action ib
-  requires b < 9
+  only when b < 9
   b becomes b + 1
 ```
 
@@ -312,16 +305,16 @@ check whether a range can shrink or a field can go; see
 | --- | --- |
 | `unknown name X; declare it or use a quoted enum value` | typo (try `--fix`), or quote an enum value that reads as a keyword |
 | `cannot compare a number with an enum value` | compare like with like; check which field you meant |
-| `X has no initial value; set it in the initially block` | add it, or `of every` for maps |
+| `X has no initial value; give its field an initializer` | add an inline initializer, or use `map {each: value}` for a map |
 | `this value is already assigned in the same block` | one write per slot per action; merge into one `if` |
 | `initial values must be constants` | use a literal; derive the rest with an action |
 | `only a state field, or an entry or member of one, can be assigned` | parameters are read-only; optional records and cases are assigned whole |
-| `... would become N, but it is an integer from A to B` | add a `requires` that refuses the step |
+| `... would become N, but it is an integer from A to B` | add an `only when` guard that refuses the step |
 | `division by zero while evaluating ...` | guard with `x is 0 or ...` on the left |
 | `X is nothing` / `job is not running, so it has no attempt` | guard the read or use `or else` |
-| `queue is full` | require `length of queue < N` before appending |
-| `running carries members; write 'running with {...}'` | give the case its members |
+| `queue is full` | require `queue.size() < N` before appending |
+| `running carries members; write 'running(attempt: ...)'` | give the case its members |
 | `both branches of 'if' must have the same kind of value` | make both branches one type |
-| `expected 'satisfies', found 'integer'` | quantify over a named type, not an inline range |
+| `expected a name, found '0'` | quantify over a named type, not an inline range |
 | `unexpected '<='` | comparisons do not chain; use `and` |
 | `use spaces, not tabs, for indentation` | replace tabs |

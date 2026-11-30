@@ -3,49 +3,44 @@ explore at most 1000 states
 
 # The model is implementation-neutral: name it, then describe observable behavior.
 state
-  balance is an integer from 0 to 20
-  status is one of open, closed
-
-initially
-  balance is 0
-  status is open
+  balance: 0..20 initially 0
+  status: one of open, closed initially open
 
 always
-  balance is at least 0
-  balance is at most 20
+  balance >= 0
+  balance <= 20
   status is closed implies balance is 0
 
-action deposit(amount is an integer from 1 to 5)
-  requires status is open
-  requires balance + amount is at most 20
+action deposit(amount: 1..5)
+  only when status is open
+  only when balance + amount <= 20
   balance becomes balance + amount
 
-action withdraw(amount is an integer from 1 to 5)
-  requires status is open
-  requires amount is at most balance
+action withdraw(amount: 1..5)
+  only when status is open
+  only when amount <= balance
   balance becomes balance - amount
 
 action close
-  requires status is open
-  requires balance is 0
+  only when status is open
+  only when balance is 0
   status becomes closed
 
 action reopen
-  requires status is closed
-  status becomes open
+  status goes from closed to open
 
 scenario "Deposit, withdraw, and close"
-  deposit with amount = 5
+  deposit(amount: 5)
   expect balance is 5
-  withdraw with amount = 5
+  withdraw(amount: 5)
   close
   expect status is closed
 
 scenario "Close and reopen an empty account"
-  reject reopen
+  expect refusal of reopen
   close
-  reject close
-  reject deposit(1)
+  expect refusal of close
+  expect refusal of deposit(1)
   reopen
   deposit(3)
   expect balance is 3 and status is open
@@ -55,6 +50,6 @@ scenario "The balance is capped"
   deposit(5)
   deposit(5)
   deposit(4)
-  reject deposit(2)
+  expect refusal of deposit(2)
   deposit(1)
   expect balance is 20

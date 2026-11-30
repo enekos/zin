@@ -281,7 +281,7 @@ every few calls. A tour ends early only when restarting is cheaper than
 walking on.
 
 `--step-budget` is a hard ceiling on every emitted step: authored scenarios,
-`sometimes` witnesses, routes between obligations and refusals (default and
+`can reach` witnesses, routes between obligations and refusals (default and
 maximum 2,000,000). A plan that cannot fit exits with a limit error instead
 of silently covering less. `scenarios` cover runs only authored scenarios, so
 it skips generated witnesses too.
@@ -373,13 +373,13 @@ is the same recorder for code that runs in a browser.
 ## Auditing the specification
 
 Conformance is only as strong as the specification. `zin audit spec.zin`
-applies small changes (drop a `requires`, drop an assignment, flip a
+applies small changes (drop an `only when` guard, drop an assignment, flip a
 comparison, shift a constant) and re-checks each mutant:
 
 - **caught**: a property or scenario fails. Good.
 - **SURVIVED**: the reachable behavior changed and nothing noticed. The report
   shows a shortest distinguishing prefix, the call, and both outcomes. Add a
-  property or a scenario (a `reject` line is often enough), or delete the
+  property or a scenario (an `expect refusal of` line is often enough), or delete the
   redundant rule.
 - **same**: the reachable behavior is unchanged; the rule is implied by others.
 

@@ -8,31 +8,26 @@ const COUNTER: &str = include_str!("../examples/counter.zin");
 const EDITOR: &str = include_str!("../examples/editor.zin");
 const MUTEX: &str = include_str!("../examples/mutex.zin");
 
-const UNUSED_FIELD: &str = "\
-system \"Door\"
+const UNUSED_FIELD: &str = r#"system "Door"
 
 state
-  open is a boolean
-  visits is an integer from 0 to 2
-
-initially
-  open is false
-  visits is 0
+  open: boolean initially false
+  visits: 0..2 initially 0
 
 action push
-  requires not open
+  only when not open
   open becomes true
 
 action enter
-  requires open
-  requires visits is less than 2
+  only when open
+  only when visits < 2
   open becomes false
   visits becomes visits + 1
 
 action slam
-  requires open
+  only when open
   open becomes false
-";
+"#;
 
 fn verified(source: &str) -> Verification {
     verify(&parse(source).unwrap()).unwrap()
@@ -218,7 +213,7 @@ fn a_field_nothing_depends_on_is_reported_blind_until_observed() {
     // `visits` gates `enter`, so outcomes alone tell every state apart.
     assert!(adequacy(&verification, &[]).unwrap().adequate());
 
-    let widened = UNUSED_FIELD.replace("  requires visits is less than 2\n", "");
+    let widened = UNUSED_FIELD.replace("  only when visits < 2\n", "");
     let widened = widened.replace("visits becomes visits + 1", "visits becomes 1");
     let verification = verified(&widened);
     let report = adequacy(&verification, &fields(&["open"])).unwrap();

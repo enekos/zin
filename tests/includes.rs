@@ -31,7 +31,10 @@ impl Drop for Project {
     }
 }
 
-const LIGHT: &str = "system \"Light\"\nstate\n  on is a boolean\ninitially\n  on is false\naction toggle\n  on becomes not on\n";
+const LIGHT: &str =
+    "system \"Light\"\nstate\n  on: boolean initially false\naction toggle\n  on becomes not on\n";
+
+const LAMP: &str = "component Light\n  state\n    on: boolean initially false\n  action toggle\n    on becomes not on\n";
 
 fn file(path: &Path) -> String {
     path.display().to_string()
@@ -42,16 +45,19 @@ fn included_files_compose_like_one_file() {
     let p = Project::new();
     let entry = p.write(
         "entry.zin",
-        "include \"parts/group.zin\"\ninclude \"parts/lamp.zin\"\nsystem \"Room\"\nalways on or not on\n",
+        "include \"parts/group.zin\"\ninclude \"parts/lamp.zin\"\nsystem \"Room\"\nalways Light.on or not Light.on\n",
     );
     p.write("parts/group.zin", "include \"lamp.zin\"\n");
-    p.write("parts/lamp.zin", LIGHT);
+    p.write("parts/lamp.zin", LAMP);
     let spec = parse_file(&entry).unwrap();
     assert_eq!(
         spec.sources.keys().map(String::as_str).collect::<Vec<_>>(),
         ["parts/group.zin", "parts/lamp.zin"]
     );
-    let flat = parse(&format!("{LIGHT}system \"Room\"\nalways on or not on\n")).unwrap();
+    let flat = parse(&format!(
+        "{LAMP}system \"Room\"\nalways Light.on or not Light.on\n"
+    ))
+    .unwrap();
     assert_eq!(
         verify(&flat).unwrap().summary(),
         verify(&spec).unwrap().summary()
@@ -73,7 +79,7 @@ fn editing_an_included_file_changes_the_fingerprint() {
     let entry = p.write("entry.zin", "include \"lamp.zin\"\n");
     let lamp = p.write("lamp.zin", LIGHT);
     let before = parse_file(&entry).unwrap();
-    fs::write(&lamp, LIGHT.replace("on is false", "on is true")).unwrap();
+    fs::write(&lamp, LIGHT.replace("initially false", "initially true")).unwrap();
     let after = parse_file(&entry).unwrap();
     assert_ne!(before.fingerprint, after.fingerprint);
     assert_ne!(before.sources, after.sources);
@@ -84,21 +90,21 @@ fn diagnostics_name_the_included_file_and_its_line() {
     let p = Project::new();
     let entry = p.write(
         "entry.zin",
-        "include \"lamp.zin\"\nsystem \"Room\"\nalways on\n",
+        "include \"lamp.zin\"\nsystem \"Room\"\nalways Light.on\n",
     );
-    let lamp = p.write("lamp.zin", &LIGHT.replace("not on", "not lit"));
+    let lamp = p.write("lamp.zin", &LAMP.replace("not on", "not lit"));
     let error = verify(&parse_file(&entry).unwrap()).unwrap_err();
     assert_eq!(error.code(), "name.unknown");
     let span = error.source_span().unwrap();
     assert_eq!(
         (span.file.clone(), span.line, span.column, span.end_column),
-        (file(&lamp), 7, 18, 21)
+        (file(&lamp), 5, 20, 23)
     );
-    assert_eq!(error.line, Some(7));
+    assert_eq!(error.line, Some(5));
     assert!(
         error
             .to_string()
-            .starts_with(&format!("{}:7:18: ", file(&lamp)))
+            .starts_with(&format!("{}:5:20: ", file(&lamp)))
     );
 }
 
@@ -107,17 +113,17 @@ fn conflicting_declarations_in_two_files_report_both() {
     let p = Project::new();
     let entry = p.write(
         "entry.zin",
-        "include \"lamp.zin\"\nsystem \"Other\"\nstate\n  on is a boolean\ninitially\n  on is true\n",
+        "include \"lamp.zin\"\nsystem \"Other\"\ntype mode is one of open, shut\n",
     );
-    let lamp = p.write("lamp.zin", LIGHT);
+    let lamp = p.write("lamp.zin", "component Light\n  type mode is one of on, off\n  state\n    on: boolean initially false\n");
     let error = parse_file(&entry).unwrap_err();
-    assert_eq!(error.code(), "component.field_conflict");
+    assert_eq!(error.code(), "component.type_conflict");
     let span = error.source_span().unwrap();
-    assert_eq!((span.file.clone(), span.line), (file(&entry), 4));
+    assert_eq!((span.file.clone(), span.line), (file(&lamp), 2));
     let related = error.related_span().unwrap();
     assert_eq!(
         (related.file.clone(), related.line, related.column),
-        (file(&lamp), 3, 3)
+        (file(&entry), 3, 6)
     );
 }
 
@@ -158,7 +164,7 @@ fn includes_come_before_the_first_system() {
     let entry = p.write("entry.zin", &format!("{LIGHT}include \"lamp.zin\"\n"));
     let error = parse_file(&entry).unwrap_err();
     assert!(error.message.contains("before the first system"), "{error}");
-    assert_eq!(error.line, Some(8));
+    assert_eq!(error.line, Some(6));
 }
 
 #[test]
@@ -181,11 +187,11 @@ fn a_shared_file_is_read_once() {
     let p = Project::new();
     let entry = p.write(
         "entry.zin",
-        "include \"a.zin\"\ninclude \"b.zin\"\nsystem \"Room\"\nalways on or not on\n",
+        "include \"a.zin\"\ninclude \"b.zin\"\nsystem \"Room\"\nalways Light.on or not Light.on\n",
     );
     p.write("a.zin", "include \"lamp.zin\"\n");
     p.write("b.zin", "include \"./lamp.zin\"\n");
-    p.write("lamp.zin", LIGHT);
+    p.write("lamp.zin", LAMP);
     let spec = parse_file(&entry).unwrap();
-    assert_eq!(spec.components, ["Light", "Room"]);
+    assert_eq!(spec.components, ["Light"]);
 }

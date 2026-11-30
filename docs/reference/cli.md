@@ -58,15 +58,15 @@ ok Library loan: 15 states, 26 transitions, 4 properties, 2 scenarios
 
 ```console
 $ zin check typo.zin
-spec: typo.zin:28:18: unknown name mm; declare it or use a quoted enum value
+spec: typo.zin:23:18: unknown name mm; declare it or use a quoted enum value
   hint: did you mean `m`?
-    28 |   holder becomes m
+    23 |   holder becomes m
        |                  ^
   = see: zin explain name.unknown
 
 $ zin check --fix typo.zin
-fixed typo.zin:28:18: mm -> m
-fixed typo.zin:34:12: renewal -> renewals
+fixed typo.zin:23:18: mm -> m
+fixed typo.zin:29:13: renewal -> renewals
 ok Library loan: 15 states, 26 transitions, 4 properties, 2 scenarios
 ```
 
@@ -92,7 +92,7 @@ plan: 4 tests, 52 accepted steps, 64 rejected steps (cover: transitions) -> loan
 | `--max-steps N` | `200` | soft target for tour length, not counting the setup to the state a tour reached |
 | `--step-budget N` | `2000000` (also the maximum) | hard ceiling on every emitted step; a plan that does not fit is a limit error |
 | `--pair-limit N` | none | with `--cover pairs`, a deterministic sample of N pairs, repetitions first |
-| `--component NAME` | whole system | test one `system` block of a composition, the others becoming its environment |
+| `--component NAME` | whole system | test one `component` of a composition, the others becoming its environment |
 | `--observe FIELDS` | none | add *identify* tests that confirm each state reached when `observe` returns exactly these comma-separated fields; `''` for an adapter without `observe` |
 
 ```console
@@ -111,7 +111,7 @@ for an adapter with no `observe`. Exits `1` when some states can never be told a
 | Flag | |
 | --- | --- |
 | `--fields a,b` | the fields `observe` returns |
-| `--component NAME` | for an adapter of one block of a composition |
+| `--component NAME` | for an adapter of one component of a composition |
 
 See [auditing and observability](../guides/audit-and-observe.md#zin-observe-can-the-tests-see-the-state).
 
@@ -162,9 +162,9 @@ Every reachable state was explored: **15 states**, **26 transitions**, 0 termina
 ## Proven properties
 
 - `always holder is nothing implies renewals is 0`
-- `always holder is nothing or not waiting has holder`
-- `sometimes renewals is 2`
-- `whenever waiting is not [] eventually holder is nothing`
+- `always holder is nothing or holder not in waiting`
+- `can reach renewals is 2`
+- `whenever waiting is not set {} must reach holder is nothing`
 
 ## Conformance plan
 

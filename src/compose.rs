@@ -1,11 +1,11 @@
-//! Composition: several `system` blocks in one file, checked as one system.
+//! Composition: the `component` blocks of a system, checked as one system.
 //!
-//! Components share no state. An action declared in several components is
-//! one synchronized step: it is enabled when every component's `requires`
-//! holds, and it applies every component's assignments at once. Parameters
-//! with the same name are the same value, so a shared action passes data
-//! between components. An action declared in one component interleaves with
-//! everything else.
+//! Components share no state. An action a `share` declares between several
+//! components is one synchronized step: it is enabled when every
+//! participant's `only when` holds, and it applies every participant's
+//! assignments at once. Its parameters are the same values in each
+//! participant, so a shared action passes data between components. An action
+//! declared in one component interleaves with everything else.
 
 use crate::ast::{Action, BinaryOperator, Condition, Expr, Field, Span, Spec, TypeDecl};
 use crate::explain::Code;
@@ -45,23 +45,6 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
     }
     drop(owners);
     let mut spec = Spec::empty();
-    let observers: Vec<&Spec> = components
-        .iter()
-        .filter(|component| component.state.is_empty())
-        .collect();
-    spec.name = match observers.as_slice() {
-        [observer] => observer.name.clone(),
-        _ => components
-            .iter()
-            .map(|component| component.name.as_str())
-            .collect::<Vec<_>>()
-            .join(" + "),
-    };
-    spec.components = components
-        .iter()
-        .map(|component| component.name.clone())
-        .collect();
-    spec.component_specs = components.clone().into();
     let mut limits = Vec::new();
     let mut terminal: Vec<Condition> = Vec::new();
     for component in components {
@@ -70,6 +53,11 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
         }
         for declaration in component.types {
             merge_type(&mut spec.types, declaration, &component.name)?;
+        }
+        for (name, definition) in component.definitions {
+            if spec.definitions.insert(name.clone(), definition).is_some() {
+                return Err(Error::new(format!("duplicate definition {name}")));
+            }
         }
         spec.state.extend(component.state);
         spec.initially.extend(component.initially);
@@ -112,11 +100,7 @@ fn owners(components: &[Spec]) -> Result<HashMap<&str, (&str, Span)>> {
             if let Some((owner, first)) = owners.get(field.name.as_str()) {
                 return Err(Error::at(
                     field.line,
-                    format!(
-                        "{} is already a state field of {owner}; components share no state, \
-                         so rename one and pass values through a shared action",
-                        field.name
-                    ),
+                    format!("{} is already a state field of {owner}", field.name),
                 )
                 .coded(Code::ComponentFieldConflict)
                 .spanned(field.span)
@@ -189,20 +173,8 @@ fn foreign_path<'e, 'a>(
     keys: &mut Vec<&'e Expr>,
 ) -> Option<(String, &'a str, Span)> {
     match place {
-        Expr::Name { name, span }
-        | Expr::Index {
-            map: name, span, ..
-        } if foreign(name).is_some() => foreign(name).map(|owner| (name.clone(), owner, *span)),
-        Expr::Index { key, .. } => match key.as_ref() {
-            Expr::Name { .. } | Expr::Index { .. } | Expr::Subscript { .. } => {
-                foreign_path(key, foreign, keys)
-            }
-            Expr::Every(_) => None,
-            key => {
-                keys.push(key);
-                None
-            }
-        },
+        Expr::Name { name, span } => foreign(name).map(|owner| (name.clone(), owner, *span)),
+        Expr::Member { base, .. } => foreign_path(base, foreign, keys),
         Expr::Subscript { base, key } => {
             keys.push(key);
             foreign_path(base, foreign, keys)
@@ -219,17 +191,24 @@ fn foreign_name<'a>(
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         match expr {
+            Expr::Map { entries, default } => {
+                pending.extend(entries.iter().map(|(_, v)| v));
+                pending.extend(default.as_deref());
+            }
+            Expr::Member { base, .. } | Expr::Matches { value: base, .. } => pending.push(base),
+            Expr::Call { base, argument, .. } => {
+                pending.push(base);
+                pending.extend(argument.as_deref());
+            }
+            Expr::In { item, collection } => {
+                pending.push(item);
+                pending.push(collection);
+            }
             Expr::Literal(_) => {}
             Expr::Name { name, span } => {
                 if let Some(owner) = foreign(name) {
                     return Some((name.clone(), owner, *span));
                 }
-            }
-            Expr::Index { map, key, span } => {
-                if let Some(owner) = foreign(map) {
-                    return Some((map.clone(), owner, *span));
-                }
-                pending.push(key);
             }
             Expr::Unary { value, .. } => pending.push(value),
             Expr::Binary { left, right, .. } => {
@@ -254,9 +233,11 @@ fn foreign_name<'a>(
                 pending.push(value);
                 pending.push(default);
             }
-            Expr::Record(members) => pending.extend(members.iter().map(|(_, value)| value)),
-            Expr::Items(items) => pending.extend(items),
-            Expr::Every(_) => {}
+            Expr::Record(members) | Expr::Case { members, .. } => {
+                pending.extend(members.iter().map(|(_, value)| value))
+            }
+            Expr::Set(items) | Expr::List(items) => pending.extend(items),
+            Expr::Each => {}
         }
     }
     None

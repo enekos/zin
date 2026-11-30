@@ -152,7 +152,7 @@ $ go test -v ./...
 === RUN   TestLoan
 === RUN   TestLoan/scenario:_A_reservation_blocks_renewal
 === RUN   TestLoan/scenario:_Only_the_holder's_book_can_come_back
-=== RUN   TestLoan/reaches:_sometimes_renewals_is_2
+=== RUN   TestLoan/reaches:_can reach_renewals_is_2
 === RUN   TestLoan/tour_1
 --- PASS: TestLoan (0.01s)
 ```

@@ -4,18 +4,16 @@ use zin::{Cover, Coverage, ErrorKind, Plan, PlanOptions, TestKind, Verification,
 
 const SWITCH: &str = r#"system "Switch"
 state
-  active is a boolean
-initially
-  active is false
+  active: boolean initially false
 action start
-  requires not active
+  only when not active
   active becomes true
 action stop
-  requires active
+  only when active
   active becomes false
 "#;
 
-const CHAIN: &str = "system \"Counter\"\nstate\n  n is an integer from 0 to 400\ninitially\n  n is 0\naction advance\n  requires n < 400\n  n becomes n + 1\n";
+const CHAIN: &str = "system \"Counter\"\nstate\n  n: 0..400 initially 0\naction advance\n  only when n < 400\n  n becomes n + 1\n";
 
 fn verified(source: &str) -> Verification {
     verify(&parse(source).unwrap()).unwrap()
@@ -29,7 +27,8 @@ fn options(cover: Cover, step_budget: usize) -> PlanOptions {
 
 #[test]
 fn every_step_counts_toward_the_budget_even_in_authored_scenarios() {
-    let source = format!("{SWITCH}\nscenario \"cycle\"\n  start\n  reject start\n  stop\n");
+    let source =
+        format!("{SWITCH}\nscenario \"cycle\"\n  start\n  expect refusal of start\n  stop\n");
     let v = verified(&source);
     for cover in [
         Cover::States,
@@ -76,12 +75,12 @@ fn a_short_target_still_covers_everything_without_restarting_for_each_state() {
 
 #[test]
 fn scenario_cover_has_no_generated_witnesses_and_empty_plans_check_the_initial_state() {
-    let source = format!("{SWITCH}\nsometimes active\n");
+    let source = format!("{SWITCH}\ncan reach active\n");
     let v = verified(&source);
     let scenarios = Plan::build(&v, &PlanOptions::cover(Cover::Scenarios)).unwrap();
     assert!(scenarios.tests.is_empty());
     let still = verified(
-        "system \"Still\"\nstate\n  x is a boolean\ninitially\n  x is false\naction noop\n  requires x\n",
+        "system \"Still\"\nstate\n  x: boolean initially false\naction noop\n  only when x\n",
     );
     let mut actions = PlanOptions::cover(Cover::States);
     actions.max_steps = 1;
@@ -178,7 +177,7 @@ fn pair_plans_cover_real_adjacent_calls_including_refusals_and_repetitions() {
 fn pair_tours_chain_obligations_instead_of_replaying_a_setup_for_each() {
     let source = CHAIN.replace(
         "  n becomes n + 1\n",
-        "  n becomes n + 1\naction reset\n  requires n is 400\n  n becomes 0\n",
+        "  n becomes n + 1\naction reset\n  only when n is 400\n  n becomes 0\n",
     );
     let v = verified(&source);
     let transitions = Plan::build(&v, &PlanOptions::default()).unwrap();
@@ -225,11 +224,9 @@ fn a_pair_limit_needs_a_positive_portable_value() {
 
 const ACK: &str = r#"system "Acknowledgement"
 state
-  open is a boolean
-initially
-  open is true
+  open: boolean initially true
 action ack
-  requires open
+  only when open
   open becomes true
 "#;
 

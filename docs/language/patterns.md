@@ -30,44 +30,41 @@ specification as actions next to the user's.
 system "Autosave"
 
 state
-  draft is an integer from 0 to 2
-  saved is an integer from 0 to 2
-  sent is an integer from 0 to 2
-  status is one of idle, saving, failed
-
-initially
-  draft is 0
-  saved is 0
-  sent is 0
-  status is idle
+  draft: 0..2 initially 0
+  saved: 0..2 initially 0
+  sent: 0..2 initially 0
+  status: one of idle, saving, failed initially idle
 
 always
   status is saving or sent is saved
 
-sometimes
+can reach
   status is failed
   saved is 2
   status is saving and draft is not sent
 
-whenever status is saving eventually status is not saving
+whenever status is saving
+  must reach status is not saving
 
 action edit
-  requires draft < 2
+  only when draft < 2
   draft becomes draft + 1
 
 action save
-  requires status is not saving
-  requires draft is not saved
+  only when status is not saving
+  only when draft is not saved
   sent becomes draft
   status becomes saving
 
-fair action server_ok
-  requires status is saving
+action server_ok
+  assume each call eventually runs if it stays enabled
+  only when status is saving
   saved becomes sent
   status becomes idle
 
-fair action server_fails
-  requires status is saving
+action server_fails
+  assume each call eventually runs if it stays enabled
+  only when status is saving
   sent becomes saved
   status becomes failed
 ```
@@ -78,7 +75,7 @@ ok Autosave: 13 states, 19 transitions, 5 properties, 0 scenarios
 ```
 
 - `save` records **what was sent** (`sent`), because the server stores that,
-  not whatever the draft is when the answer arrives. The `sometimes status is
+  not whatever the draft is when the answer arrives. The `can reach status is
   saving and draft is not sent` line proves the race (an edit while saving)
   is reachable, so it is explored.
 - `server_ok` and `server_fails` are the server's answers. The checker
@@ -100,30 +97,28 @@ the checker tries every value:
 system "Payment"
 
 state
-  status is one of new, pending, paid, declined
-  tries is an integer from 0 to 2
+  status: one of new, pending, paid, declined initially new
+  tries: 0..2 initially 0
 
-initially
-  status is new
-  tries is 0
-
-sometimes
+can reach
   status is paid
   status is declined
 
-eventually
+must reach
   status is paid or status is declined
 
-fair action charge
-  requires status is new and tries < 2
+action charge
+  assume each call eventually runs if it stays enabled
+  only when status is new and tries < 2
   status becomes pending
   tries becomes tries + 1
 
-fair action answer(ok is a boolean, retryable is a boolean)
-  requires status is pending
+action answer(ok: boolean, retryable: boolean)
+  assume each call eventually runs if it stays enabled
+  only when status is pending
   status becomes if ok then paid else if retryable and tries < 2 then new else declined
 
-terminal when status is paid or status is declined
+may stop only when status is paid or status is declined
 ```
 
 ```console
@@ -145,29 +140,28 @@ finite. An unbounded one does, and the kind matters:
 system "Retry forever"
 
 state
-  status is one of waiting, sending, delivered
+  status: one of waiting, sending, delivered initially waiting
 
-initially
-  status is waiting
+must reach status is delivered
 
-eventually status is delivered
-
-fair action send
-  requires status is waiting
+action send
+  assume each call eventually runs if it stays enabled
+  only when status is waiting
   status becomes sending
 
 action drop
-  requires status is sending
+  only when status is sending
   status becomes waiting
 
-fair action ack
-  requires status is sending
+action ack
+  assume each call eventually runs if it stays enabled
+  only when status is sending
   status becomes delivered
 ```
 
 ```console
 $ zin check delivery.zin
-violation: delivery.zin:9:1: 'eventually status is delivered' fails: the system can run forever without it happening
+violation: delivery.zin:6:1: 'must reach status is delivered' fails: the system can run forever without it happening
 counterexample:
   start: status=waiting
   then forever:
@@ -177,7 +171,7 @@ counterexample:
 
 `ack` is weakly fair, but every `drop` disables it, so it is never
 continuously enabled. Promise that a message sent again and again is
-eventually acknowledged with `strongly fair action ack`:
+eventually acknowledged with `assume each call eventually runs if enabled infinitely often` on `ack`:
 
 ```console
 $ zin check delivery.zin
@@ -189,24 +183,25 @@ Only make that promise if the real network keeps it. See
 
 ## Queues and channels
 
-A bounded list is a FIFO channel: append with `with`, take with `first of`
-and `rest of`.
+A bounded list is a FIFO channel: append with `queue.append(m)`, read with `queue.first()`,
+and remove the head with `queue.rest()`.
 
 ```zin
-action send(m is a message)
-  requires length of queue < 2
-  queue becomes queue with m
+action send(m: message)
+  only when queue.size() < 2
+  queue becomes queue.append(m)
 
-fair action deliver
-  requires queue is not []
-  received becomes received with first of queue
-  queue becomes rest of queue
+action deliver
+  assume each call eventually runs if it stays enabled
+  only when queue is not []
+  received becomes received.append(queue.first())
+  queue becomes queue.rest()
 ```
 
-Guard every `first of` / `rest of` with `queue is not []`, and every append
+Guard every `queue.first()` / `queue.rest()` with `queue is not []`, and every append
 with a length check; the checker reports a full list or an empty read as a
 model fault otherwise. For an unordered mailbox, use a set; for a
-least-recently-used order, `order without k with k` moves `k` to the end.
+least-recently-used order, `order.remove_all(k).append(k)` moves `k` to the end.
 See [`examples/channel.zin`](https://github.com/enekos/zin/blob/main/examples/channel.zin)
 and [`examples/recency.zin`](https://github.com/enekos/zin/blob/main/examples/recency.zin).
 
@@ -216,20 +211,19 @@ Several identical actors are a map from an interchangeable type, and their
 actions take the actor as a parameter:
 
 ```zin
-types
-  interchangeable worker is one of ann, ben, cid, dot
-  phase is one of idle, waiting, critical
+interchangeable type worker is one of ann, ben, cid, dot
+type phase is one of idle, waiting, critical
 
 state
-  at is a map from worker to phase
-  holder is one of ann, ben, cid, dot, nobody
+  at: map from worker to phase initially map {each: idle}
+  holder: one of ann, ben, cid, dot, nobody initially nobody
 
 never
-  some a in worker satisfies some b in worker satisfies a is not b and at of a is critical and at of b is critical
+  some a in worker satisfies (some b in worker satisfies (a is not b and at[a] is critical and at[b] is critical))
 
-action enter(w is a worker)
-  requires at of w is waiting and holder is nobody
-  at of w becomes critical
+action enter(w: worker)
+  only when at[w] is waiting and holder is nobody
+  at[w] becomes critical
   holder becomes w
 ```
 
@@ -251,45 +245,41 @@ a counter that the tick advances:
 ```zin
 system "Session with timeout"
 
-types
-  tick is an integer from 0 to 2
+type tick is 0..2
 
 state
-  session is one of signed_out, active with (idle is tick)
-
-initially
-  session is signed_out
+  session: one of signed_out, active(idle: tick) initially signed_out
 
 always
-  session is signed_out or idle of session <= 2
-sometimes
-  session is active with {idle: 2}
-always possible session is signed_out
+  session is signed_out or session.idle <= 2
+can reach
+  session is active(idle: 2)
+from any state can reach session is signed_out
 
 action sign_in
-  requires session is signed_out
-  session becomes active with {idle: 0}
+  only when session is signed_out
+  session becomes active(idle: 0)
 
 action use
-  requires session is active
-  session becomes active with {idle: 0}
+  only when session matches active
+  session becomes active(idle: 0)
 
 action tick
-  requires session is active
-  session becomes if idle of session is 2 then signed_out else active with {idle: idle of session + 1}
+  only when session matches active
+  session becomes if session.idle is 2 then signed_out else active(idle: session.idle + 1)
 
 action sign_out
-  requires session is active
+  only when session matches active
   session becomes signed_out
 
 scenario "Three idle ticks sign you out"
   sign_in
   tick
   tick
-  reject sign_in
+  expect refusal of sign_in
   tick
   expect session is signed_out
-  reject tick
+  expect refusal of tick
 ```
 
 ```console
@@ -307,8 +297,8 @@ A status enum with side fields lets the fields hold values that mean nothing:
 
 ```zin
 state
-  status is one of idle, running
-  attempt is an integer from 0 to 2      # meaningless while idle
+  status: one of idle, running initially idle
+  attempt: 0..2 initially 0      # meaningless while idle
 ```
 
 Every stale combination is a distinct state, so the model is larger and the
@@ -317,10 +307,10 @@ case with members ties the field to the case:
 
 ```zin
 state
-  job is one of idle, running with (attempt is an integer from 1 to 2)
+  job: one of idle, running(attempt: 1..2) initially idle
 ```
 
-Now `attempt of job` exists only while running, and reading it in another
+Now `job.attempt` exists only while running, and reading it in another
 case is a fault the checker points at. See
 [enumerations with members](types.md#enumerations-with-members). The same
 goes for "no value yet": use `or nothing` rather than a sentinel `0` or
@@ -350,44 +340,44 @@ The plan has roughly `states × calls` steps. For a slow implementation (a
 browser, a database), small ranges are the difference between seconds and
 an hour.
 
-## `sometimes` against vacuity
+## `can reach` against vacuity
 
 A specification that can do nothing satisfies every `always`. A typo in a
-`requires` can make an important action impossible:
+guard can make an important action impossible:
 
 ```zin
 action close
-  requires status is open and balance is 0 and balance > 0
+  only when status is open and balance is 0 and balance > 0
   status becomes closed
 ```
 
-The safety properties still pass. A `sometimes` for each state you care
+The safety properties still pass. A `can reach` for each state you care
 about catches it:
 
 ```console
 $ zin check vacuous.zin
-violation: vacuous.zin:9:1: 'sometimes status is closed' fails: no reachable state satisfies it
+violation: vacuous.zin:8:1: 'can reach status is closed' fails: no reachable state satisfies it
 ```
 
-`zin check` also notes actions that are never enabled. Write a `sometimes` for
+`zin check` also notes actions that are never enabled. Write a `can reach` for
 the full queue, the last retry, the failure path: each one also becomes a
 `reaches:` test in the plan that drives the implementation there.
 
-## `always possible` for recovery
+## `from any state can reach` for recovery
 
-`always possible c` says no state is a dead end with respect to `c`: from
+`from any state can reach c` says no state is a dead end with respect to `c`: from
 anywhere, some run still gets back. It is the property for "the system can
 always recover", "a user can always sign out", "the lock can always be
 freed":
 
 ```zin
-always possible holder is nobody
-always possible session is signed_out
+from any state can reach holder is nobody
+from any state can reach session is signed_out
 ```
 
 It holds even without fairness, because it asks whether a way back exists,
 not whether it is taken. When you need the way back to be *taken*, use
-`whenever p eventually q` with fairness on the recovering actions.
+`whenever p` with an indented `must reach q` with fairness on the recovering actions.
 
 ## Check the specification itself
 
@@ -396,7 +386,7 @@ not whether it is taken. When you need the way back to be *taken*, use
   a missing scenario line, or a redundant rule.
 - `zin check --inductive spec.zin` asks whether the `always` properties
   explain themselves action by action. See
-  [inductive invariants](properties.md#inductive-invariants).
+  [inductive invariants](properties.md#induction).
 - `zin observe spec.zin --fields a,b` asks whether a test that observes only
   `a` and `b` can tell every state apart. See
   [what observe can tell apart](../conformance.md#what-observe-can-tell-apart).

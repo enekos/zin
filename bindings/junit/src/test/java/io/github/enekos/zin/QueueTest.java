@@ -54,7 +54,7 @@ class QueueTest {
         var divergence = assertThrows(Zin.Divergence.class, test.getExecutable()::execute);
         assertTrue(divergence.getMessage().contains("the implementation accepted offer, but the specification rejects it"),
                 divergence.getMessage());
-        assertEquals("scenario \"Replay divergence\"\n  offer\n  offer\n  reject offer", divergence.scenario());
+        assertEquals("scenario \"Replay divergence\"\n  offer\n  offer\n  expect refusal of offer", divergence.scenario());
         assertEquals(Zin.load(SPEC).fingerprint(), divergence.fingerprint());
     }
 

@@ -1,60 +1,36 @@
 # `component.duplicate_action`
 
-One system block declares an action twice.
+A component declares the same action twice.
 
-Within a block an action is declared once. Across blocks the same name is
-one shared action that steps all of them together, so the error only arises
-inside one block. Merge the two declarations, or rename one.
+Each private action has one declaration in its component.
 
 ## Example
 
 ```zin
-system "Lamp"
-state
-  on is a boolean
-initially
-  on is false
-action press
-  requires not on
-  on becomes true
-action press
-  requires on
-  on becomes false
-
-system "Counter"
-state
-  presses is an integer from 0 to 2
-initially
-  presses is 0
-action press
-  requires presses < 2
-  presses becomes presses + 1
+system "Room"
+component Lamp
+  state
+    on: boolean initially false
+  action press
+    on becomes not on
+  action press
+    on becomes false
 ```
 
 ```text
-spec: line 9: duplicate action press in Lamp (first declared on line 6)
+spec: line 7: duplicate action press in Lamp (first declared on line 5)
   = see: zin explain component.duplicate_action
 ```
 
 ## Fix
 
-One action can say both things.
+Combine both behaviors in one action.
 
 ```zin
-system "Lamp"
-state
-  on is a boolean
-initially
-  on is false
-action press
-  on becomes not on
-
-system "Counter"
-state
-  presses is an integer from 0 to 2
-initially
-  presses is 0
-action press
-  requires presses < 2
-  presses becomes presses + 1
+system "Room"
+component Lamp
+  state
+    on: boolean initially false
+  action press
+    on becomes not on
 ```

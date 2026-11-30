@@ -33,7 +33,7 @@ framework's own mechanisms (`unittest.TestCase`, `describe`/`test`,
 all work unchanged. There is no second runner.
 
 **The specification is tested too.** A model that permits everything passes
-every check. `sometimes` guards against vacuity, and `zin audit` measures how
+every check. `can reach` guards against vacuity, and `zin audit` measures how
 much of the specification is actually pinned down by its properties and
 scenarios, using the same idea as mutation testing of code.
 
@@ -63,7 +63,7 @@ scenarios, using the same idea as mutation testing of code.
   renaming them maps transitions to transitions and preserves every
   property. Exploration stores only the lexicographically smallest renaming
   of each state, found by trying every renaming (at most 8! = 40,320).
-  Safety, deadlock, `sometimes`, `always possible` and unfair liveness are
+  Safety, deadlock, `can reach`, `from any state can reach` and unfair liveness are
   all invariant under renaming, so the reduced graph decides them exactly.
   A counterexample on representatives is lifted back: each step finds a
   renaming that takes the representative to the concrete state so far and
@@ -71,8 +71,8 @@ scenarios, using the same idea as mutation testing of code.
   is unrolled until a concrete state recurs. Per-call fairness is not
   invariant (a representative's edge stands for different calls along a
   run), so liveness under fairness is checked on the full graph.
-- `always possible` is backward reachability from the goal states.
-- `eventually q` and `whenever p eventually q` reduce to: is there, from the
+- `from any state can reach` is backward reachability from the goal states.
+- `must reach q` and `whenever p` with an indented `must reach q` reduce to: is there, from the
   initial state (or from a `p` state), a maximal path that stays outside `q`?
   Such a path either ends in a state with nothing enabled, or enters a cycle.
   Cycles are found as strongly connected components of the not-`q` subgraph
@@ -101,15 +101,15 @@ minimal, but linear-ish in practice and deterministic.
 
 ## Composition
 
-A file with several `system` blocks is merged into one specification before
-type checking: fields side by side, an action with the same name in several
-blocks merged into one (requirements and assignments concatenated, same-named
-parameters unified), everything else carried over. This is the synchronized
-product of CSP-style processes, and since the result is an ordinary
-specification, every checker, the planner and the bindings work unchanged.
-The merge enforces encapsulation that one flat block cannot express: a
-block's actions and initial values may touch only its own fields, so the
-shared actions are the only coupling between components.
+The `component` blocks of a system are merged into one specification before
+type checking: fields side by side, and each action a `share` declares merged
+into one step (every participant's guards and assignments together, the
+declared parameters bound by name in each handler), everything else carried
+over. This is the synchronized product of CSP-style processes, and since the
+result is an ordinary specification, every checker, the planner and the
+bindings work unchanged. The merge enforces encapsulation that one flat block
+cannot express: a component's actions and initial values may touch only its
+own fields, so the shared actions are the only coupling between components.
 
 ## What is not claimed
 
@@ -136,6 +136,4 @@ shared actions are the only coupling between components.
 
 - Bindings: JUnit 5, xUnit/.NET, RSpec, PHPUnit. Each is a plan replayer.
 - A pytest plugin and a Vitest reporter that show model coverage.
-- Composition across files, and plans that test one component against the
-  rest of the composition as its environment.
 - Refinement checking between two specifications.

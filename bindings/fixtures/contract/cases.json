@@ -28,7 +28,7 @@
       "name": "a fresh sibling plan is used without the binary",
       "spec": "latch.zin",
       "expect": {
-        "fingerprint": "2153b57d1322ba83",
+        "fingerprint": "8858b769f7830e55",
         "cover": "transitions"
       }
     },
@@ -41,7 +41,7 @@
         "step_budget": 2000000
       },
       "expect": {
-        "fingerprint": "2153b57d1322ba83",
+        "fingerprint": "8858b769f7830e55",
         "cover": "transitions"
       }
     },
@@ -75,7 +75,7 @@
         "cover": "states"
       },
       "expect": {
-        "fingerprint": "2153b57d1322ba83",
+        "fingerprint": "8858b769f7830e55",
         "cover": "states"
       }
     },
@@ -97,7 +97,7 @@
       "spec": "latch.zin",
       "plan": "states.plan.json",
       "expect": {
-        "fingerprint": "2153b57d1322ba83",
+        "fingerprint": "8858b769f7830e55",
         "cover": "states"
       }
     },
@@ -128,7 +128,7 @@
       "name": "a plan path is read directly",
       "spec": "latch.plan.json",
       "expect": {
-        "fingerprint": "2153b57d1322ba83",
+        "fingerprint": "8858b769f7830e55",
         "cover": "transitions"
       }
     },
@@ -148,7 +148,7 @@
       "name": "included files are part of the fingerprint",
       "spec": "composed/main.zin",
       "expect": {
-        "fingerprint": "1268dc1620c2d682",
+        "fingerprint": "d5df19996376f934",
         "cover": "transitions"
       }
     },
@@ -209,7 +209,7 @@
         ]
       },
       "expect": {
-        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 3\nthe implementation rejected unlock, but the specification allows it\nsteps taken:\n  1. lock\n  2. reject lock\n  3. unlock\nspec fingerprint: 2153b57d1322ba83\nscenario \"Replay divergence\"\n  lock\n  reject lock\n  unlock\nshortest reproduction:\n  1. lock\n  2. unlock",
+        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 3\nthe implementation rejected unlock, but the specification allows it\nsteps taken:\n  1. lock\n  2. reject lock\n  3. unlock\nspec fingerprint: 8858b769f7830e55\nscenario \"Replay divergence\"\n  lock\n  expect refusal of lock\n  unlock\nshortest reproduction:\n  1. lock\n  2. unlock",
         "factories": 2
       }
     },
@@ -229,7 +229,7 @@
         ]
       },
       "expect": {
-        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 3\nthe implementation rejected unlock, but the specification allows it\nsteps taken:\n  1. lock\n  2. reject lock\n  3. unlock\nspec fingerprint: 2153b57d1322ba83\nscenario \"Replay divergence\"\n  lock\n  reject lock\n  unlock\nthe shortest path to the same specification state does not reproduce the original mismatch",
+        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 3\nthe implementation rejected unlock, but the specification allows it\nsteps taken:\n  1. lock\n  2. reject lock\n  3. unlock\nspec fingerprint: 8858b769f7830e55\nscenario \"Replay divergence\"\n  lock\n  expect refusal of lock\n  unlock\nthe shortest path to the same specification state does not reproduce the original mismatch",
         "factories": 2
       }
     },
@@ -255,7 +255,7 @@
         ]
       },
       "expect": {
-        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 3\nthe implementation rejected unlock, but the specification allows it\nsteps taken:\n  1. lock\n  2. reject lock\n  3. unlock\nspec fingerprint: 2153b57d1322ba83\nscenario \"Replay divergence\"\n  lock\n  reject lock\n  unlock\nthe shorter replay raised: adapter crashed",
+        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 3\nthe implementation rejected unlock, but the specification allows it\nsteps taken:\n  1. lock\n  2. reject lock\n  3. unlock\nspec fingerprint: 8858b769f7830e55\nscenario \"Replay divergence\"\n  lock\n  expect refusal of lock\n  unlock\nthe shorter replay raised: adapter crashed",
         "factories": 2
       }
     },
@@ -271,7 +271,7 @@
         }
       },
       "expect": {
-        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 0\nbefore any action, locked is true, but the specification says false\nsteps taken:\n\nspec fingerprint: 2153b57d1322ba83\nscenario \"Replay divergence\"\n  expect true",
+        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 0\nbefore any action, locked is true, but the specification says false\nsteps taken:\n\nspec fingerprint: 8858b769f7830e55\nscenario \"Replay divergence\"\n  expect true",
         "factories": 1
       }
     },
@@ -291,7 +291,7 @@
         ]
       },
       "expect": {
-        "report": "Latch: implementation diverges from the specification in test \"tour 1\" at step 1\nthe implementation accepted unlock, but the specification rejects it\nsteps taken:\n  1. reject unlock\nspec fingerprint: 2153b57d1322ba83\nscenario \"Replay divergence\"\n  reject unlock",
+        "report": "Latch: implementation diverges from the specification in test \"tour 1\" at step 1\nthe implementation accepted unlock, but the specification rejects it\nsteps taken:\n  1. reject unlock\nspec fingerprint: 8858b769f7830e55\nscenario \"Replay divergence\"\n  expect refusal of unlock",
         "factories": 1
       }
     },

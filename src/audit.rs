@@ -1,4 +1,4 @@
-use crate::ast::{BinaryOperator, Expr, Spec, Value};
+use crate::ast::{BinaryOperator, Expr, Method, Spec, UnaryOperator, Value};
 use crate::check::{Verification, verify};
 use crate::{ErrorKind, Result};
 use std::ops::ControlFlow;
@@ -88,90 +88,48 @@ fn swapped(operator: BinaryOperator) -> Option<(BinaryOperator, &'static str)> {
         BinaryOperator::And => (BinaryOperator::Or, "'and' becomes 'or'"),
         BinaryOperator::Or => (BinaryOperator::And, "'or' becomes 'and'"),
         BinaryOperator::Add => (BinaryOperator::Subtract, "'+' becomes '-'"),
-        BinaryOperator::With => (BinaryOperator::Without, "'with' becomes 'without'"),
-        BinaryOperator::Without => (BinaryOperator::With, "'without' becomes 'with'"),
         BinaryOperator::Subtract => (BinaryOperator::Add, "'-' becomes '+'"),
-        BinaryOperator::Implies
-        | BinaryOperator::Multiply
-        | BinaryOperator::Divide
-        | BinaryOperator::Has => return None,
+        BinaryOperator::Implies | BinaryOperator::Multiply | BinaryOperator::Divide => return None,
     })
 }
 
-fn boxed(variants: Vec<(String, Expr)>, wrap: impl Fn(Box<Expr>) -> Expr) -> Vec<(String, Expr)> {
-    variants
-        .into_iter()
-        .map(|(description, expr)| (description, wrap(Box::new(expr))))
-        .collect()
+/// The method that undoes or mirrors `method`, for the ones that change a
+/// collection.
+fn opposite(method: Method) -> Option<Method> {
+    Some(match method {
+        Method::Add => Method::Remove,
+        Method::Remove => Method::Add,
+        Method::Union => Method::Difference,
+        Method::Difference => Method::Union,
+        Method::Append => Method::RemoveAll,
+        Method::RemoveAll => Method::Append,
+        Method::Size | Method::First | Method::Last | Method::Rest => return None,
+    })
 }
 
+/// Each single change to `expr`: to the node itself first, then to each
+/// operand in source order.
 fn variants(expr: &Expr) -> Vec<(String, Expr)> {
+    let mut all = Vec::new();
     match expr {
-        Expr::Literal(Value::Integer(raw)) => [raw.checked_add(1), raw.checked_sub(1)]
-            .into_iter()
-            .flatten()
-            .map(|changed| {
-                (
-                    format!("{raw} becomes {changed}"),
-                    Expr::Literal(Value::Integer(changed)),
-                )
-            })
-            .collect(),
-        Expr::Literal(_) | Expr::Name { .. } | Expr::Every(_) => Vec::new(),
-        Expr::Subscript { base, key } => {
-            let mut all = boxed(variants(base), |base| Expr::Subscript {
-                base,
-                key: key.clone(),
-            });
-            all.extend(boxed(variants(key), |key| Expr::Subscript {
-                base: base.clone(),
-                key,
-            }));
-            all
-        }
-        Expr::Items(items) => items
-            .iter()
-            .enumerate()
-            .flat_map(|(index, item)| {
-                variants(item).into_iter().map(move |(description, item)| {
-                    let mut changed = items.clone();
-                    if let Some(slot) = changed.get_mut(index) {
-                        *slot = item;
-                    }
-                    (description, Expr::Items(changed))
-                })
-            })
-            .collect(),
-        Expr::Record(members) => members
-            .iter()
-            .enumerate()
-            .flat_map(|(index, (_, value))| {
-                variants(value)
+        Expr::Literal(Value::Integer(raw)) => {
+            all.extend(
+                [raw.checked_add(1), raw.checked_sub(1)]
                     .into_iter()
-                    .map(move |(description, value)| {
-                        let mut changed = members.clone();
-                        if let Some(member) = changed.get_mut(index) {
-                            member.1 = value;
-                        }
-                        (description, Expr::Record(changed))
-                    })
-            })
-            .collect(),
-        Expr::Index { map, key, span } => boxed(variants(key), |key| Expr::Index {
-            map: map.clone(),
-            key,
-            span: *span,
-        }),
-        Expr::Unary { operator, value } => boxed(variants(value), |value| Expr::Unary {
-            operator: *operator,
-            value,
-        }),
+                    .flatten()
+                    .map(|changed| {
+                        (
+                            format!("{raw} becomes {changed}"),
+                            Expr::Literal(Value::Integer(changed)),
+                        )
+                    }),
+            );
+        }
         Expr::Binary {
             operator,
             left,
             right,
         } => {
-            let mut all = Vec::new();
             if let Some((other, description)) = swapped(*operator) {
                 all.push((
                     description.to_string(),
@@ -182,63 +140,45 @@ fn variants(expr: &Expr) -> Vec<(String, Expr)> {
                     },
                 ));
             }
-            all.extend(boxed(variants(left), |left| Expr::Binary {
-                operator: *operator,
-                left,
-                right: right.clone(),
-            }));
-            all.extend(boxed(variants(right), |right| Expr::Binary {
-                operator: *operator,
-                left: left.clone(),
-                right,
-            }));
-            all
         }
-        Expr::If {
-            condition,
-            then,
-            otherwise,
+        Expr::Call {
+            base,
+            method,
+            argument,
+            span,
         } => {
-            let mut all = boxed(variants(condition), |condition| Expr::If {
-                condition,
-                then: then.clone(),
-                otherwise: otherwise.clone(),
-            });
-            all.extend(boxed(variants(then), |then| Expr::If {
-                condition: condition.clone(),
-                then,
-                otherwise: otherwise.clone(),
-            }));
-            all.extend(boxed(variants(otherwise), |otherwise| Expr::If {
-                condition: condition.clone(),
-                then: then.clone(),
-                otherwise,
-            }));
-            all
+            if let Some(other) = opposite(*method) {
+                all.push((
+                    format!("'{}' becomes '{}'", method.name(), other.name()),
+                    Expr::Call {
+                        base: base.clone(),
+                        method: other,
+                        argument: argument.clone(),
+                        span: *span,
+                    },
+                ));
+            }
         }
-        Expr::Quantified {
-            quantifier,
-            variable,
-            domain,
-            body,
-        } => boxed(variants(body), |body| Expr::Quantified {
-            quantifier: *quantifier,
-            variable: variable.clone(),
-            domain: domain.clone(),
-            body,
-        }),
-        Expr::OrElse { value, default } => {
-            let mut all = boxed(variants(value), |value| Expr::OrElse {
-                value,
-                default: default.clone(),
-            });
-            all.extend(boxed(variants(default), |default| Expr::OrElse {
-                value: value.clone(),
-                default,
-            }));
-            all
+        Expr::Matches { case, .. } => all.push((
+            format!("'matches {case}' becomes 'not matches {case}'"),
+            Expr::Unary {
+                operator: UnaryOperator::Not,
+                value: Box::new(expr.clone()),
+            },
+        )),
+        _ => {}
+    }
+    let mut operands = expr.clone();
+    for (index, operand) in operands.children_mut().into_iter().enumerate() {
+        for (description, replacement) in variants(operand) {
+            let mut changed = expr.clone();
+            if let Some(slot) = changed.children_mut().into_iter().nth(index) {
+                *slot = replacement;
+            }
+            all.push((description, changed));
         }
     }
+    all
 }
 
 fn visit_mutants(spec: &Spec, mut visit: impl FnMut(usize, String, &Spec)) -> ControlFlow<()> {
@@ -262,7 +202,7 @@ fn visit_mutants(spec: &Spec, mut visit: impl FnMut(usize, String, &Spec)) -> Co
         for (position, condition) in action.requires.iter().enumerate() {
             push(
                 condition.line,
-                format!("drop 'requires {}'", condition.source),
+                format!("drop 'only when {}'", condition.source),
                 &|action| {
                     action.requires.remove(position);
                 },
@@ -270,7 +210,7 @@ fn visit_mutants(spec: &Spec, mut visit: impl FnMut(usize, String, &Spec)) -> Co
             for (description, expr) in variants(&condition.expr) {
                 push(
                     condition.line,
-                    format!("in 'requires {}', {description}", condition.source),
+                    format!("in 'only when {}', {description}", condition.source),
                     &|action| {
                         if let Some(condition) = action.requires.get_mut(position) {
                             condition.expr = expr.clone();

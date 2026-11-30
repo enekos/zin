@@ -361,10 +361,13 @@ impl Loader {
                 })?;
             } else {
                 if !started && !statement.is_empty() {
-                    if crate::parser::after_keyword(statement, "system").is_none() {
+                    if ["system", "component"]
+                        .iter()
+                        .all(|head| crate::parser::after_keyword(statement, head).is_none())
+                    {
                         return Err(Error::at(
                             number,
-                            "a file must begin with include directives or a system heading",
+                            "a file must begin with include directives or a system or component heading",
                         )
                         .located_at(document.statement(number)));
                     }

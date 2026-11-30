@@ -4,30 +4,26 @@ system "Recency"
 # keys from least to most recently used: reading a key moves it to the end,
 # and adding one to a full cache drops the first.
 
-types
-  interchangeable key is one of a, b, c
+interchangeable type key is one of a, b, c
 
 state
-  order is a list of at most 2 key
-
-initially
-  order is []
+  order: list of at most 2 key initially []
 
 always
-  every k in key satisfies number of x in order where x is k <= 1
+  every k in key satisfies (count(x in order where x is k) <= 1)
 never
-  some k in key satisfies order is [k, k]
+  some k in key satisfies (order is [k, k])
 
-sometimes
-  length of order is 2
+can reach
+  order.size() is 2
 
-action put(k is a key)
-  requires not order has k
-  order becomes if length of order < 2 then order with k else rest of order with k
+action put(k: key)
+  only when k not in order
+  order becomes if order.size() < 2 then order.append(k) else order.rest().append(k)
 
-action get(k is a key)
-  requires order has k
-  order becomes order without k with k
+action get(k: key)
+  only when k in order
+  order becomes order.remove_all(k).append(k)
 
 scenario "The least recently used key goes"
   put(a)
@@ -35,6 +31,6 @@ scenario "The least recently used key goes"
   get(a)
   put(c)
   expect order is [a, c]
-  reject get(b)
+  expect refusal of get(b)
   get(a)
-  expect first of order is c and last of order is a
+  expect order.first() is c and order.last() is a

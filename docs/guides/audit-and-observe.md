@@ -21,7 +21,7 @@ adapter lets them see. `zin audit` measures the first, `zin observe` the second.
 
 ## `zin audit`: is the specification pinned down?
 
-A specification is a list of rules (`requires` lines and assignments) plus claims about them
+A specification is a list of rules (`only when` guards and assignments) plus claims about them
 (properties and scenarios). A rule that no claim depends on can be deleted or changed without anything
 failing, and then the derived tests will happily accept an implementation that breaks it, because the
 model says it is fine.
@@ -34,12 +34,13 @@ outcomes.
 
 | Change | Example |
 | --- | --- |
-| Drop a `requires` | `drop 'requires holder is nothing'` |
+| Drop an `only when` guard | `drop 'only when holder is nothing'` |
 | Drop an assignment | `drop 'holder becomes nothing'` |
 | Swap a comparison | `'is' becomes 'is not'`, `'<' becomes '<='`, `'>=' becomes '>'` |
 | Swap a connective | `'and' becomes 'or'`, `'or' becomes 'and'` |
 | Swap arithmetic | `'+' becomes '-'`, `'-' becomes '+'` |
-| Swap a set or list operation | `'with' becomes 'without'` and back |
+| Swap a set or list method | `'add' becomes 'remove'`, `'union' becomes 'difference'`, and back |
+| Negate a case test | `'matches open' becomes 'not matches open'` |
 | Shift a constant | `2 becomes 3`, `2 becomes 1` |
 
 At most 500 mutants are tried per run, in source order.
@@ -49,7 +50,7 @@ At most 500 mutants are tried per run, in source order.
 | Printed | Meaning | What to do |
 | --- | --- | --- |
 | `caught` | A property, a scenario or a declared range fails on the mutant. The reason is in parentheses. | Nothing. |
-| `SURVIVED` | Reachable behavior changed and nothing noticed. The shortest run where the two differ follows. | Add a property or a scenario (often one `reject` line), or delete the rule if it is not wanted. |
+| `SURVIVED` | Reachable behavior changed and nothing noticed. The shortest run where the two differ follows. | Add a property or a scenario (often one `expect refusal of` line), or delete the rule if it is not wanted. |
 | `same` | Reachable behavior is unchanged: the rule is implied by the others. | Usually fine. Sometimes a hint that the rule is redundant. |
 | skipped | The mutant does not type-check, or hit an exploration limit. | Nothing. |
 
@@ -58,18 +59,18 @@ The summary counts only behavior-changing mutants:
 ```console
 $ zin audit examples/delivery.zin
 ...
-same     line 26: action ship: drop 'requires paid' (reachable behavior is unchanged)
+same     line 21: action ship: drop 'only when paid' (reachable behavior is unchanged)
 ...
 16 behavior-changing mutants: 16 caught, 0 survived (1 equivalent, 0 skipped)
 ```
 
-`drop 'requires paid'` is `same` because `ship` already requires the order to be packed, and packing
+`drop 'only when paid'` is `same` because `ship` already requires the order to be packed, and packing
 requires payment: the rule is redundant, and the audit says so without failing.
 
 ### Reading a survivor
 
 ```console
-SURVIVED line 27: action borrow: drop 'requires waiting is [] or waiting has m' (no property or scenario notices)
+SURVIVED line 22: action borrow: drop 'only when waiting is set {} or m in waiting' (no property or scenario notices)
   borrow(ana)
   reserve(ben)
   give_back
@@ -85,11 +86,11 @@ scenario "Reservations are served first"
   borrow(ana)
   reserve(ben)
   give_back
-  reject borrow(ana)
+  expect refusal of borrow(ana)
 ```
 
 Paste it, run the audit again, and the survivor becomes `caught`. Prefer a property when the rule is
-a general truth (`always holder is nothing or not waiting has holder`), and a scenario when it is one
+a general truth (`always holder is nothing or holder not in waiting`), and a scenario when it is one
 specific case you want written down.
 
 ### Exit codes
@@ -99,7 +100,7 @@ See [continuous integration](ci.md).
 
 {: .tip }
 Liveness properties catch mutants too. In the [getting started](../getting-started.md) example,
-`whenever waiting is not [] eventually holder is nothing` alone catches `drop 'holder becomes nothing'`
+`whenever waiting is not set {}` with an indented `must reach holder is nothing` alone catches `drop 'holder becomes nothing'`
 from `give_back`, because the book would then never come back.
 
 ## `zin observe`: can the tests see the state?

@@ -1,49 +1,43 @@
 system "Delivery"
 
 state
-  paid is a boolean
-  stage is one of received, packed, shipped, cancelled
-
-initially
-  paid is false
-  stage is received
+  paid: boolean initially false
+  stage: one of received, packed, shipped, cancelled initially received
 
 always
   stage is shipped implies paid
   stage is packed implies paid
 
 action mark_paid
-  requires not paid
-  requires stage is not cancelled
+  only when not paid
+  only when stage is not cancelled
   paid becomes true
 
 action pack
-  requires paid
-  requires stage is received
-  stage becomes packed
+  only when paid
+  stage goes from received to packed
 
 action ship
-  requires paid
-  requires stage is packed
-  stage becomes shipped
+  only when paid
+  stage goes from packed to shipped
 
 action cancel
-  requires stage is received or stage is packed
+  only when stage is received or stage is packed
   stage becomes cancelled
 
 scenario "A paid order leaves the building"
-  reject ship
+  expect refusal of ship
   mark_paid
-  reject mark_paid
-  reject ship
+  expect refusal of mark_paid
+  expect refusal of ship
   pack
-  reject pack
+  expect refusal of pack
   ship
-  reject cancel
+  expect refusal of cancel
   expect stage is shipped and paid
 
 scenario "An unpaid order can be cancelled"
   cancel
   expect stage is cancelled and not paid
-  reject cancel
-  reject mark_paid
+  expect refusal of cancel
+  expect refusal of mark_paid

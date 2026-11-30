@@ -19,15 +19,12 @@ fn cli(args: &[&str]) -> zin::cli::Output {
 
 const LOCKSTEP: &str = r#"system "Lockstep"
 state
-  a is an integer from 0 to 3
-  b is an integer from 0 to 3
-initially
-  a is 0
-  b is 0
+  a: 0..3 initially 0
+  b: 0..3 initially 0
 always
-  b is at most 2
+  b <= 2
 action step
-  requires a < 2
+  only when a < 2
   a becomes a + 1
   b becomes b + 1
 "#;
@@ -55,12 +52,12 @@ fn a_true_property_can_fail_to_be_inductive() {
     assert_eq!(
         found.broken,
         Broken::Property {
-            text: "always b is at most 2".to_string(),
-            line: 9
+            text: "always b <= 2".to_string(),
+            line: 6
         }
     );
 
-    let strengthened = LOCKSTEP.replace("  b is at most 2\n", "  b is at most 2\n  a is b\n");
+    let strengthened = LOCKSTEP.replace("  b <= 2\n", "  b <= 2\n  a is b\n");
     let induction = self::induction(&strengthened).unwrap();
     assert!(induction.holds(), "{:?}", induction.counterexample);
     assert_eq!(induction.properties, 2);
@@ -69,38 +66,30 @@ fn a_true_property_can_fail_to_be_inductive() {
 
 #[test]
 fn a_fault_from_a_satisfying_state_breaks_induction() {
-    let source = LOCKSTEP.replace("b is an integer from 0 to 3", "b is an integer from 0 to 2");
+    let source = LOCKSTEP.replace("b: 0..3", "b: 0..2");
     let found = induction(&source).unwrap().counterexample.unwrap();
     assert_eq!(found.state, state(&[("a", 0), ("b", 2)]));
     assert_eq!(found.next, None);
     let Broken::Fault { message, line } = found.broken else {
         panic!("expected a fault, got {:?}", found.broken);
     };
-    assert_eq!(line, 13);
+    assert_eq!(line, 10);
     assert!(message.starts_with("b would become 3"), "{message}");
 }
 
 #[test]
 fn compound_fields_enumerate_each_value_once() {
     let source = r#"system "Compound"
-types
-  color is one of red, blue
+type color is one of red, blue
 state
-  lease is an integer from 1 to 2 or nothing
-  queue is a list of at most 2 color
-  job is one of queued, running with (attempt is an integer from 1 to 3), failed
-  seen is a set of color
-  order is a record with (paid is a boolean, items is an integer from 0 to 2)
-  marks is a map from color to an integer from 0 to 1
-initially
-  lease is nothing
-  queue is []
-  job is queued
-  seen is []
-  order is {paid: false, items: 0}
-  marks of every color is 0
+  lease: 1..2 or nothing initially nothing
+  queue: list of at most 2 color initially []
+  job: one of queued, running(attempt: 1..3), failed initially queued
+  seen: set of color initially set {}
+  order: record(paid: boolean, items: 0..2) initially {paid: false, items: 0}
+  marks: map from color to 0..1 initially map {each: 0}
 always
-  size of seen <= 2
+  seen.size() <= 2
 action clear
   queue becomes []
 "#;
@@ -122,15 +111,12 @@ fn a_domain_past_the_state_limit_is_an_error() {
     let source = r#"system "Wide"
 explore at most 100 states
 state
-  a is an integer from 0 to 20
-  b is an integer from 0 to 20
-initially
-  a is 0
-  b is 0
+  a: 0..20 initially 0
+  b: 0..20 initially 0
 always
   a is b
 action step
-  requires a < 2
+  only when a < 2
   a becomes a + 1
   b becomes b + 1
 "#;
@@ -143,10 +129,8 @@ action step
 fn without_safety_properties_there_is_nothing_to_check() {
     let source = r#"system "Light"
 state
-  on is a boolean
-initially
-  on is false
-sometimes
+  on: boolean initially false
+can reach
   on
 action toggle
   on becomes not on
@@ -176,7 +160,7 @@ fn check_reports_induction_on_request() {
     );
     assert!(
         text.stdout
-            .contains("not inductive: start faults (examples/job.zin:31)"),
+            .contains("not inductive: start faults (examples/job.zin:28)"),
         "{}",
         text.stdout
     );
@@ -206,7 +190,7 @@ fn check_reports_induction_on_request() {
     assert_eq!(found.get("call").and_then(Json::as_str), Some("start"));
     assert_eq!(found.get("next"), Some(&Json::Null));
     assert_eq!(found.get("property"), Some(&Json::Null));
-    assert_eq!(found.get("line"), Some(&Json::Int(31)));
+    assert_eq!(found.get("line"), Some(&Json::Int(28)));
     assert_eq!(
         found.get("file").and_then(Json::as_str),
         Some("examples/job.zin")

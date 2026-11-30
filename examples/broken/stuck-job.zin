@@ -4,22 +4,21 @@ system "Background job that can hang"
 # a worker may keep heartbeating without ever finishing.
 
 state
-  status is one of queued, running, succeeded
+  status: one of queued, running, succeeded initially queued
 
-initially
-  status is queued
-
-eventually
+must reach
   status is succeeded
 
-fair action start
-  requires status is queued
+action start
+  assume each call eventually runs if it stays enabled
+  only when status is queued
   status becomes running
 
-fair action succeed
-  requires status is running
+action succeed
+  assume each call eventually runs if it stays enabled
+  only when status is running
   status becomes succeeded
 
 action crash
-  requires status is running
+  only when status is running
   status becomes queued

@@ -29,20 +29,16 @@ fn fix(
 }
 
 const ORDERS: &str = "system \"Orders\"
-types
-  phase is one of pending, paid, shipped
-  customer is one of ann, ben
-  order is a record with (status is a phase, items is an integer from 0 to 2)
+type phase is one of pending, paid, shipped
+type customer is one of ann, ben
+type order is a record
+  status: phase
+  items: 0..2
 state
-  status is a phase
-  pendnig is an integer from 0 to 2
-  orders is a map from customer to order
-  seen is a set of customer
-initially
-  status is pending
-  pendnig is 0
-  orders of every customer is {status: pending, items: 0}
-  seen is []
+  status: phase initially pending
+  pendnig: 0..2 initially 0
+  orders: map from customer to order initially map {each: {status: pending, items: 0}}
+  seen: set of customer initially set {}
 ";
 
 #[test]
@@ -50,57 +46,57 @@ fn unknown_names_suggest_the_closest_declared_name() {
     let cases = [
         // An enum value where the field's type wants one.
         (
-            "action pay\n  requires status is pendng\n",
-            fix("pending", 17, 22, 28),
+            "action pay\n  only when status is pendng\n",
+            fix("pending", 13, 23, 29),
         ),
         // A state field.
         (
-            "action pay\n  requires stauts is pending\n",
-            fix("status", 17, 12, 18),
+            "action pay\n  only when stauts is pending\n",
+            fix("status", 13, 13, 19),
         ),
         // A parameter.
         (
-            "action pay(c is a customer)\n  requires items of orders of cc is 1\n",
-            fix("c", 17, 31, 33),
+            "action pay(c: customer)\n  only when orders[cc].items is 1\n",
+            fix("c", 13, 20, 22),
         ),
         // A map.
         (
-            "action pay(c is a customer)\n  requires items of oders of c is 1\n",
-            fix("orders", 17, 21, 26),
+            "action pay(c: customer)\n  only when oders[c].items is 1\n",
+            fix("orders", 13, 13, 18),
         ),
         // A record member.
         (
-            "action pay(c is a customer)\n  requires stats of orders of c is paid\n",
-            fix("status", 17, 12, 17),
+            "action pay(c: customer)\n  only when orders[c].stats is paid\n",
+            fix("status", 13, 23, 28),
         ),
         // The type a quantifier ranges over.
         (
-            "always every c in custmer satisfies items of orders of c <= 2\n",
-            fix("customer", 16, 19, 26),
+            "always every c in custmer satisfies (orders[c].items <= 2)\n",
+            fix("customer", 12, 19, 26),
         ),
         // A quoted enum value.
         (
-            "action pay\n  requires status is \"paied\"\n",
-            fix("\"paid\"", 17, 22, 29),
+            "action pay\n  only when status is \"paied\"\n",
+            fix("\"paid\"", 13, 23, 30),
         ),
         // A record literal's member.
         (
-            "action pay(c is a customer)\n  orders of c becomes {stauts: paid, items: 0}\n",
-            fix("status", 17, 24, 30),
+            "action pay(c: customer)\n  orders[c] becomes {stauts: paid, items: 0}\n",
+            fix("status", 13, 22, 28),
         ),
         // A map literal's key.
         (
-            "always orders is {ann: {status: pending, items: 0}, bn: {status: pending, items: 0}}\n",
-            fix("ben", 16, 53, 55),
+            "always orders is map {ann: {status: pending, items: 0}, bn: {status: pending, items: 0}}\n",
+            fix("ben", 12, 57, 59),
         ),
         // A scenario's action and parameter.
         (
             "action pay\n  status becomes paid\nscenario \"S\"\n  ppay\n",
-            fix("pay", 19, 3, 7),
+            fix("pay", 15, 3, 7),
         ),
         (
-            "action pay(c is a customer)\n  status becomes paid\nscenario \"S\"\n  pay with cc = ann\n",
-            fix("c", 19, 12, 14),
+            "action pay(c: customer)\n  status becomes paid\nscenario \"S\"\n  pay(cc: ann)\n",
+            fix("c", 15, 7, 9),
         ),
     ];
     for (tail, expected) in cases {
@@ -112,42 +108,43 @@ fn unknown_names_suggest_the_closest_declared_name() {
 
 #[test]
 fn unknown_type_names_in_declarations_suggest_declared_types() {
-    let source = "system \"T\"\ntypes\n  worker is one of ann, ben\nstate\n  busy is a map from wroker to a boolean\ninitially\n  busy of every worker is false\n";
+    let source = "system \"T\"\ntype worker is one of ann, ben\nstate\n  busy: map from wroker to boolean initially map {each: false}\n";
     let error = failure(source);
     assert_eq!(error.code(), "name.unknown");
-    assert_eq!(fixes(&error), fix("worker", 5, 22, 28));
-    let source = "system \"T\"\ntypes\n  worker is one of ann, ben\nstate\n  on is a set of wroker\ninitially\n  on is []\n";
-    assert_eq!(fixes(&failure(source)), fix("worker", 5, 18, 24));
-    let source = "system \"T\"\ntypes\n  worker is one of ann, ben\nstate\n  who is a wroker\ninitially\n  who is ann\n";
-    assert_eq!(fixes(&failure(source)), fix("worker", 5, 12, 18));
+    assert_eq!(fixes(&error), fix("worker", 4, 18, 24));
+    let source = "system \"T\"\ntype worker is one of ann, ben\nstate\n  on: set of wroker initially set {}\n";
+    assert_eq!(fixes(&failure(source)), fix("worker", 4, 14, 20));
+    let source =
+        "system \"T\"\ntype worker is one of ann, ben\nstate\n  who: wroker initially ann\n";
+    assert_eq!(fixes(&failure(source)), fix("worker", 4, 8, 14));
 }
 
 #[test]
 fn suggestions_fit_the_type_the_context_needs() {
     // `pending` and the integer field `pendnig` are both one edit from `pendng`.
     let error = failure(&format!(
-        "{ORDERS}action pay\n  requires status is pendng\n"
+        "{ORDERS}action pay\n  only when status is pendng\n"
     ));
-    assert_eq!(fixes(&error), fix("pending", 17, 22, 28));
-    let error = failure(&format!("{ORDERS}action pay\n  requires 1 is pendng\n"));
-    assert_eq!(fixes(&error), fix("pendnig", 17, 17, 23));
+    assert_eq!(fixes(&error), fix("pending", 13, 23, 29));
+    let error = failure(&format!("{ORDERS}action pay\n  only when 1 is pendng\n"));
+    assert_eq!(fixes(&error), fix("pendnig", 13, 18, 24));
 }
 
 #[test]
 fn equally_close_names_are_all_offered_in_order() {
     let error = failure(
-        "system \"T\"\nstate\n  pad is a boolean\n  pod is a boolean\ninitially\n  pad is false\n  pod is false\nalways pid or true\n",
+        "system \"T\"\nstate\n  pad: boolean initially false\n  pod: boolean initially false\nalways pid or true\n",
     );
     assert_eq!(
         fixes(&error),
-        [("pad".to_owned(), 8, 8, 11), ("pod".to_owned(), 8, 8, 11)]
+        [("pad".to_owned(), 5, 8, 11), ("pod".to_owned(), 5, 8, 11)]
     );
 }
 
 #[test]
 fn nothing_is_suggested_when_no_name_is_close() {
     let error = failure(&format!(
-        "{ORDERS}action pay\n  requires status is delivered\n"
+        "{ORDERS}action pay\n  only when status is delivered\n"
     ));
     assert_eq!(error.code(), "name.unknown");
     assert_eq!(error.fixes().count(), 0);
@@ -162,7 +159,7 @@ fn nothing_is_suggested_when_no_name_is_close() {
 fn a_fix_is_not_placed_where_its_target_is_ambiguous() {
     // The misspelled type appears twice in the statement the error covers.
     let error = failure(
-        "system \"T\"\ntypes\n  worker is one of ann, ben\nstate\n  busy is a map from wroker to a map from wroker to a boolean\ninitially\n  busy of every worker is {ann: false, ben: false}\n",
+        "system \"T\"\ntype worker is one of ann, ben\nstate\n  busy: map from wroker to map from wroker to boolean initially map {each: map {ann: false, ben: false}}\n",
     );
     assert_eq!(error.code(), "name.unknown");
     assert_eq!(error.fixes().count(), 0);
@@ -177,20 +174,16 @@ fn a_fix_is_not_placed_where_its_target_is_ambiguous() {
 #[test]
 fn the_report_shows_the_fixed_line_and_where_to_read_more() {
     let error = failure(&format!(
-        "{ORDERS}action pay\n  requires status is pendng   # typo\n"
+        "{ORDERS}action pay\n  only when status is pendng   # typo\n"
     ));
     assert_eq!(
         error.report().to_string(),
-        "line 17: unknown name pendng; declare it or use a quoted enum value\n  \
-         hint: did you mean `pending`?\n    \
-         17 |   requires status is pending   # typo\n       \
-         |                      ^^^^^^^\n  \
-         = see: zin explain name.unknown"
+        "line 13: unknown name pendng; declare it or use a quoted enum value\n  hint: did you mean `pending`?\n    13 |   only when status is pending   # typo\n       |                       ^^^^^^^\n  = see: zin explain name.unknown"
     );
     // The first line is the error's own message, unchanged.
     assert_eq!(
         error.to_string(),
-        "line 17: unknown name pendng; declare it or use a quoted enum value"
+        "line 13: unknown name pendng; declare it or use a quoted enum value"
     );
 }
 
@@ -206,7 +199,7 @@ fn fixes_point_into_the_included_file_that_holds_the_name() {
     std::fs::write(dir.join("parts/types.zin"), "").unwrap();
     std::fs::write(
         dir.join("parts/account.zin"),
-        "system \"A\"\nstate\n  open is a boolean\ninitially\n  open is flase\n",
+        "system \"A\"\nstate\n  open: boolean initially flase\n",
     )
     .unwrap();
     let error = parse_file(dir.join("main.zin")).unwrap_err();
@@ -217,7 +210,7 @@ fn fixes_point_into_the_included_file_that_holds_the_name() {
     let error = parse_file(dir.join("main.zin"))
         .and_then(|spec| verify(&spec))
         .unwrap_err();
-    assert_eq!(fixes(&error), fix("false", 5, 11, 16));
+    assert_eq!(fixes(&error), fix("false", 3, 27, 32));
     assert!(
         error
             .fixes()
@@ -231,7 +224,7 @@ fn check_reports_fixes_as_json() {
     let path = dir.join("orders.zin");
     std::fs::write(
         &path,
-        format!("{ORDERS}action pay\n  requires status is pendng\n"),
+        format!("{ORDERS}action pay\n  only when status is pendng\n"),
     )
     .unwrap();
     let output = zin::cli::run(&args(&[
@@ -258,7 +251,7 @@ fn check_reports_fixes_as_json() {
         Some("did you mean `pending`?")
     );
     let span = fixes[0].get("span").unwrap();
-    for (key, value) in [("line", 17), ("column", 22), ("end_column", 28)] {
+    for (key, value) in [("line", 13), ("column", 23), ("end_column", 29)] {
         assert_eq!(span.get(key), Some(&zin::Json::Int(value)), "{key}");
     }
 }
@@ -268,14 +261,14 @@ fn check_fix_applies_single_fixes_until_the_specification_checks() {
     let dir = scratch("fix");
     let path = dir.join("orders.zin");
     let broken =
-        format!("{ORDERS}action pay\r\n  requires stauts is pendng\r\n  status becomes piad\r\n");
+        format!("{ORDERS}action pay\r\n  only when stauts is pendng\r\n  status becomes piad\r\n");
     std::fs::write(&path, &broken).unwrap();
     let output = zin::cli::run(&args(&["check", "--fix", path.to_str().unwrap()]));
     assert_eq!(output.code, 0, "{}{}", output.stdout, output.stderr);
     let fixed = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         fixed,
-        format!("{ORDERS}action pay\r\n  requires status is pending\r\n  status becomes paid\r\n")
+        format!("{ORDERS}action pay\r\n  only when status is pending\r\n  status becomes paid\r\n")
     );
     assert_eq!(
         output.stdout.matches("fixed ").count(),
@@ -284,7 +277,7 @@ fn check_fix_applies_single_fixes_until_the_specification_checks() {
         output.stdout
     );
     assert!(
-        output.stdout.contains(":17:12: stauts -> status"),
+        output.stdout.contains(":13:13: stauts -> status"),
         "{}",
         output.stdout
     );
@@ -294,7 +287,7 @@ fn check_fix_applies_single_fixes_until_the_specification_checks() {
 fn check_fix_leaves_alternatives_to_the_author() {
     let dir = scratch("alternatives");
     let path = dir.join("pads.zin");
-    let source = "system \"T\"\nstate\n  pad is a boolean\n  pod is a boolean\ninitially\n  pad is false\n  pod is false\nalways pid or true\n";
+    let source = "system \"T\"\nstate\n  pad: boolean initially false\n  pod: boolean initially false\nalways pid or true\n";
     std::fs::write(&path, source).unwrap();
     let output = zin::cli::run(&args(&["check", "--fix", path.to_str().unwrap()]));
     assert_eq!(output.code, 2);

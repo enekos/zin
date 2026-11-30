@@ -245,7 +245,7 @@ fn check_terminal(model: &Model, graph: &Graph) -> Result<usize> {
                 ErrorKind::Violation,
                 Some(terminal.line),
                 format!(
-                    "deadlock: no action is enabled, but 'terminal when {}' does not hold",
+                    "deadlock: no action is enabled, but 'may stop only when {}' does not hold",
                     terminal.source
                 ),
             )
@@ -329,7 +329,7 @@ fn run_scenarios(model: &Model, graph: &Graph) -> Result<Vec<ScenarioRun>> {
                         return Err(fail(
                             *line,
                             format!(
-                                "{} is not allowed here; a 'requires' rejects it",
+                                "{} is not allowed here; an 'only when' guard refuses it",
                                 model.call_text(*call)
                             ),
                             &trace,

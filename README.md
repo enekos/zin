@@ -19,33 +19,29 @@ behavioral contract, and the `zin` tool does three things with it:
 system "Bank account"
 
 state
-  balance is an integer from 0 to 20
-  status is one of open, closed
-
-initially
-  balance is 0
-  status is open
+  balance: 0..20 initially 0
+  status: one of open, closed initially open
 
 always
   status is closed implies balance is 0
 
-action deposit(amount is an integer from 1 to 5)
-  requires status is open
-  requires balance + amount is at most 20
+action deposit(amount: 1..5)
+  only when status is open
+  only when balance + amount <= 20
   balance becomes balance + amount
 
-action withdraw(amount is an integer from 1 to 5)
-  requires status is open
-  requires amount is at most balance
+action withdraw(amount: 1..5)
+  only when status is open
+  only when amount <= balance
   balance becomes balance - amount
 
 action close
-  requires status is open
-  requires balance is 0
+  only when status is open
+  only when balance is 0
   status becomes closed
 
 action reopen
-  requires status is closed
+  only when status is closed
   status becomes open
 ```
 
@@ -155,19 +151,18 @@ fn conforms_to_specification() {
 | --- | --- |
 | `always <condition>` | the condition holds in all of them |
 | `never <condition>` | it holds in none of them |
-| `sometimes <condition>` | at least one satisfies it (the model is not vacuous) |
-| `eventually <condition>` | every execution reaches it |
-| `whenever <p> eventually <q>` | after any state where `p` holds, `q` always follows |
-| `always possible <condition>` | from every state there is still a way to reach it |
-| `terminal when <condition>` | the system only stops where you said it may; anything else is a deadlock |
+| `can reach <condition>` | at least one satisfies it (the model is not vacuous) |
+| `must reach <condition>` | every execution reaches it |
+| `whenever <p>` with an indented `must reach <q>` | after any state where `p` holds, `q` always follows |
+| `from any state can reach <condition>` | from every state there is still a way to reach it |
+| `may stop only when <condition>` | the system only stops where you said it may; anything else is a deadlock |
 
-Liveness is checked under the fairness you declare (`fair action`,
-`strongly fair action`), and a
+Liveness is checked under the fairness you declare (weak or strong per-call assumptions), and a
 violation is reported as a loop:
 
 ```console
 $ zin check examples/broken/stuck-job.zin
-violation: line 13: 'eventually status is succeeded' fails: the system can run forever without it happening
+violation: examples/broken/stuck-job.zin:10:3: 'must reach status is succeeded' fails: the system can run forever without it happening
 counterexample:
   start: status=queued
   then forever:
@@ -176,7 +171,7 @@ counterexample:
 ```
 
 `succeed` is weakly fair, and a crash keeps disabling it. Declaring
-`strongly fair action succeed` (a call enabled again and again is eventually
+`assume each call eventually runs if enabled infinitely often` on `succeed` (a call enabled again and again is eventually
 taken) makes the property hold.
 
 Concurrency bugs are ordinary counterexamples. `examples/broken/lost-update.zin`
@@ -184,7 +179,7 @@ models two workers doing read-then-write on a shared counter:
 
 ```console
 $ zin check examples/broken/lost-update.zin
-violation: line 21: 'always (every w in worker satisfies at of w is done) implies counter is 2' is violated
+violation: examples/broken/lost-update.zin:15:3: 'always every w in worker satisfies (at[w] is done) implies counter is 2' is violated
 counterexample:
   start: at={alice: idle, bob: idle}, counter=0, seen={alice: 0, bob: 0}
   1. read(alice)  ->  at={alice: holding, bob: idle}
@@ -196,9 +191,9 @@ counterexample:
 Exploration is exhaustive within the declared finite domains. Hitting the state
 limit is an error, never a silent partial pass.
 
-Larger systems split into components: several `system` blocks in one file
-share no state and synchronize on actions with the same name
-(`examples/request-reply.zin`). Identical components declared
+Larger systems split into components: each `component` owns its state, and
+components synchronize on the actions a `share` line declares between them
+(`examples/request-reply.zin`). Values of a type declared
 `interchangeable` are explored once per arrangement up to renaming
 (`examples/mutex.zin`). See [the language reference](docs/language.md).
 
@@ -210,8 +205,8 @@ notices:
 
 ```console
 $ zin audit delivery.zin
-caught   line 21: action pack: drop 'requires paid' ('always stage is packed implies paid' is violated)
-SURVIVED line 27: action ship: drop 'requires stage is packed' (no property or scenario notices)
+caught   line 21: action pack: drop 'only when paid' ('always stage is packed implies paid' is violated)
+SURVIVED line 27: action ship: drop 'only when stage is packed' (no property or scenario notices)
 ...
 16 behavior-changing mutants: 15 caught, 1 survived (1 equivalent, 0 skipped)
 ```
