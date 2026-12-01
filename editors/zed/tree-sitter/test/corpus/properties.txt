@@ -1,0 +1,72 @@
+================================================================================
+Properties
+================================================================================
+
+always counter <= 2
+never
+  last.what.status is shipped
+can reach
+  some c in customer satisfies (paid_on[c][tue])
+must reach status is succeeded or status is failed
+from any state can reach not locked
+whenever status is running
+  must reach status is not running
+may stop only when every w in worker satisfies (at[w] is done)
+
+---
+
+(source_file
+  (property
+    (binary_expression
+      (identifier)
+      (number)))
+  (property)
+  (expression_statement
+    (binary_expression
+      (member_expression
+        (member_expression
+          (identifier)
+          (identifier))
+        (identifier))
+      (identifier)))
+  (property)
+  (expression_statement
+    (quantified_expression
+      (identifier)
+      (identifier)
+      (parenthesized_expression
+        (subscript_expression
+          (subscript_expression
+            (identifier)
+            (identifier))
+          (identifier)))))
+  (property
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (identifier))
+      (binary_expression
+        (identifier)
+        (identifier))))
+  (property
+    (unary_expression
+      (identifier)))
+  (whenever_property
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (property
+    (binary_expression
+      (identifier)
+      (unary_expression
+        (identifier))))
+  (stop_property
+    (quantified_expression
+      (identifier)
+      (identifier)
+      (parenthesized_expression
+        (binary_expression
+          (subscript_expression
+            (identifier)
+            (identifier))
+          (identifier))))))

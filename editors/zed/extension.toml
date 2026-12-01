@@ -1,0 +1,12 @@
+id = "zin"
+name = "Zin"
+version = "0.1.0"
+schema_version = 1
+authors = ["Eneko Sarasola"]
+description = "Syntax highlighting and language support for Zin specifications"
+repository = "https://github.com/enekos/zin"
+
+[grammars.zin]
+repository = "https://github.com/enekos/zin"
+rev = "e63136874bd1a873457cc0f61b26af1b608e7488"
+path = "editors/zed/tree-sitter"

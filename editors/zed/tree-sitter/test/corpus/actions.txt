@@ -1,0 +1,91 @@
+================================================================================
+Actions with guards and updates
+================================================================================
+
+action pay(c: customer, d: day)
+  only when orders[c].status is draft and orders[c].items > 0
+  orders[c].status becomes paid
+  paid_on[c][d] becomes true
+  locked goes from true to false
+  orders[each].status becomes draft
+
+---
+
+(source_file
+  (action_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (named_type
+          (identifier)))
+      (parameter
+        (identifier)
+        (named_type
+          (identifier)))))
+  (guard
+    (binary_expression
+      (binary_expression
+        (member_expression
+          (subscript_expression
+            (identifier)
+            (identifier))
+          (identifier))
+        (identifier))
+      (binary_expression
+        (member_expression
+          (subscript_expression
+            (identifier)
+            (identifier))
+          (identifier))
+        (number))))
+  (assignment
+    (member_expression
+      (subscript_expression
+        (identifier)
+        (identifier))
+      (identifier))
+    (identifier))
+  (assignment
+    (subscript_expression
+      (subscript_expression
+        (identifier)
+        (identifier))
+      (identifier))
+    (boolean))
+  (transition
+    (identifier)
+    (boolean)
+    (boolean))
+  (assignment
+    (member_expression
+      (subscript_expression
+        (identifier)
+        (identifier))
+      (identifier))
+    (identifier)))
+
+================================================================================
+Fairness assumptions
+================================================================================
+
+action start
+  assume each call eventually runs if it stays enabled
+  status goes from queued to running
+
+action approve
+  assume each call eventually runs if enabled infinitely often
+
+---
+
+(source_file
+  (action_declaration
+    (identifier))
+  (fairness)
+  (transition
+    (identifier)
+    (identifier)
+    (identifier))
+  (action_declaration
+    (identifier))
+  (fairness))

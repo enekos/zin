@@ -1,0 +1,15 @@
+name = "Zin"
+grammar = "zin"
+path_suffixes = ["zin"]
+line_comments = ["# "]
+tab_size = 2
+hard_tabs = false
+code_fence_block_name = "zin"
+autoclose_before = ",)]}"
+increase_indent_pattern = "^\\s*(?:state|always|never|can\\s+reach|must\\s+reach|from\\s+any\\s+state\\s+can\\s+reach|(?:whenever|action|on|component|scenario)\\s+\\S.*|(?:interchangeable\\s+)?type\\s+\\S+\\s+is\\s+(?:a\\s+record|one\\s+of))\\s*(?:#.*)?$"
+brackets = [
+  { start = "(", end = ")", close = true, newline = false },
+  { start = "[", end = "]", close = true, newline = false },
+  { start = "{", end = "}", close = true, newline = false },
+  { start = "\"", end = "\"", close = true, newline = false, not_in = ["comment", "string"] },
+]

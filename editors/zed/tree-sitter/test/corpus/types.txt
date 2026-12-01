@@ -1,0 +1,176 @@
+================================================================================
+Enumerations and interchangeable types
+================================================================================
+
+interchangeable type worker is one of ann, ben, cid
+type day is one of mon, tue
+type ticks is 1..2
+type label is one of "each", plain
+
+---
+
+(source_file
+  (type_declaration
+    (identifier)
+    (enum_type
+      (enum_value
+        (identifier))
+      (enum_value
+        (identifier))
+      (enum_value
+        (identifier))))
+  (type_declaration
+    (identifier)
+    (enum_type
+      (enum_value
+        (identifier))
+      (enum_value
+        (identifier))))
+  (type_declaration
+    (identifier)
+    (range_type
+      (number)
+      (number)))
+  (type_declaration
+    (identifier)
+    (enum_type
+      (enum_value
+        (string
+          (string_content)))
+      (enum_value
+        (identifier)))))
+
+================================================================================
+Records
+================================================================================
+
+type order is a record
+  status: one of draft, paid, shipped
+  items: 0..2
+
+state
+  lease: record(holder: worker, left: ticks) or nothing initially nothing
+
+---
+
+(source_file
+  (type_declaration
+    (identifier)
+    (record_heading))
+  (field_declaration
+    (identifier)
+    (enum_type
+      (enum_value
+        (identifier))
+      (enum_value
+        (identifier))
+      (enum_value
+        (identifier))))
+  (field_declaration
+    (identifier)
+    (range_type
+      (number)
+      (number)))
+  (state_section)
+  (field_declaration
+    (identifier)
+    (optional_type
+      (record_type
+        (parameter
+          (identifier)
+          (named_type
+            (identifier)))
+        (parameter
+          (identifier)
+          (named_type
+            (identifier)))))
+    (nothing)))
+
+================================================================================
+Variants with payload cases
+================================================================================
+
+type Job is one of
+  queued
+  running(attempt: 1..3)
+  failed(reason: one of crashed, timed_out)
+
+state
+  job: one of idle, running(attempt: 1..2) initially idle
+
+---
+
+(source_file
+  (type_declaration
+    (identifier)
+    (enum_heading))
+  (expression_statement
+    (identifier))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (argument_list
+        (named_argument
+          (identifier)
+          (range_type
+            (number)
+            (number))))))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (argument_list
+        (named_argument
+          (identifier)
+          (enum_type
+            (enum_value
+              (identifier))
+            (enum_value
+              (identifier)))))))
+  (state_section)
+  (field_declaration
+    (identifier)
+    (enum_type
+      (enum_value
+        (identifier))
+      (enum_value
+        (identifier)
+        (parameter_list
+          (parameter
+            (identifier)
+            (range_type
+              (number)
+              (number))))))
+    (identifier)))
+
+================================================================================
+Optionals, sets and lists
+================================================================================
+
+state
+  last: worker or nothing initially nothing
+  inside: set of worker initially set {}
+  order: list of at most 2 key initially []
+
+---
+
+(source_file
+  (state_section)
+  (field_declaration
+    (identifier)
+    (optional_type
+      (named_type
+        (identifier)))
+    (nothing))
+  (field_declaration
+    (identifier)
+    (set_type
+      (named_type
+        (identifier)))
+    (set_literal))
+  (field_declaration
+    (identifier)
+    (list_type
+      (number)
+      (named_type
+        (identifier)))
+    (list_literal)))

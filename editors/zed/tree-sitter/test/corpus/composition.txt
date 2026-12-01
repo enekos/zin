@@ -1,0 +1,60 @@
+================================================================================
+Components and shared actions
+================================================================================
+
+system "Request and reply"
+share request(n: 1..3) between Client and Server
+share push between Door, Bell and Lamp
+
+component Client
+  state
+    waiting: boolean initially false
+  on request(n)
+    waiting goes from false to true
+  on push
+  action work
+    done becomes true
+
+---
+
+(source_file
+  (system_declaration
+    (string
+      (string_content)))
+  (share_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (range_type
+          (number)
+          (number))))
+    (identifier)
+    (identifier))
+  (share_declaration
+    (identifier)
+    (identifier)
+    (identifier)
+    (identifier))
+  (component_declaration
+    (identifier))
+  (state_section)
+  (field_declaration
+    (identifier)
+    (boolean_type)
+    (boolean))
+  (handler_declaration
+    (identifier)
+    (handler_parameters
+      (identifier)))
+  (transition
+    (identifier)
+    (boolean)
+    (boolean))
+  (handler_declaration
+    (identifier))
+  (action_declaration
+    (identifier))
+  (assignment
+    (identifier)
+    (boolean)))

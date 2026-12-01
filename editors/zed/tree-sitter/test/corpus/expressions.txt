@@ -1,0 +1,186 @@
+================================================================================
+Operators and precedence
+================================================================================
+
+always
+  lease is nothing or last is not lease.holder
+  a implies b implies c
+  x + 1 * 2 >= -y
+  w not in inside and w in visited
+  job matches running
+  (lease.left or else 0) + 1 > 2
+  status becomes if attempts is 3 then failed else queued
+
+---
+
+(source_file
+  (property)
+  (expression_statement
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (nothing))
+      (binary_expression
+        (identifier)
+        (unary_expression
+          (member_expression
+            (identifier)
+            (identifier))))))
+  (expression_statement
+    (binary_expression
+      (identifier)
+      (binary_expression
+        (identifier)
+        (identifier))))
+  (expression_statement
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (binary_expression
+          (number)
+          (number)))
+      (unary_expression
+        (identifier))))
+  (expression_statement
+    (binary_expression
+      (membership_expression
+        (identifier)
+        (identifier))
+      (membership_expression
+        (identifier)
+        (identifier))))
+  (expression_statement
+    (matches_expression
+      (identifier)
+      (identifier)))
+  (expression_statement
+    (binary_expression
+      (binary_expression
+        (parenthesized_expression
+          (or_else_expression
+            (member_expression
+              (identifier)
+              (identifier))
+            (number)))
+        (number))
+      (number)))
+  (assignment
+    (identifier)
+    (conditional_expression
+      (binary_expression
+        (identifier)
+        (number))
+      (identifier)
+      (identifier))))
+
+================================================================================
+Literals, paths and methods
+================================================================================
+
+always
+  orders[ann] is {status: shipped, items: 2}
+  inside is set {ben} and order is [a, c]
+  order.remove_all(k).append(k).size() is 2
+  Sender.active is Receiver.active
+  counter is count(w in worker where at[w] is done)
+
+---
+
+(source_file
+  (property)
+  (expression_statement
+    (binary_expression
+      (subscript_expression
+        (identifier)
+        (identifier))
+      (record_literal
+        (entry
+          (identifier)
+          (identifier))
+        (entry
+          (identifier)
+          (number)))))
+  (expression_statement
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (set_literal
+          (identifier)))
+      (binary_expression
+        (identifier)
+        (list_literal
+          (identifier)
+          (identifier)))))
+  (expression_statement
+    (binary_expression
+      (call_expression
+        (member_expression
+          (call_expression
+            (member_expression
+              (call_expression
+                (member_expression
+                  (identifier)
+                  (identifier))
+                (argument_list
+                  (identifier)))
+              (identifier))
+            (argument_list
+              (identifier)))
+          (identifier))
+        (argument_list))
+      (number)))
+  (expression_statement
+    (binary_expression
+      (member_expression
+        (identifier)
+        (identifier))
+      (member_expression
+        (identifier)
+        (identifier))))
+  (expression_statement
+    (binary_expression
+      (identifier)
+      (call_expression
+        (identifier)
+        (argument_list
+          (count_clause
+            (membership_expression
+              (identifier)
+              (identifier))
+            (binary_expression
+              (subscript_expression
+                (identifier)
+                (identifier))
+              (identifier))))))))
+
+================================================================================
+Expression across lines
+================================================================================
+
+always every c in Customer satisfies (
+  orders[c].status is draft or orders[c].items > 0
+)
+
+---
+
+(source_file
+  (property
+    (quantified_expression
+      (identifier)
+      (identifier)
+      (parenthesized_expression
+        (binary_expression
+          (binary_expression
+            (member_expression
+              (subscript_expression
+                (identifier)
+                (identifier))
+              (identifier))
+            (identifier))
+          (binary_expression
+            (member_expression
+              (subscript_expression
+                (identifier)
+                (identifier))
+              (identifier))
+            (number)))))))
