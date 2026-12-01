@@ -1,25 +1,17 @@
 ================================================================================
-System and declarations
+System, includes and state
 ================================================================================
 
-include "parts/account.zin"
-system "Bank account"
+include "parts/door.zin"
+
+system "Turnstile"
 explore at most 1000 states
 
-types
-  interchangeable worker is one of alice, bob or carol
-  phase is one of idle, waiting, critical
-
 state
-  balance is an integer from 0 to 20
-  open is a boolean
-  draft is a quantity
-  at is a map from worker to phase
-
-initially
-  balance is 0
-  at of every worker is idle
-  at of alice is waiting
+  locked: boolean initially true
+  coins: 0..2 initially 0
+  offset: -2..2 initially -1
+  on: boolean initially false
 
 ---
 
@@ -32,56 +24,108 @@ initially
       (string_content)))
   (explore_declaration
     (number))
-  (section)
-  (declaration
+  (state_section)
+  (field_declaration
     (identifier)
-    (enum_type
-      (enum_value
-        (identifier))
-      (enum_value
-        (identifier))
-      (enum_value
-        (identifier))))
-  (declaration
+    (boolean_type)
+    (boolean))
+  (field_declaration
     (identifier)
-    (enum_type
-      (enum_value
-        (identifier))
-      (enum_value
-        (identifier))
-      (enum_value
-        (identifier))))
-  (section)
-  (declaration
-    (identifier)
-    (integer_type
+    (range_type
       (number)
+      (number))
+    (number))
+  (field_declaration
+    (identifier)
+    (range_type
+      (negative_number
+        (number))
+      (number))
+    (unary_expression
       (number)))
-  (declaration
+  (field_declaration
     (identifier)
-    (boolean_type))
-  (declaration
-    (identifier)
-    (prefixed_named_type
-      (identifier)))
-  (declaration
+    (boolean_type)
+    (boolean)))
+
+================================================================================
+Long initializer on its own line
+================================================================================
+
+state
+  orders: map from customer to order
+    initially map {each: {status: draft, items: 0}, "each": {status: paid, items: 1}}
+  paid_on: map from customer to map from day to boolean
+    initially map {each: map {mon: false, tue: false}}
+
+---
+
+(source_file
+  (state_section)
+  (field_declaration
     (identifier)
     (map_type
       (named_type
         (identifier))
       (named_type
         (identifier))))
-  (section)
-  (declaration
+  (initializer
+    (map_literal
+      (entry
+        (identifier)
+        (record_literal
+          (entry
+            (identifier)
+            (identifier))
+          (entry
+            (identifier)
+            (number))))
+      (entry
+        (string
+          (string_content))
+        (record_literal
+          (entry
+            (identifier)
+            (identifier))
+          (entry
+            (identifier)
+            (number))))))
+  (field_declaration
     (identifier)
-    (number))
-  (declaration
-    (map_access
-      (identifier)
-      (identifier))
-    (identifier))
-  (declaration
-    (map_access
-      (identifier)
-      (identifier))
-    (identifier)))
+    (map_type
+      (named_type
+        (identifier))
+      (map_type
+        (named_type
+          (identifier))
+        (boolean_type))))
+  (initializer
+    (map_literal
+      (entry
+        (identifier)
+        (map_literal
+          (entry
+            (identifier)
+            (boolean))
+          (entry
+            (identifier)
+            (boolean)))))))
+
+================================================================================
+Named condition
+================================================================================
+
+define settled as draft is saved and status is idle
+
+---
+
+(source_file
+  (define_declaration
+    (identifier)
+    (binary_expression
+      (binary_expression
+        (identifier)
+        (identifier))
+      (binary_expression
+        (identifier)
+        (identifier)))))

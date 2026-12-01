@@ -1,0 +1,52 @@
+================================================================================
+Scenarios
+================================================================================
+
+scenario "Pay and ship"
+  add(ann)
+  pay(c: ann, d: tue)
+  Server.work
+  tick
+  expect refusal of ship(ann)
+  expect orders[ann].status is shipped
+
+---
+
+(source_file
+  (scenario_declaration
+    (string
+      (string_content)))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (argument_list
+        (identifier))))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (argument_list
+        (named_argument
+          (identifier)
+          (identifier))
+        (named_argument
+          (identifier)
+          (identifier)))))
+  (expression_statement
+    (member_expression
+      (identifier)
+      (identifier)))
+  (expression_statement
+    (identifier))
+  (expect_refusal
+    (call_expression
+      (identifier)
+      (argument_list
+        (identifier))))
+  (expect
+    (binary_expression
+      (member_expression
+        (subscript_expression
+          (identifier)
+          (identifier))
+        (identifier))
+      (identifier))))

@@ -1,13 +1,61 @@
+/**
+ * Tree-sitter grammar for the Zin 0.7 specification language.
+ *
+ * Zin is indentation-structured and line-oriented. This grammar is written for
+ * highlighting, outlines and editing, so it parses one logical line at a time
+ * and leaves block structure to indentation: every heading (`state`, `action`,
+ * `component`, `scenario`, a property heading, ...) is its own statement and
+ * the indented lines beneath it are statements too. Newlines end a statement
+ * except inside parentheses, brackets and braces, where an expression may
+ * continue on the next line.
+ */
+
+const PREC = {
+  implies: 1,
+  or: 2,
+  and: 3,
+  not: 4,
+  compare: 5,
+  add: 6,
+  multiply: 7,
+  unary: 8,
+  or_else: 9,
+  postfix: 10,
+};
+
+// Heading words that a spec may also use as a field name, as in `on: boolean`.
+const SOFT_KEYWORDS = [
+  "on",
+  "state",
+  "type",
+  "action",
+  "component",
+  "system",
+  "share",
+  "define",
+  "include",
+  "scenario",
+  "explore",
+];
+
 const commaSeparated = (rule) => seq(rule, repeat(seq(",", rule)));
+
+// A delimited, comma-separated list that tolerates a trailing comma.
+const delimited = (open, rule, close) =>
+  seq(open, optional(seq(commaSeparated(rule), optional(","))), close);
 
 module.exports = grammar({
   name: "zin",
 
   word: ($) => $.identifier,
 
-  extras: ($) => [/[ \t]+/, $.comment],
+  // A newline is whitespace wherever a statement cannot end, which is inside
+  // delimiters; elsewhere `_newline` is the statement terminator.
+  extras: ($) => [/[ \t\r\n]+/, $.comment],
 
-  conflicts: ($) => [[$.enum_type]],
+  conflicts: ($) => [
+    [$.enum_type],
+  ],
 
   rules: {
     source_file: ($) =>
@@ -18,237 +66,301 @@ module.exports = grammar({
 
     _statement: ($) =>
       choice(
-        $.include_declaration,
         $.system_declaration,
+        $.include_declaration,
         $.explore_declaration,
-        $.section,
+        $.type_declaration,
+        $.state_section,
+        $.field_declaration,
+        $.initializer,
+        $.define_declaration,
         $.property,
         $.whenever_property,
-        $.terminal_property,
+        $.stop_property,
+        $.share_declaration,
+        $.component_declaration,
+        $.handler_declaration,
         $.action_declaration,
-        $.requires,
+        $.fairness,
+        $.guard,
         $.assignment,
+        $.transition,
         $.scenario_declaration,
-        $.scenario_expect,
-        $.scenario_reject,
-        $.scenario_call,
-        $.declaration,
+        $.expect_refusal,
+        $.expect,
         $.expression_statement,
       ),
 
-    include_declaration: ($) => seq("include", field("path", $.string)),
+    // --- Top-level declarations -------------------------------------------
 
     system_declaration: ($) => seq("system", field("name", $.string)),
+
+    include_declaration: ($) => seq("include", field("path", $.string)),
 
     explore_declaration: ($) =>
       seq("explore", "at", "most", field("states", $.number), "states"),
 
-    section: () => choice("types", "state", "initially"),
+    type_declaration: ($) =>
+      seq(
+        optional("interchangeable"),
+        "type",
+        field("name", $.identifier),
+        "is",
+        field("value", choice($.record_heading, $.enum_heading, $._type)),
+      ),
+
+    // `type Order is a record`, with the fields on indented lines.
+    record_heading: () => seq("a", "record"),
+
+    // `type Job is one of`, with the cases on indented lines.
+    enum_heading: () => prec(-1, seq("one", "of")),
+
+    state_section: () => prec(1, "state"),
+
+    // `name: Type initially value`, in a state block, a record body or a
+    // payload case list.
+    field_declaration: ($) =>
+      seq(
+        field("name", $._name),
+        ":",
+        field("type", $._type),
+        optional(seq("initially", field("value", $._expression))),
+      ),
+
+    // An initializer on its own line beneath a long field declaration.
+    initializer: ($) => seq("initially", field("value", $._expression)),
+
+    define_declaration: ($) =>
+      seq("define", field("name", $.identifier), "as", field("value", $._expression)),
+
+    // --- Properties ---------------------------------------------------------
 
     property: ($) =>
       seq(
-        choice("always", "never", "sometimes", "eventually"),
-        optional(choice(seq("possible", $._expression), $._expression)),
+        field(
+          "kind",
+          choice(
+            "always",
+            "never",
+            seq("can", "reach"),
+            seq("must", "reach"),
+            seq("from", "any", "state", "can", "reach"),
+          ),
+        ),
+        optional(field("condition", $._expression)),
       ),
 
     whenever_property: ($) =>
+      seq("whenever", field("premise", $._expression)),
+
+    stop_property: ($) =>
+      seq("may", "stop", "only", "when", field("condition", $._expression)),
+
+    // --- Composition --------------------------------------------------------
+
+    share_declaration: ($) =>
       seq(
-        "whenever",
-        field("premise", $._expression),
-        "eventually",
-        field("condition", $._expression),
+        "share",
+        field("name", $.identifier),
+        optional(field("parameters", $.parameter_list)),
+        "between",
+        field("participant", $.identifier),
+        repeat(seq(choice(",", "and"), field("participant", $.identifier))),
       ),
 
-    terminal_property: ($) => seq("terminal", "when", $._expression),
+    component_declaration: ($) => seq("component", field("name", $.identifier)),
+
+    handler_declaration: ($) =>
+      seq(
+        "on",
+        field("name", $.identifier),
+        optional(field("parameters", $.handler_parameters)),
+      ),
+
+    handler_parameters: ($) => delimited("(", $.identifier, ")"),
+
+    // --- Actions ------------------------------------------------------------
 
     action_declaration: ($) =>
       seq(
-        optional(choice("fair", seq("strongly", "fair"))),
         "action",
         field("name", $.identifier),
         optional(field("parameters", $.parameter_list)),
       ),
 
-    parameter_list: ($) =>
-      seq("(", optional(commaSeparated($.parameter)), ")"),
+    parameter_list: ($) => delimited("(", $.parameter, ")"),
 
     parameter: ($) =>
-      seq(field("name", $.identifier), "is", field("type", $._type)),
+      seq(field("name", $._name), ":", field("type", $._type)),
 
-    requires: ($) => seq("requires", $._expression),
+    fairness: () =>
+      seq(
+        "assume",
+        "each",
+        "call",
+        "eventually",
+        "runs",
+        "if",
+        choice(
+          seq("it", "stays", "enabled"),
+          seq("enabled", "infinitely", "often"),
+        ),
+      ),
+
+    guard: ($) => seq("only", "when", field("condition", $._expression)),
 
     assignment: ($) =>
+      seq(field("target", $._expression), "becomes", field("value", $._expression)),
+
+    transition: ($) =>
       seq(
-        field("target", $._assignment_target),
-        "becomes",
-        field("value", $._expression),
+        field("target", $._expression),
+        "goes",
+        "from",
+        field("from", $._expression),
+        "to",
+        field("to", $._expression),
       ),
+
+    // --- Scenarios ----------------------------------------------------------
 
     scenario_declaration: ($) => seq("scenario", field("name", $.string)),
 
-    scenario_expect: ($) => seq("expect", $._expression),
+    expect_refusal: ($) =>
+      seq("expect", "refusal", "of", field("call", $._expression)),
 
-    scenario_reject: ($) => seq("reject", $.scenario_call),
+    expect: ($) => seq("expect", field("condition", $._expression)),
 
-    scenario_call: ($) =>
-      prec(
-        1,
-        seq(
-          field("action", $.identifier),
-          optional(
-            choice(
-              field("arguments", $.argument_list),
-              seq("with", commaSeparated($.named_argument)),
-            ),
-          ),
-        ),
-      ),
+    // A scenario call, a payload case, or a bare condition beneath a heading.
+    expression_statement: ($) => $._expression,
 
-    argument_list: ($) =>
-      seq("(", optional(commaSeparated($._expression)), ")"),
-
-    named_argument: ($) =>
-      seq(field("name", $.identifier), "=", field("value", $._expression)),
-
-    declaration: ($) =>
-      prec(
-        1,
-        seq(
-          optional("interchangeable"),
-          field("name", $._assignment_target),
-          "is",
-          field(
-            "value",
-            choice(
-              $.integer_type,
-              $.boolean_type,
-              $.enum_type,
-              $.map_type,
-              $.prefixed_named_type,
-              $._expression,
-            ),
-          ),
-        ),
-      ),
-
-    expression_statement: ($) => prec(-1, $._expression),
+    // --- Types --------------------------------------------------------------
 
     _type: ($) =>
       choice(
-        $.integer_type,
+        $.range_type,
         $.boolean_type,
         $.enum_type,
         $.map_type,
+        $.set_type,
+        $.list_type,
+        $.record_type,
+        $.optional_type,
         $.named_type,
       ),
 
-    integer_type: ($) =>
-      seq(
-        "an",
-        "integer",
-        "from",
-        field("minimum", $._expression),
-        "to",
-        field("maximum", $._expression),
-      ),
+    range_type: ($) =>
+      seq(field("minimum", $._signed_number), "..", field("maximum", $._signed_number)),
 
-    boolean_type: () => seq("a", "boolean"),
+    _signed_number: ($) => choice($.number, $.negative_number),
+
+    negative_number: ($) => seq("-", $.number),
+
+    boolean_type: () => "boolean",
 
     enum_type: ($) =>
-      seq(
-        "one",
-        "of",
-        $.enum_value,
-        repeat(seq(choice(",", "or"), $.enum_value)),
+      seq("one", "of", $.enum_value, repeat(seq(",", $.enum_value))),
+
+    enum_value: ($) =>
+      choice(
+        $.identifier,
+        $.string,
+        seq(field("case", $.identifier), field("payload", $.parameter_list)),
       ),
 
-    enum_value: ($) => choice($.identifier, $.string),
-
     map_type: ($) =>
-      seq("a", "map", "from", field("key", $._type), "to", field("value", $._type)),
+      prec.right(seq("map", "from", field("key", $._type), "to", field("value", $._type))),
 
-    named_type: ($) => seq(optional("a"), field("name", $.identifier)),
+    set_type: ($) => prec.right(seq("set", "of", field("element", $._type))),
 
-    prefixed_named_type: ($) => seq("a", field("name", $.identifier)),
+    list_type: ($) =>
+      prec.right(
+        seq(
+          "list",
+          "of",
+          "at",
+          "most",
+          field("capacity", $.number),
+          field("element", $._type),
+        ),
+      ),
 
-    _assignment_target: ($) => prec(2, choice($.identifier, $.map_access)),
+    record_type: ($) => seq("record", delimited("(", $.parameter, ")")),
+
+    optional_type: ($) => prec.left(seq($._type, "or", "nothing")),
+
+    named_type: ($) => field("name", $.identifier),
+
+    // --- Expressions --------------------------------------------------------
 
     _expression: ($) =>
       choice(
         $.binary_expression,
         $.unary_expression,
-        $.quantified_expression,
-        $.count_expression,
+        $.membership_expression,
+        $.matches_expression,
+        $.or_else_expression,
         $.conditional_expression,
+        $.quantified_expression,
         $._primary,
       ),
 
     binary_expression: ($) =>
-      prec.left(
-        1,
-        seq(
-          field("left", $._expression),
-          field("operator", $.operator),
-          field("right", $._expression),
-        ),
-      ),
-
-    operator: () =>
       choice(
-        "implies",
-        "or",
-        "and",
-        "is not",
-        "is different from",
-        "is less than",
-        "is at most",
-        "is greater than",
-        "is more than",
-        "is at least",
-        "is",
-        "=",
-        "==",
-        "!=",
-        "<",
-        "<=",
-        ">",
-        ">=",
-        "equals",
-        "+",
-        "-",
-        "*",
-        "/",
-        "plus",
-        "minus",
-        "times",
-        "divided by",
+        prec.right(PREC.implies, seq(field("left", $._expression), field("operator", "implies"), field("right", $._expression))),
+        prec.left(PREC.or, seq(field("left", $._expression), field("operator", "or"), field("right", $._expression))),
+        prec.left(PREC.and, seq(field("left", $._expression), field("operator", "and"), field("right", $._expression))),
+        ...[
+          "is",
+          "<",
+          "<=",
+          ">",
+          ">=",
+        ].map((operator) =>
+          prec.left(
+            PREC.compare,
+            seq(field("left", $._expression), field("operator", operator), field("right", $._expression)),
+          ),
+        ),
+        ...["+", "-"].map((operator) =>
+          prec.left(PREC.add, seq(field("left", $._expression), field("operator", operator), field("right", $._expression))),
+        ),
+        ...["*", "/"].map((operator) =>
+          prec.left(PREC.multiply, seq(field("left", $._expression), field("operator", operator), field("right", $._expression))),
+        ),
       ),
 
     unary_expression: ($) =>
-      prec(2, seq(field("operator", choice("not", "-")), field("value", $._expression))),
+      choice(
+        prec(PREC.not, seq(field("operator", "not"), field("value", $._expression))),
+        prec(PREC.unary, seq(field("operator", "-"), field("value", $._expression))),
+      ),
 
-    quantified_expression: ($) =>
-      prec.right(
+    membership_expression: ($) =>
+      prec.left(
+        PREC.compare,
         seq(
-          field("quantifier", choice("some", "every")),
-          field("name", $.identifier),
+          field("element", $._expression),
+          optional("not"),
           "in",
           field("collection", $._expression),
-          "satisfies",
-          field("condition", $._expression),
         ),
       ),
 
-    count_expression: ($) =>
+    matches_expression: ($) =>
+      prec.left(
+        PREC.compare,
+        seq(field("value", $._expression), "matches", field("case", $.identifier)),
+      ),
+
+    or_else_expression: ($) =>
       prec.right(
+        PREC.or_else,
         seq(
-          "number",
-          "of",
-          field("name", $.identifier),
-          "in",
-          field("collection", $._expression),
-          "where",
-          field("condition", $._expression),
+          field("value", $._primary),
+          // One token, so `or else` never competes with the `or` operator.
+          alias(token(/or[ \t]+else/), "or else"),
+          field("default", $._expression),
         ),
       ),
 
@@ -264,46 +376,98 @@ module.exports = grammar({
         ),
       ),
 
+    quantified_expression: ($) =>
+      prec.right(
+        seq(
+          field("quantifier", choice("some", "every")),
+          field("variable", $.identifier),
+          "in",
+          field("domain", $.identifier),
+          "satisfies",
+          field("condition", $._expression),
+        ),
+      ),
+
     _primary: ($) =>
       choice(
         $.number,
         $.string,
         $.boolean,
-        $.identifier,
-        $.map_access,
+        $.nothing,
+        $._name,
+        $.member_expression,
+        $.subscript_expression,
+        $.call_expression,
         $.parenthesized_expression,
+        $.record_literal,
+        $.map_literal,
+        $.set_literal,
+        $.list_literal,
       ),
 
-    map_access: ($) =>
-      seq(
-        field("collection", $.identifier),
-        choice(
-          seq(
-            "of",
-            choice(
-              seq("every", field("type", $.identifier)),
-              field("key", $._primary),
-            ),
-          ),
-          seq("[", field("key", $._expression), "]"),
-        ),
+    member_expression: ($) =>
+      prec(PREC.postfix, seq(field("object", $._primary), ".", field("member", $.identifier))),
+
+    subscript_expression: ($) =>
+      prec(PREC.postfix, seq(field("object", $._primary), "[", field("key", $._expression), "]")),
+
+    // A method call (`order.append(k)`), a scenario call (`pay(ann, tue)`),
+    // a payload case (`running(attempt: 2)`) or `count(w in W where P)`.
+    call_expression: ($) =>
+      prec(
+        PREC.postfix,
+        seq(field("function", choice($.identifier, $.member_expression, $.string)), field("arguments", $.argument_list)),
       ),
+
+    argument_list: ($) =>
+      delimited("(", choice($._expression, $.named_argument, $.count_clause), ")"),
+
+    named_argument: ($) =>
+      seq(
+        field("name", $.identifier),
+        ":",
+        field("value", choice($._expression, $._compound_type)),
+      ),
+
+    // The types that cannot be mistaken for an expression, for payload case
+    // declarations such as `failed(reason: one of crashed, timed_out)`.
+    _compound_type: ($) =>
+      choice($.range_type, $.enum_type, $.map_type, $.set_type, $.list_type, $.record_type),
+
+    // `w in Worker where P`, the argument of `count(...)`.
+    count_clause: ($) =>
+      seq(field("range", $._expression), "where", field("condition", $._expression)),
 
     parenthesized_expression: ($) => seq("(", $._expression, ")"),
 
+    record_literal: ($) => delimited("{", $.entry, "}"),
+
+    map_literal: ($) => seq("map", delimited("{", $.entry, "}")),
+
+    set_literal: ($) => seq("set", delimited("{", $._expression, "}")),
+
+    list_literal: ($) => delimited("[", $._expression, "]"),
+
+    entry: ($) =>
+      seq(field("key", choice($._name, $.string)), ":", field("value", $._expression)),
+
     boolean: () => choice("true", "false"),
 
+    nothing: () => "nothing",
+
     number: () => /[0-9]+/,
+
+    _name: ($) => choice($.identifier, alias(choice(...SOFT_KEYWORDS), $.identifier)),
 
     identifier: () => /[A-Za-z_][A-Za-z0-9_]*/,
 
     string: ($) => seq('"', repeat(choice($.string_content, $.escape_sequence)), '"'),
 
-    string_content: () => /[^"\\\r\n]+/,
+    string_content: () => token.immediate(prec(1, /[^"\\\r\n]+/)),
 
-    escape_sequence: () => /\\./,
+    escape_sequence: () => token.immediate(/\\./),
 
-    comment: () => /#[^\r\n]*/,
+    comment: () => token(prec(-1, /#[^\r\n]*/)),
 
     _newline: () => /\r?\n/,
   },
