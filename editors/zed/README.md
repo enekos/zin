@@ -32,7 +32,7 @@ npm run test:examples
 
 Commit grammar changes first, then update `[grammars.zin].rev` in
 `extension.toml` to that commit's full SHA. The revision must already be pushed
-to `https://github.com/enekos/zin`, and should be a commit on `main` once the
-grammar is merged. The corpus tests cover declarations, types, properties,
+to `https://github.com/enekos/zin` and reachable from `main` after merging
+(the repository merges with merge commits, so branch SHAs survive). The corpus tests cover declarations, types, properties,
 expressions, actions, scenarios and composition; the example test parses every
 tracked `.zin` file and fails on any syntax error.
