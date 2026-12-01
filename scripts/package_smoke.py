@@ -18,17 +18,14 @@ ROOT = Path(__file__).resolve().parents[1]
 LATCH = """system "Latch"
 
 state
-  locked is a boolean
-
-initially
-  locked is false
+  locked: boolean initially false
 
 action lock
-  requires locked is false
+  only when locked is false
   locked becomes true
 
 action unlock
-  requires locked is true
+  only when locked is true
   locked becomes false
 """
 

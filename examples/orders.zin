@@ -1,0 +1,63 @@
+system "Orders"
+
+# Each customer has one order. A record keeps an order's status and size
+# together, where two parallel maps would let them drift apart. A nested map
+# records which days a customer paid on.
+
+interchangeable type customer is one of ann, ben
+type day is one of mon, tue
+type order is a record
+  status: one of draft, paid, shipped
+  items: 0..2
+
+type LastOrder is a record
+  who: one of ann, ben, nobody
+  what: order
+
+state
+  orders: map from customer to order
+    initially map {each: {status: draft, items: 0}}
+  paid_on: map from customer to map from day to boolean
+    initially map {each: map {mon: false, tue: false}}
+  last: LastOrder initially {who: nobody, what: {status: draft, items: 0}}
+
+always
+  every c in customer satisfies (orders[c].status is draft or orders[c].items > 0)
+never
+  last.what.status is shipped
+
+can reach
+  some c in customer satisfies (orders[c] is {status: shipped, items: 2})
+  some c in customer satisfies (paid_on[c][tue])
+
+action add(c: customer)
+  only when orders[c].status is draft
+  only when orders[c].items < 2
+  orders[c].items becomes orders[c].items + 1
+
+action pay(c: customer, d: day)
+  only when orders[c].status is draft and orders[c].items > 0
+  orders[c].status becomes paid
+  paid_on[c][d] becomes true
+  last becomes {who: c, what: {status: paid, items: orders[c].items}}
+
+action ship(c: customer)
+  only when orders[c].status is paid
+  orders[c] becomes {status: shipped, items: orders[c].items}
+
+scenario "Pay and ship"
+  add(ann)
+  add(ann)
+  pay(ann, tue)
+  ship(ann)
+  expect orders[ann] is {status: shipped, items: 2}
+  expect last is {who: ann, what: {status: paid, items: 2}}
+  expect paid_on[ann][tue] and not paid_on[ann][mon]
+  expect refusal of ship(ann)
+
+scenario "One item is enough to pay"
+  add(ben)
+  pay(ben, mon)
+  expect orders[ben] is {status: paid, items: 1}
+  expect orders[ann] is {status: draft, items: 0}
+  expect refusal of add(ben)

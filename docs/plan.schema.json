@@ -2,9 +2,9 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/enekos/zin/blob/main/docs/plan.schema.json",
   "title": "Zin test plan (plan/1)",
-  "description": "The single definition of the plan file that `zin plan` writes and every runner reads. Keys marked optional are absent from plans written before 0.3; runners must accept both. See docs/plan-format.md for the meaning of each key and the runner contract.",
+  "description": "The single definition of the plan file that `zin plan` writes and every runner reads. See docs/plan-format.md for the meaning of each key and the runner contract.",
   "type": "object",
-  "required": ["zin", "system", "fingerprint", "cover", "fields", "actions", "states", "parents", "calls", "tests", "summary"],
+  "required": ["zin", "system", "fingerprint", "sources", "component", "cover", "max_steps", "step_budget", "pair_limit", "defaults", "fields", "actions", "states", "parents", "calls", "tests", "summary"],
   "properties": {
     "zin": { "enum": ["plan/1"] },
     "system": { "type": "string" },
@@ -18,6 +18,22 @@
     "max_steps": { "type": "integer", "minimum": 1 },
     "step_budget": { "type": "integer", "minimum": 1 },
     "pair_limit": { "type": ["integer", "null"], "minimum": 1 },
+    "observe": {
+      "description": "Present only in plans from zin plan --observe: the state fields the adapter's observe is taken to return, in declaration order. The identify tests rule out states that look alike under exactly these fields.",
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "defaults": {
+      "description": "The planning options zin plan uses when none are given.",
+      "type": "object",
+      "required": ["cover", "max_steps", "step_budget", "pair_limit"],
+      "properties": {
+        "cover": { "enum": ["transitions", "states", "actions", "scenarios", "pairs"] },
+        "max_steps": { "type": "integer", "minimum": 1 },
+        "step_budget": { "type": "integer", "minimum": 1 },
+        "pair_limit": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
     "fields": {
       "type": "array",
       "items": {
@@ -83,7 +99,7 @@
         "required": ["name", "kind", "steps"],
         "properties": {
           "name": { "type": "string" },
-          "kind": { "enum": ["scenario", "witness", "tour"] },
+          "kind": { "enum": ["scenario", "witness", "tour", "identify"] },
           "steps": {
             "type": "array",
             "items": {
@@ -98,7 +114,7 @@
     },
     "summary": {
       "type": "object",
-      "required": ["states", "transitions", "tests", "accepted_steps", "rejected_steps"],
+      "required": ["states", "transitions", "refusals", "eligible_pairs", "covered_pairs", "tests", "accepted_steps", "rejected_steps"],
       "properties": {
         "states": { "type": "integer", "minimum": 0 },
         "transitions": { "type": "integer", "minimum": 0 },
@@ -126,12 +142,38 @@
       "type": "object",
       "required": ["kind"],
       "properties": {
-        "kind": { "enum": ["integer", "boolean", "enum", "map"] },
+        "kind": { "enum": ["integer", "boolean", "enum", "map", "record", "optional", "set", "list", "variant"] },
+        "cases": {
+          "description": "variant: each case's name and members, in declaration order",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "members"],
+            "properties": {
+              "name": { "type": "string" },
+              "members": { "type": "array" }
+            }
+          }
+        },
+        "capacity": { "type": "integer", "minimum": 1 },
+        "element": { "$ref": "#/$defs/fieldType" },
         "min": { "type": "integer" },
         "max": { "type": "integer" },
         "values": { "type": "array", "items": { "type": "string" } },
         "keys": { "type": "array", "items": { "type": "string" } },
-        "value": { "$ref": "#/$defs/domain" }
+        "value": { "$ref": "#/$defs/fieldType" },
+        "members": {
+          "description": "record: the members in declaration order",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "type"],
+            "properties": {
+              "name": { "type": "string" },
+              "type": { "$ref": "#/$defs/fieldType" }
+            }
+          }
+        }
       }
     }
   }

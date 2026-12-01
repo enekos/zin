@@ -1,6 +1,7 @@
 """The runner contract shared by every binding: bindings/fixtures/contract."""
 
 import copy
+import dataclasses
 import enum
 import json
 from pathlib import Path
@@ -104,6 +105,11 @@ class Token(enum.Enum):
 def native(value):
     if isinstance(value, dict) and "$enum" in value:
         return Token(value["$enum"])
+    if isinstance(value, dict) and "$set" in value:
+        return {native(item) for item in value["$set"]}
+    if isinstance(value, dict) and "$record" in value:
+        members = {key: native(item) for key, item in value["$record"].items()}
+        return dataclasses.make_dataclass("Record", list(members))(**members)
     if isinstance(value, dict) and "$map" in value:
         return {native(key): native(item) for key, item in value["$map"]}
     if isinstance(value, dict):
@@ -111,9 +117,10 @@ def native(value):
     return value
 
 
-def matches(expected, observed):
+def matches(expected, observed, fields=()):
     plan = {
         "system": "Observation",
+        "fields": list(fields),
         "actions": [],
         "calls": [],
         "states": [expected],
@@ -139,12 +146,12 @@ def matches(expected, observed):
     ids=lambda case: case["name"],
 )
 def test_observation(case):
-    assert matches(case["expected"], native(case["observed"])) is case["matches"]
+    assert matches(case["expected"], native(case["observed"]), case.get("fields", ())) is case["matches"]
 
 
 def test_plans_have_every_key_the_schema_requires():
     schema = json.loads((ROOT / "docs" / "plan.schema.json").read_text())
-    for name in ("latch.plan.json", "composed/main.plan.json", "v02/switch.plan.json"):
+    for name in ("latch.plan.json", "composed/main.plan.json"):
         plan = zin.load_plan(CONTRACT / name)
         assert set(schema["required"]) <= set(plan), name
         assert set(schema["properties"]["summary"]["required"]) <= set(plan["summary"]), name

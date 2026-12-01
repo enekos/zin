@@ -3,14 +3,12 @@ use zin::{ErrorKind, PlanOptions, State, Value, audit, check_trace_reader, parse
 
 const SWITCH: &str = r#"system "Switch"
 state
-  active is a boolean
-initially
-  active is false
+  active: boolean initially false
 action start
-  requires not active
+  only when not active
   active becomes true
 action stop
-  requires active
+  only when active
   active becomes false
 "#;
 
@@ -43,7 +41,7 @@ fn audit_gives_a_shortest_distinguishing_example_for_every_survivor() {
     let dropped = report
         .mutants
         .iter()
-        .find(|m| m.description == "action start: drop 'requires not active'")
+        .find(|m| m.description == "action start: drop 'only when not active'")
         .unwrap();
     let witness = dropped.witness.as_ref().unwrap();
     assert_eq!(witness.prefix, ["start"]);

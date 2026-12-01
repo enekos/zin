@@ -21,6 +21,7 @@ test, so pytest and unittest both collect and report it natively.
 
 from __future__ import annotations
 
+import dataclasses
 import enum
 import inspect
 import json
@@ -45,7 +46,7 @@ __all__ = [
     "run_test",
     "verify",
 ]
-__version__ = "0.3.0"
+__version__ = "0.7.0"
 
 PLAN_FORMAT = "plan/1"
 # How many of the latest steps a report lists before eliding earlier ones.
@@ -86,6 +87,8 @@ OPTIONS = {
     "pair_limit": "--pair-limit",
     "component": "--component",
 }
+# The plan keys that shape coverage; `component` is identity, not an option.
+PLANNING_OPTIONS = ("cover", "max_steps", "step_budget", "pair_limit")
 
 
 def _current_fingerprint(spec: Path, sources: dict) -> Optional[str]:
@@ -110,11 +113,28 @@ def _fresh(plan: dict, spec: Path) -> bool:
     return _current_fingerprint(spec, plan.get("sources") or {}) == plan.get("fingerprint")
 
 
-def _compatible(plan: dict, options: dict) -> bool:
-    """Only options the caller passed are compared; the component is identity."""
+def _compatible(plan: dict, options: dict, explicit: bool) -> bool:
+    """Passed options must match; the component is identity.
+
+    A sibling picked automatically must also match the plan's recorded defaults
+    for every option left out, so weaker coverage is never chosen silently. An
+    explicit plan is the opt-in to whatever it was derived with.
+    """
     if plan.get("component") != options.get("component"):
         return False
-    return all(key in plan and plan[key] == value for key, value in options.items() if key != "component")
+    defaults = plan.get("defaults")
+    for key in PLANNING_OPTIONS:
+        if key in options:
+            wanted = options[key]
+        elif explicit:
+            continue
+        elif isinstance(defaults, dict) and key in defaults:
+            wanted = defaults[key]
+        else:
+            return False
+        if key not in plan or plan[key] != wanted:
+            return False
+    return True
 
 
 def _validate(plan: Any, origin: Any) -> dict:
@@ -167,8 +187,9 @@ def load_plan(
 
     Uses `plan` when given, else a sibling ``<name>.plan.json``, as long as it
     is fresh and was derived with every option passed here; otherwise runs
-    ``zin plan`` (`bin`, ``$ZIN_BIN`` or ``zin`` on PATH). Options left out are
-    not compared. `spec` may itself be a plan file.
+    ``zin plan`` (`bin`, ``$ZIN_BIN`` or ``zin`` on PATH). A sibling must also
+    use the default for every option left out; an explicit `plan` is not
+    compared on those. `spec` may itself be a plan file.
     """
     spec = Path(spec)
     options = {
@@ -210,7 +231,7 @@ def load_plan(
         loaded = _read_plan(cached)
         if not _fresh(loaded, spec):
             reason = f"{cached} was derived from a different version of {spec.name}"
-        elif not _compatible(loaded, options):
+        elif not _compatible(loaded, options, plan is not None):
             reason = f"{cached} was derived with different planning options"
         else:
             return loaded
@@ -240,11 +261,31 @@ def load_plan(
 
 
 def _plain(value: Any) -> Any:
-    """An observed value in the plan's JSON vocabulary."""
+    """An observed value in the plan's JSON vocabulary. A set stays a frozenset,
+    so it is compared without regard to order."""
     if isinstance(value, enum.Enum):
         return value.value if isinstance(value.value, str) else value.name
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return {field.name: _plain(getattr(value, field.name)) for field in dataclasses.fields(value)}
+    if isinstance(value, tuple) and hasattr(value, "_asdict"):
+        return {key: _plain(item) for key, item in value._asdict().items()}
     if isinstance(value, dict):
         return {_key(key): _plain(item) for key, item in value.items()}
+    if isinstance(value, (set, frozenset)):
+        return frozenset(_plain(item) for item in value)
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
+def _json(value: Any) -> Any:
+    """A plain value as JSON: sets become lists in a stable order."""
+    if isinstance(value, frozenset):
+        return sorted((_json(item) for item in value), key=lambda item: json.dumps(item, sort_keys=True))
+    if isinstance(value, dict):
+        return {key: _json(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_json(item) for item in value]
     return value
 
 
@@ -256,20 +297,72 @@ def _key(key: Any) -> str:
 
 
 def _show(value: Any) -> str:
+    if value is None:
+        return "nothing"
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, (list, frozenset)):
+        return "[" + ", ".join(_show(item) for item in _json(value)) + "]"
     if isinstance(value, dict):
         return "{" + ", ".join(f"{key}: {_show(item)}" for key, item in value.items()) + "}"
     return str(value)
 
 
-def _same(expected: Any, observed: Any) -> bool:
+def _same(expected: Any, observed: Any, kind: Optional[dict] = None) -> bool:
+    """Whether `observed` is exactly `expected`; `kind` is the plan type, if known.
+
+    Every map, record and variant member must be reported. A set may be
+    observed in any order, but a list field may not be observed as a set.
+    """
+    kind = kind or {}
+    if kind.get("kind") == "optional":
+        kind = kind.get("value") or {}
     if isinstance(expected, dict):
-        return isinstance(observed, dict) and all(
-            key in expected and _same(expected[key], item) for key, item in observed.items()
+        if not isinstance(observed, dict) or observed.keys() != expected.keys():
+            return False
+        return all(_same(item, observed[key], _member(kind, key)) for key, item in expected.items())
+    if isinstance(expected, list):
+        element = kind.get("element") if kind.get("kind") == "list" else None
+        if isinstance(observed, frozenset):
+            return kind.get("kind") != "list" and _bijection(expected, list(observed))
+        return (
+            isinstance(observed, list)
+            and len(observed) == len(expected)
+            and all(_same(wanted, item, element) for wanted, item in zip(expected, observed))
         )
     # bool is an int in Python; the specification keeps them apart.
     return type(expected) is type(observed) and expected == observed
+
+
+def _member(kind: dict, key: str) -> Optional[dict]:
+    """The type behind `key` of a map, record or variant value of type `kind`."""
+    if kind.get("kind") == "map":
+        return kind.get("value")
+    if kind.get("kind") == "record":
+        return {member["name"]: member["type"] for member in kind.get("members", ())}.get(key)
+    if kind.get("kind") == "variant":
+        for case in kind.get("cases", ()):
+            if case["name"] == key:
+                return {"kind": "record", "members": case.get("members", [])}
+    return None
+
+
+def _bijection(expected: list, observed: list) -> bool:
+    """Whether each observed member matches a distinct expected one, and all are used."""
+    if len(observed) != len(expected):
+        return False
+    owner: list = [None] * len(expected)
+
+    def claim(index: int, seen: set) -> bool:
+        for slot, wanted in enumerate(expected):
+            if slot not in seen and _same(wanted, observed[index]):
+                seen.add(slot)
+                if owner[slot] is None or claim(owner[slot], seen):
+                    owner[slot] = index
+                    return True
+        return False
+
+    return all(claim(index, set()) for index in range(len(observed)))
 
 
 def _python_name(name: str) -> str:
@@ -282,10 +375,11 @@ class _Runner:
         self.params = {
             action["name"]: [param["name"] for param in action["params"]] for action in plan["actions"]
         }
+        self.types = {field["name"]: field["type"] for field in plan.get("fields") or ()}
 
-    def text(self, step: list) -> str:
+    def text(self, step: list, refusal: str = "reject") -> str:
         call = self.plan["calls"][step[0]]["text"]
-        return call if step[1] >= 0 else f"reject {call}"
+        return call if step[1] >= 0 else f"{refusal} {call}"
 
     def compare(self, adapter: Any, state: int, after: str, progress: Optional[dict] = None) -> Optional[str]:
         observe = getattr(adapter, "observe", None)
@@ -303,7 +397,7 @@ class _Runner:
             if progress is not None:
                 progress["fields"].add(field)
             actual = _plain(actual)
-            if not _same(expected[field], actual):
+            if not _same(expected[field], actual, self.types.get(field)):
                 return (
                     f"{after}, {field} is {_show(actual)}, "
                     f"but the specification says {_show(expected[field])}"
@@ -321,9 +415,19 @@ class _Runner:
         }
         rejects = (Rejected, *tuple(getattr(adapter, "rejects", ())))
         try:
-            return method(**arguments) is not False
+            result = method(**arguments)
         except rejects:
             return False
+        if inspect.isawaitable(result) or inspect.isgenerator(result):
+            close = getattr(result, "close", None)
+            if close is not None:
+                close()
+            raise PlanError(
+                f"{type(adapter).__name__}.{_python_name(call['action'])} returned "
+                f"{type(result).__name__} without running its body; adapter methods must be "
+                "synchronous, so drive async code inside the method, e.g. with asyncio.run()"
+            )
+        return result is not False
 
     def run(self, adapter: Any, steps: list, progress: Optional[dict] = None) -> Optional[tuple]:
         """The (step number, message) of the first divergence, if any.
@@ -406,7 +510,7 @@ class _Runner:
         taken = steps[:failed]
         digest = self.plan.get("fingerprint", "")
         scenario = 'scenario "Replay divergence"\n' + (
-            "\n".join("  " + self.text(step) for step in taken) or "  expect true"
+            "\n".join("  " + self.text(step, "expect refusal of") for step in taken) or "  expect true"
         )
         report = (
             f"{self.plan['system']}: implementation diverges from the specification "
@@ -551,7 +655,7 @@ class Recorder:
             "outcome": "accepted" if accepted else "rejected",
         }
         if state is not None:
-            record["state"] = _plain(state)
+            record["state"] = _json(_plain(state))
         self._write(record)
 
     def reset(self) -> None:

@@ -1,15 +1,17 @@
-//! Composition: several `system` blocks in one file, checked as one system.
+//! Composition: the `component` blocks of a system, checked as one system.
 //!
-//! Components share no state. An action declared in several components is
-//! one synchronized step: it is enabled when every component's `requires`
-//! holds, and it applies every component's assignments at once. Parameters
-//! with the same name are the same value, so a shared action passes data
-//! between components. An action declared in one component interleaves with
-//! everything else.
+//! Components share no state. An action a `share` declares between several
+//! components is one synchronized step: it is enabled when every
+//! participant's `only when` holds, and it applies every participant's
+//! assignments at once. Its parameters are the same values in each
+//! participant, so a shared action passes data between components. An action
+//! declared in one component interleaves with everything else.
 
-use crate::ast::{Action, BinaryOperator, Condition, Expr, Field, Span, Spec, TargetKey, TypeDecl};
+use crate::ast::{Action, BinaryOperator, Condition, Expr, Field, Span, Spec, TypeDecl};
+use crate::explain::Code;
 use crate::{Error, Result};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// Merges parsed components into one specification.
 pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
@@ -19,19 +21,22 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
             confine(action, &component.name, &owners)?;
         }
         for assignment in &component.initially {
-            if let Some((owner, _)) = owners
-                .get(assignment.field.as_str())
-                .filter(|(owner, _)| *owner != component.name)
-            {
+            let foreign = |name: &str| {
+                owners
+                    .get(name)
+                    .filter(|(owner, _)| *owner != component.name)
+                    .map(|(owner, _)| *owner)
+            };
+            if let Some((field, owner, span)) = foreign_name(&assignment.place, &foreign) {
                 return Err(Error::at(
                     assignment.line,
                     format!(
-                        "{} sets the initial value of {}, which belongs to {owner}",
-                        component.name, assignment.field
+                        "{} sets the initial value of {field}, which belongs to {owner}",
+                        component.name
                     ),
                 )
-                .coded("component.foreign_field")
-                .spanned(assignment.target));
+                .coded(Code::ComponentForeignField)
+                .spanned(span));
             }
         }
     }
@@ -40,23 +45,6 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
     }
     drop(owners);
     let mut spec = Spec::empty();
-    let observers: Vec<&Spec> = components
-        .iter()
-        .filter(|component| component.state.is_empty())
-        .collect();
-    spec.name = match observers.as_slice() {
-        [observer] => observer.name.clone(),
-        _ => components
-            .iter()
-            .map(|component| component.name.as_str())
-            .collect::<Vec<_>>()
-            .join(" + "),
-    };
-    spec.components = components
-        .iter()
-        .map(|component| component.name.clone())
-        .collect();
-    spec.component_specs = components.clone().into();
     let mut limits = Vec::new();
     let mut terminal: Vec<Condition> = Vec::new();
     for component in components {
@@ -65,6 +53,11 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
         }
         for declaration in component.types {
             merge_type(&mut spec.types, declaration, &component.name)?;
+        }
+        for (name, definition) in component.definitions {
+            if spec.definitions.insert(name.clone(), definition).is_some() {
+                return Err(Error::new(format!("duplicate definition {name}")));
+            }
         }
         spec.state.extend(component.state);
         spec.initially.extend(component.initially);
@@ -82,6 +75,7 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
         source: format!("({}) and ({})", left.source, right.source),
         line: left.line,
         span: left.span,
+        params: None,
         expr: Expr::Binary {
             operator: BinaryOperator::And,
             left: Box::new(left.expr),
@@ -106,13 +100,9 @@ fn owners(components: &[Spec]) -> Result<HashMap<&str, (&str, Span)>> {
             if let Some((owner, first)) = owners.get(field.name.as_str()) {
                 return Err(Error::at(
                     field.line,
-                    format!(
-                        "{} is already a state field of {owner}; components share no state, \
-                         so rename one and pass values through a shared action",
-                        field.name
-                    ),
+                    format!("{} is already a state field of {owner}", field.name),
                 )
-                .coded("component.field_conflict")
+                .coded(Code::ComponentFieldConflict)
                 .spanned(field.span)
                 .related(*first));
             }
@@ -125,7 +115,7 @@ fn owners(components: &[Spec]) -> Result<HashMap<&str, (&str, Span)>> {
                     action.line,
                     format!("duplicate action {} in {}", action.name, component.name),
                 )
-                .coded("component.duplicate_action")
+                .coded(Code::ComponentDuplicateAction)
                 .spanned(action.span)
                 .related(first));
             }
@@ -151,7 +141,7 @@ fn confine(action: &Action, component: &str, owners: &HashMap<&str, (&str, Span)
                 action.name
             ),
         )
-        .coded("component.foreign_field")
+        .coded(Code::ComponentForeignField)
         .spanned(span)
     };
     for condition in &action.requires {
@@ -160,20 +150,37 @@ fn confine(action: &Action, component: &str, owners: &HashMap<&str, (&str, Span)
         }
     }
     for assignment in &action.assignments {
-        if let Some(owner) = foreign(&assignment.field) {
-            return Err(fail(assignment.target, &assignment.field, owner, "assigns"));
+        let mut keys = Vec::new();
+        if let Some((field, owner, span)) = foreign_path(&assignment.place, &foreign, &mut keys) {
+            return Err(fail(span, &field, owner, "assigns"));
         }
-        let key = match &assignment.key {
-            TargetKey::At(key) => foreign_name(key, &foreign),
-            TargetKey::Whole | TargetKey::Every(_) => None,
-        };
-        if let Some((field, owner, span)) =
-            key.or_else(|| foreign_name(&assignment.value, &foreign))
+        if let Some((field, owner, span)) = keys
+            .into_iter()
+            .chain([&assignment.value])
+            .find_map(|expr| foreign_name(expr, &foreign))
         {
             return Err(fail(span, &field, owner, "reads"));
         }
     }
     Ok(())
+}
+
+/// The first foreign name along an assignment target's path. Key
+/// expressions, which the assignment reads, are collected into `keys`.
+fn foreign_path<'e, 'a>(
+    place: &'e Expr,
+    foreign: &impl Fn(&str) -> Option<&'a str>,
+    keys: &mut Vec<&'e Expr>,
+) -> Option<(String, &'a str, Span)> {
+    match place {
+        Expr::Name { name, span } => foreign(name).map(|owner| (name.clone(), owner, *span)),
+        Expr::Member { base, .. } => foreign_path(base, foreign, keys),
+        Expr::Subscript { base, key } => {
+            keys.push(key);
+            foreign_path(base, foreign, keys)
+        }
+        _ => None,
+    }
 }
 
 /// The first name in `expr` that another component owns.
@@ -184,17 +191,24 @@ fn foreign_name<'a>(
     let mut pending = vec![expr];
     while let Some(expr) = pending.pop() {
         match expr {
+            Expr::Map { entries, default } => {
+                pending.extend(entries.iter().map(|(_, v)| v));
+                pending.extend(default.as_deref());
+            }
+            Expr::Member { base, .. } | Expr::Matches { value: base, .. } => pending.push(base),
+            Expr::Call { base, argument, .. } => {
+                pending.push(base);
+                pending.extend(argument.as_deref());
+            }
+            Expr::In { item, collection } => {
+                pending.push(item);
+                pending.push(collection);
+            }
             Expr::Literal(_) => {}
             Expr::Name { name, span } => {
                 if let Some(owner) = foreign(name) {
                     return Some((name.clone(), owner, *span));
                 }
-            }
-            Expr::Index { map, key, span } => {
-                if let Some(owner) = foreign(map) {
-                    return Some((map.clone(), owner, *span));
-                }
-                pending.push(key);
             }
             Expr::Unary { value, .. } => pending.push(value),
             Expr::Binary { left, right, .. } => {
@@ -211,6 +225,19 @@ fn foreign_name<'a>(
                 pending.push(otherwise);
             }
             Expr::Quantified { body, .. } => pending.push(body),
+            Expr::Subscript { base, key } => {
+                pending.push(base);
+                pending.push(key);
+            }
+            Expr::OrElse { value, default } => {
+                pending.push(value);
+                pending.push(default);
+            }
+            Expr::Record(members) | Expr::Case { members, .. } => {
+                pending.extend(members.iter().map(|(_, value)| value))
+            }
+            Expr::Set(items) | Expr::List(items) => pending.extend(items),
+            Expr::Each => {}
         }
     }
     None
@@ -231,7 +258,7 @@ fn merge_type(types: &mut Vec<TypeDecl>, declaration: TypeDecl, component: &str)
                     declaration.name
                 ),
             )
-            .coded("component.type_conflict")
+            .coded(Code::ComponentTypeConflict)
             .spanned(declaration.span)
             .related(other.span));
         }
@@ -239,7 +266,16 @@ fn merge_type(types: &mut Vec<TypeDecl>, declaration: TypeDecl, component: &str)
     Ok(())
 }
 
-fn merge_action(actions: &mut Vec<Action>, action: Action, component: &str) -> Result<()> {
+fn merge_action(actions: &mut Vec<Action>, mut action: Action, component: &str) -> Result<()> {
+    // Resolve names against this component's parameters only, before the
+    // merge widens the parameter list.
+    let own: Arc<[String]> = action.params.iter().map(|p| p.name.clone()).collect();
+    for condition in &mut action.requires {
+        condition.params = Some(Arc::clone(&own));
+    }
+    for assignment in &mut action.assignments {
+        assignment.params = Some(Arc::clone(&own));
+    }
     let Some(shared) = actions.iter_mut().find(|other| other.name == action.name) else {
         actions.push(action);
         return Ok(());
@@ -257,7 +293,7 @@ fn merge_action(actions: &mut Vec<Action>, action: Action, component: &str) -> R
                         param.name, action.name, param.kind, other.kind
                     ),
                 )
-                .coded("component.parameter_conflict")
+                .coded(Code::ComponentParameterConflict)
                 .spanned(param.span)
                 .related(other.span));
             }

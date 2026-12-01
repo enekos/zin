@@ -7,7 +7,11 @@ export interface Adapter {
   actions: Record<string, (args: Record<string, Scalar>) => Awaitable<unknown>>;
   /** Which thrown errors mean "the implementation refused this action". */
   rejects?: (error: unknown) => boolean;
-  /** Any subset of the specification's state fields. */
+  /**
+   * Any subset of the specification's state fields, each one complete: a map
+   * lists every key and a record every member, at every depth. Await values
+   * first; an observed promise, or an array in place of the object, fails the test.
+   */
   observe?: () => Awaitable<Observed | null | undefined>;
   /** Awaited after every action, before the state is observed: wait here for the implementation to come to rest. */
   settle?: () => Awaitable<void>;
@@ -18,7 +22,7 @@ export type Factory = () => Awaitable<Adapter>;
 
 export interface PlanTest {
   name: string;
-  kind: "scenario" | "witness" | "tour";
+  kind: "scenario" | "witness" | "tour" | "identify";
   /** `[call, to]`; `to` is -1 when the call must be rejected. */
   steps: [number, number][];
 }
@@ -27,14 +31,18 @@ export interface Plan {
   zin: "plan/1";
   system: string;
   fingerprint: string;
-  /** Included files by path relative to the specification, each with its FNV-1a 64 hash. Absent before 0.3. */
-  sources?: Record<string, string>;
-  /** The composition block tested in isolation, or null for the whole system. Absent before 0.3. */
-  component?: string | null;
+  /** Included files by path relative to the specification, each with its FNV-1a 64 hash. */
+  sources: Record<string, string>;
+  /** The composition block tested in isolation, or null for the whole system. */
+  component: string | null;
   cover: Cover;
-  max_steps?: number;
-  step_budget?: number;
-  pair_limit?: number | null;
+  max_steps: number;
+  step_budget: number;
+  pair_limit: number | null;
+  /** The planning options `zin plan` uses when none are given. */
+  defaults: { cover: Cover; max_steps: number; step_budget: number; pair_limit: number | null };
+  /** Present only in plans from `zin plan --observe`: the fields observe() is taken to return. */
+  observe?: string[];
   fields: { name: string; type: unknown }[];
   actions: { name: string; params: { name: string; type: unknown }[] }[];
   states: Record<string, unknown>[];
@@ -44,9 +52,9 @@ export interface Plan {
   summary: {
     states: number;
     transitions: number;
-    refusals?: number;
-    eligible_pairs?: number | null;
-    covered_pairs?: number | null;
+    refusals: number;
+    eligible_pairs: number | null;
+    covered_pairs: number | null;
     tests: number;
     accepted_steps: number;
     rejected_steps: number;

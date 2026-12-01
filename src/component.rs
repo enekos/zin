@@ -29,23 +29,20 @@ pub fn verify_component(spec: &Spec, name: &str) -> Result<Verification> {
     local.fingerprint = spec.fingerprint.clone();
     local.sources = spec.sources.clone();
     local.source_map = spec.source_map.clone();
-    // Properties, terminal conditions and scenarios have whole-system scope.
-    local.properties.clear();
-    local.scenarios.clear();
-    local.terminal = None;
     let mut isolated = verify(&local)?;
     isolated.model.component = Some(name.into());
     let mut calls = vec![None; whole.model.call_count()];
     for (i, local_id) in calls.iter_mut().enumerate() {
         let call = crate::model::index32(i);
-        let Some(action) = isolated
+        let Some(local_name) = component.local_actions.get(whole.model.call_action(call)) else {
+            continue;
+        };
+        let action = isolated
             .model
             .actions
             .iter()
-            .find(|a| a.name == whole.model.call_action(call))
-        else {
-            continue;
-        };
+            .find(|a| a.name == *local_name)
+            .ok_or_else(|| Error::new(format!("unknown projected action {local_name}")))?;
         let mut args = named_values(&whole.model, call);
         args.retain(|name, _| action.params.iter().any(|p| p.name == *name));
         *local_id = Some(resolve_call(

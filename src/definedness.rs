@@ -7,7 +7,7 @@
 //! happens. Symmetry reduction is sound only when no such quantifier exists.
 
 use crate::ast::{BinaryOperator, Quantifier};
-use crate::model::{Domain, FieldType, Ir, Model, Target};
+use crate::model::{Domain, Ir, Model, Target};
 
 /// The values an expression can take.
 #[derive(Debug, Clone)]
@@ -113,6 +113,9 @@ struct Analysis<'a> {
     model: &'a Model,
     /// What each local can hold; `None` means unknown.
     locals: Vec<Option<Values>>,
+    /// How many `or else` reads enclose the expression: an absent value
+    /// there is no fault.
+    recovering: usize,
 }
 
 impl Analysis<'_> {
@@ -123,38 +126,90 @@ impl Analysis<'_> {
             .any(|group| group.contains(&raw))
     }
 
-    fn map_values(&self, offset: usize) -> Values {
+    /// Every slot an index can reach has the domain of the first one.
+    fn slot_values(&self, slot: usize) -> Values {
         self.model
-            .fields
-            .iter()
-            .find(|field| field.offset == offset)
-            .map_or(ANY, |field| match &field.kind {
-                FieldType::Map { value, .. } => Values::of(value),
-                FieldType::Scalar(domain) => Values::of(domain),
-            })
+            .slots
+            .get(slot)
+            .map_or(ANY, |slot| Values::of(&slot.domain))
     }
 
     fn facts(&mut self, ir: &Ir) -> Facts {
         match ir {
             Ir::Const(raw) => Facts::total(Values::Range(i128::from(*raw), i128::from(*raw))),
-            Ir::Slot(slot) => Facts::total(
-                self.model
-                    .slots
-                    .get(*slot)
-                    .map_or(ANY, |slot| Values::of(&slot.domain)),
-            ),
+            Ir::Slot(slot) => Facts::total(self.slot_values(*slot)),
             Ir::Local(local) => {
                 Facts::total(self.locals.get(*local).cloned().flatten().unwrap_or(ANY))
             }
-            Ir::Index {
-                offset, keys, key, ..
+            Ir::Index { offset, steps } => {
+                let mut facts = Facts::total(self.slot_values(*offset));
+                for step in steps {
+                    let key = self.facts(&step.key);
+                    facts.can_fault |= key.can_fault || !key.values.within(&step.keys);
+                    facts.order_sensitive |= key.order_sensitive;
+                }
+                facts
+            }
+            Ir::Select {
+                key, keys, options, ..
             } => {
                 let key = self.facts(key);
-                Facts {
-                    values: self.map_values(*offset),
+                let mut facts = Facts {
+                    values: BOOLEAN,
                     can_fault: key.can_fault || !key.values.within(keys),
                     order_sensitive: key.order_sensitive,
+                };
+                for (index, option) in options.iter().enumerate() {
+                    let option = self.facts(option);
+                    facts.values = if index == 0 {
+                        option.values
+                    } else {
+                        facts.values.union(option.values)
+                    };
+                    facts.can_fault |= option.can_fault;
+                    facts.order_sensitive |= option.order_sensitive;
                 }
+                facts
+            }
+            Ir::Fail(_) => Facts {
+                values: Values::Range(0, 0),
+                can_fault: true,
+                order_sensitive: false,
+            },
+            Ir::Absent(_) => Facts {
+                values: Values::Range(0, 0),
+                can_fault: self.recovering == 0,
+                order_sensitive: false,
+            },
+            Ir::Recover {
+                probe,
+                value,
+                default,
+            } => {
+                self.recovering += 1;
+                let mut facts = self.facts(value);
+                for part in probe {
+                    let part = self.facts(part);
+                    facts.can_fault |= part.can_fault;
+                    facts.order_sensitive |= part.order_sensitive;
+                }
+                self.recovering -= 1;
+                let default = self.facts(default);
+                Facts {
+                    values: facts.values.union(default.values),
+                    can_fault: facts.can_fault || default.can_fault,
+                    order_sensitive: facts.order_sensitive || default.order_sensitive,
+                }
+            }
+            Ir::Tuple(parts) => {
+                let mut facts = Facts::total(BOOLEAN);
+                for part in parts {
+                    let part = self.facts(part);
+                    facts.values = facts.values.union(part.values);
+                    facts.can_fault |= part.can_fault;
+                    facts.order_sensitive |= part.order_sensitive;
+                }
+                facts
             }
             Ir::Not(value) => {
                 let value = self.facts(value);
@@ -269,6 +324,7 @@ pub(crate) fn order_sensitive(model: &Model) -> bool {
     let mut analysis = Analysis {
         model,
         locals: Vec::new(),
+        recovering: 0,
     };
     let global = model.properties.iter().any(|property| {
         analysis.order_sensitive(&property.condition.ir)
@@ -289,6 +345,7 @@ pub(crate) fn order_sensitive(model: &Model) -> bool {
                     .iter()
                     .map(|param| Some(Values::of(&param.domain)))
                     .collect(),
+                recovering: 0,
             };
             action
                 .requires
@@ -296,7 +353,8 @@ pub(crate) fn order_sensitive(model: &Model) -> bool {
                 .any(|condition| analysis.order_sensitive(&condition.ir))
                 || action.assignments.iter().any(|assignment| {
                     analysis.order_sensitive(&assignment.value)
-                        || matches!(&assignment.target, Target::Indexed { key, .. } if analysis.order_sensitive(key))
+                        || matches!(&assignment.target, Target::Indexed { steps, .. }
+                            if steps.iter().any(|step| analysis.order_sensitive(&step.key)))
                 })
         })
 }

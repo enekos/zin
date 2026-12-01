@@ -11,8 +11,10 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -134,6 +136,12 @@ class ContractTest {
 
     private static Object nativeValue(JsonNode value) {
         if (value.has("$enum")) return Token.valueOf(value.get("$enum").asText());
+        if (value.has("$set")) {
+            Set<Object> set = new LinkedHashSet<>();
+            for (JsonNode item : value.get("$set")) set.add(nativeValue(item));
+            return set;
+        }
+        if (value.has("$record")) return nativeValue(value.get("$record"));
         if (value.has("$map")) {
             Map<Object, Object> map = new LinkedHashMap<>();
             for (JsonNode entry : value.get("$map")) map.put(nativeValue(entry.get(0)), nativeValue(entry.get(1)));
@@ -156,6 +164,7 @@ class ContractTest {
         return all.stream().map(item -> DynamicTest.dynamicTest(item.get("name").asText(), () -> {
             var plan = JSON.createObjectNode();
             plan.put("zin", "plan/1").put("system", "Observation").put("fingerprint", "0000000000000000");
+            if (item.has("fields")) plan.set("fields", item.get("fields"));
             plan.putArray("actions");
             plan.putArray("calls");
             plan.putArray("states").add(item.get("expected"));
@@ -184,7 +193,7 @@ class ContractTest {
     @Test
     void plansHaveEveryKeyTheSchemaRequires() throws IOException {
         JsonNode schema = JSON.readTree(Path.of("..", "..", "docs", "plan.schema.json").toFile());
-        for (String name : List.of("latch.plan.json", "composed/main.plan.json", "v02/switch.plan.json")) {
+        for (String name : List.of("latch.plan.json", "composed/main.plan.json")) {
             JsonNode plan = JSON.readTree(CONTRACT.resolve(name).toFile());
             schema.get("required").forEach(key -> assertTrue(plan.has(key.asText()), name + ": " + key));
             schema.at("/properties/summary/required")

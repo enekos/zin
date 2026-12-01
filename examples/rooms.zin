@@ -1,0 +1,47 @@
+system "Rooms"
+
+# Who is in the meeting room and who has been in it today. A set says it
+# directly, where a map from worker to a boolean only encodes it.
+
+interchangeable type worker is one of ann, ben, cid
+
+state
+  inside: set of worker initially set {}
+  visited: set of worker initially set {}
+  open: boolean initially true
+
+always
+  every w in inside satisfies (w in visited)
+  inside.size() <= 2
+never
+  not open and inside is not set {}
+
+can reach
+  visited.size() is 3 and inside is set {}
+  count(w in inside where w in visited) is 2
+
+action enter(w: worker)
+  only when open and w not in inside and inside.size() < 2
+  inside becomes inside.add(w)
+  visited becomes visited.add(w)
+
+action leave(w: worker)
+  only when w in inside
+  inside becomes inside.remove(w)
+
+action close
+  only when open and inside is set {}
+  open becomes false
+
+scenario "Two in, one out"
+  expect refusal of leave(cid)
+  enter(ann)
+  enter(ben)
+  expect refusal of enter(cid)
+  expect refusal of enter(ann)
+  leave(ann)
+  expect inside is set {ben} and visited is set {ann, ben}
+  expect refusal of close
+  leave(ben)
+  close
+  expect refusal of enter(cid)

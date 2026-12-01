@@ -35,7 +35,7 @@ impl Generator {
             return match self.rng.below(if vars.is_empty() { 2 } else { 4 }) {
                 0 => self.rng.below(3).to_string(),
                 1 => "total".into(),
-                _ => format!("load of {}", vars[self.rng.below(vars.len())]),
+                _ => format!("load[{}]", vars[self.rng.below(vars.len())]),
             };
         }
         let (a, b) = (self.int(depth - 1, vars), self.int(depth - 1, vars));
@@ -46,13 +46,13 @@ impl Generator {
             // A divisor that is zero for some workers and not others.
             3 => format!("({a} / ({} - {b}))", 1 + self.rng.below(2)),
             4 => format!("({a} / {b})"),
-            5 => format!("(table of {a})"),
+            5 => format!("table[{a}]"),
             _ => {
                 let v = self.var();
                 let mut inner = vars.to_vec();
                 inner.push(v.clone());
                 let body = self.boolean(depth - 1, &inner);
-                format!("(number of {v} in worker where {body})")
+                format!("count({v} in worker where {body})")
             }
         }
     }
@@ -67,7 +67,7 @@ impl Generator {
             return match self.rng.below(if vars.is_empty() { 3 } else { 4 }) {
                 0 => format!("({a} is {b})"),
                 1 => format!("({a} < {b})"),
-                2 => format!("({a} is at most {b})"),
+                2 => format!("({a} <= {b})"),
                 _ => format!("(holder is {})", vars[self.rng.below(vars.len())]),
             };
         }
@@ -89,7 +89,7 @@ impl Generator {
                 inner.push(v.clone());
                 let body = self.boolean(depth - 1, &inner);
                 let word = if quantifier == 3 { "some" } else { "every" };
-                format!("({word} {v} in worker satisfies {body})")
+                format!("({word} {v} in worker satisfies ({body}))")
             }
         }
     }
@@ -119,14 +119,11 @@ impl Generator {
             };
             let word = ["some", "every"][self.rng.below(2)];
             (
-                format!("{word} {v} in worker satisfies {body}"),
+                format!("{word} {v} in worker satisfies ({body})"),
                 // Reaching only asymmetric states stops a later symmetric
                 // state from exposing the same fault for every worker.
-                [
-                    "load of w is 0",
-                    "every u in worker satisfies load of u is 0",
-                ][self.rng.below(2)]
-                .into(),
+                ["load[w] is 0", "every u in worker satisfies (load[u] is 0)"][self.rng.below(2)]
+                    .into(),
                 "1".into(),
                 "0".into(),
             )
@@ -140,20 +137,29 @@ impl Generator {
         };
         let word = ["always", "never"][self.rng.below(2)];
         format!(
-            "system \"Generated {seed}\"\n\
-             types\n  interchangeable worker is one of {}\n  small is an integer from 0 to 1\n\
-             state\n  load is a map from worker to an integer from 0 to 2\n  \
-             table is a map from small to an integer from 0 to 2\n  \
-             total is an integer from 0 to 3\n  holder is one of {}\n\
-             initially\n  load of every worker is 0\n  table of every small is {}\n  \
-             total is 0\n  holder is nobody\n\
-             {word} {property}\n\
-             action bump(w is a worker)\n  requires {guard}\n  load of w becomes {value}\n\
-             action take(w is a worker)\n  requires holder is nobody\n  holder becomes w\n\
-             action release\n  requires holder is not nobody\n  holder becomes nobody\n  total becomes {total}\n",
+            r#"system "Generated {seed}"
+interchangeable type worker is one of {}
+type small is 0..1
+state
+  load: map from worker to 0..2 initially map {{each: 0}}
+  table: map from small to 0..2 initially map {{each: {}}}
+  total: 0..3 initially 0
+  holder: one of {} initially nobody
+{word} {property}
+action bump(w: worker)
+  only when {guard}
+  load[w] becomes {value}
+action take(w: worker)
+  only when holder is nobody
+  holder becomes w
+action release
+  only when holder is not nobody
+  holder becomes nobody
+  total becomes {total}
+"#,
             workers.join(", "),
-            holders.join(", "),
             self.rng.below(3),
+            holders.join(", "),
         )
     }
 }
@@ -163,6 +169,11 @@ fn json(value: &Value) -> String {
         Value::Integer(n) => n.to_string(),
         Value::Boolean(b) => b.to_string(),
         Value::Symbol(s) => format!("\"{s}\""),
+        Value::Nothing => "null".to_string(),
+        Value::List(items) => format!("[{}]", items.iter().map(json).collect::<Vec<_>>().join(",")),
+        Value::Tagged { tag, members } => {
+            format!("{{\"{tag}\":{}}}", json(&Value::Map(members.clone())))
+        }
         Value::Map(entries) => format!(
             "{{{}}}",
             entries

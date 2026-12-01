@@ -1,7 +1,7 @@
 use crate::ast::{ActionCall, CallArguments, Value};
 use crate::display_state;
 use crate::json::Json;
-use crate::model::{Model, resolve_call};
+use crate::model::{FieldType, Model, resolve_call};
 use crate::plan::value_json;
 use crate::{Error, ErrorKind, Result};
 use std::io::BufRead;
@@ -53,15 +53,67 @@ fn arguments(event: &Json, line: usize) -> Result<CallArguments> {
     }
 }
 
-fn matches(expected: &Json, observed: &Json) -> bool {
-    match (expected, observed) {
-        (Json::Object(_), Json::Object(entries)) => entries.iter().all(|(key, value)| {
-            expected
-                .get(key)
-                .is_some_and(|wanted| matches(wanted, value))
-        }),
+/// Whether an observed value agrees with the specification's value of type
+/// `kind`. An observed map or record lists every key, and a set matches in
+/// any order with each member once.
+fn matches(kind: &FieldType, expected: &Json, observed: &Json) -> bool {
+    match (kind, expected, observed) {
+        (FieldType::Map { value, .. }, Json::Object(wanted), Json::Object(entries)) => {
+            complete(wanted, entries, |_, wanted, item| {
+                matches(value, wanted, item)
+            })
+        }
+        (FieldType::Record(members), Json::Object(wanted), Json::Object(entries)) => {
+            complete(wanted, entries, |key, wanted, item| {
+                members
+                    .iter()
+                    .find(|(member, _)| member == key)
+                    .is_some_and(|(_, kind)| matches(kind, wanted, item))
+            })
+        }
+        (FieldType::Optional(value), wanted, observed) if *wanted != Json::Null => {
+            matches(value, wanted, observed)
+        }
+        (FieldType::Variant { cases, .. }, Json::Object(wanted), Json::Object(observed)) => {
+            match (wanted.first(), observed.as_slice()) {
+                (Some((tag, wanted)), [(other, members)]) if tag == other => cases
+                    .iter()
+                    .find(|(name, _)| name == tag)
+                    .is_some_and(|(_, kinds)| {
+                        matches(&FieldType::Record(kinds.clone()), wanted, members)
+                    }),
+                _ => false,
+            }
+        }
+        (FieldType::Set { .. }, Json::Array(wanted), Json::Array(items)) => {
+            crate::model::same_members(wanted, items)
+        }
+        (FieldType::List { element, .. }, Json::Array(wanted), Json::Array(items)) => {
+            items.len() == wanted.len()
+                && wanted
+                    .iter()
+                    .zip(items)
+                    .all(|(wanted, item)| matches(element, wanted, item))
+        }
         _ => expected == observed,
     }
+}
+
+/// Whether `entries` holds each key of `wanted` exactly once and nothing
+/// else, with every value matching.
+fn complete(
+    wanted: &[(String, Json)],
+    entries: &[(String, Json)],
+    item_matches: impl Fn(&str, &Json, &Json) -> bool,
+) -> bool {
+    entries.len() == wanted.len()
+        && wanted.iter().all(|(key, wanted)| {
+            let mut found = entries.iter().filter(|(other, _)| other == key);
+            matches!(
+                (found.next(), found.next()),
+                (Some((_, item)), None) if item_matches(key, wanted, item)
+            )
+        })
 }
 
 /// Checks a recorded execution, one JSON event per line, against the model.
@@ -178,7 +230,12 @@ pub fn check_trace_reader(model: &Model, reader: impl BufRead, limit: u64) -> Re
                     .get(field)
                     .map(value_json)
                     .ok_or_else(|| malformed(line, format!("'{field}' is not a state field")))?;
-                if !matches(&wanted, actual) {
+                let kind = model
+                    .fields
+                    .iter()
+                    .find(|info| info.name == *field)
+                    .map(|info| &info.kind);
+                if !kind.is_some_and(|kind| matches(kind, &wanted, actual)) {
                     return Err(violation(
                         line,
                         format!(

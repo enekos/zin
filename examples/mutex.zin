@@ -5,43 +5,38 @@ system "Lock shared by interchangeable workers"
 # interchangeable and 'zin check' explores one state per arrangement up to
 # renaming them: 9 states instead of 48.
 
-types
-  interchangeable worker is one of ann, ben, cid, dot
-  phase is one of idle, waiting, critical
+interchangeable type worker is one of ann, ben, cid, dot
+type phase is one of idle, waiting, critical
 
 state
-  at is a map from worker to phase
-  holder is one of ann, ben, cid, dot, nobody
-
-initially
-  at of every worker is idle
-  holder is nobody
+  at: map from worker to phase initially map {each: idle}
+  holder: one of ann, ben, cid, dot, nobody initially nobody
 
 never
-  some a in worker satisfies some b in worker satisfies a is not b and at of a is critical and at of b is critical
+  some a in worker satisfies (some b in worker satisfies (a is not b and at[a] is critical and at[b] is critical))
 always
-  holder is nobody implies (every w in worker satisfies at of w is not critical)
-sometimes
-  every w in worker satisfies at of w is waiting
-always possible holder is nobody
+  holder is nobody implies every w in worker satisfies (at[w] is not critical)
+can reach
+  every w in worker satisfies (at[w] is waiting)
+from any state can reach holder is nobody
 
-action want(w is a worker)
-  requires at of w is idle
-  at of w becomes waiting
+action want(w: worker)
+  only when at[w] is idle
+  at[w] becomes waiting
 
-action enter(w is a worker)
-  requires at of w is waiting and holder is nobody
-  at of w becomes critical
+action enter(w: worker)
+  only when at[w] is waiting and holder is nobody
+  at[w] becomes critical
   holder becomes w
 
-action leave(w is a worker)
-  requires at of w is critical
-  at of w becomes idle
+action leave(w: worker)
+  only when at[w] is critical
+  at[w] becomes idle
   holder becomes nobody
 
 scenario "One worker holds the lock, another waits"
   want(ann)
   want(ben)
   enter(ann)
-  reject enter(ben)
-  expect holder is ann and at of ben is waiting
+  expect refusal of enter(ben)
+  expect holder is ann and at[ben] is waiting

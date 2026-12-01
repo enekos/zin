@@ -95,6 +95,9 @@ for (const item of CASES.replay) {
 // JavaScript has no enum type; enum-like values are their names.
 function native(value) {
   if (value !== null && typeof value === "object" && "$enum" in value) return value.$enum;
+  if (value !== null && typeof value === "object" && "$set" in value) return new Set(value.$set.map(native));
+  if (value !== null && typeof value === "object" && "$record" in value) return native(value.$record);
+  if (Array.isArray(value)) return value.map(native);
   if (value !== null && typeof value === "object" && "$map" in value) {
     return new Map(value.$map.map(([key, item]) => [native(key), native(item)]));
   }
@@ -104,9 +107,10 @@ function native(value) {
   return value;
 }
 
-async function matches(expected, observed) {
+async function matches(expected, observed, fields = []) {
   const plan = {
     system: "Observation",
+    fields,
     actions: [],
     calls: [],
     states: [expected],
@@ -124,13 +128,13 @@ async function matches(expected, observed) {
 
 for (const item of [...json("observations.json"), ...json("native-observations.json")]) {
   test(`observation: ${item.name}`, async () => {
-    assert.equal(await matches(item.expected, native(item.observed)), item.matches);
+    assert.equal(await matches(item.expected, native(item.observed), item.fields), item.matches);
   });
 }
 
 test("plans have every key the schema requires", () => {
   const schema = JSON.parse(readFileSync(new URL("../../../docs/plan.schema.json", import.meta.url), "utf8"));
-  for (const name of ["latch.plan.json", "composed/main.plan.json", "v02/switch.plan.json"]) {
+  for (const name of ["latch.plan.json", "composed/main.plan.json"]) {
     const plan = loadPlan(at(name));
     for (const key of schema.required) assert.ok(key in plan, `${name}: ${key}`);
     for (const key of schema.properties.summary.required) assert.ok(key in plan.summary, `${name}: summary.${key}`);

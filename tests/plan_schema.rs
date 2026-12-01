@@ -190,6 +190,15 @@ fn every_example_plan_matches_the_schema_for_every_coverage() {
             );
             checked += 1;
         }
+        for observed in [Vec::new(), vec![verification.model.fields[0].name.clone()]] {
+            let plan =
+                Plan::build_observing(&verification, &PlanOptions::default(), &observed).unwrap();
+            assert_valid(
+                &plan.to_json(&verification),
+                &format!("{} --observe {observed:?}", spec.display()),
+            );
+            checked += 1;
+        }
         for component in &parsed.components {
             // A block without state of its own has nothing to test in isolation.
             let Ok(isolated) = verify_component(&parsed, component) else {
@@ -208,7 +217,7 @@ fn every_example_plan_matches_the_schema_for_every_coverage() {
 
 #[test]
 fn committed_plan_fixtures_match_the_schema() {
-    let mut paths = vec![root().join("tests/fixtures/v0.2/switch.plan.json")];
+    let mut paths = vec![root().join("tests/fixtures/switch.plan.json")];
     let mut pending = vec![root().join("bindings/fixtures/contract")];
     while let Some(directory) = pending.pop() {
         for entry in std::fs::read_dir(directory).unwrap() {
@@ -238,7 +247,7 @@ fn the_schema_rejects_malformed_plans() {
     for (from, to, wanted) in [
         ("\"tests\":", "\"checks\":", "missing tests"),
         ("[0,1]", "[0,1,2]", "maxItems 2"),
-        ("\"plan/1\"", "\"plan/2\"", "is not allowed"),
+        ("\"plan/1\"", "\"plan/3\"", "is not allowed"),
         (
             "\"kind\":\"scenario\"",
             "\"kind\":\"random\"",

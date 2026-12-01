@@ -1,0 +1,49 @@
+system "Channel"
+
+# A bounded channel delivers messages in the order they were sent. The
+# queue and the received log are lists, so order is part of the state.
+
+type message is one of ping, pong
+
+state
+  queue: list of at most 2 message initially []
+  received: list of at most 3 message initially []
+  sent: 0..3 initially 0
+  log: list of at most 3 message initially []
+
+always
+  queue.size() + received.size() is sent
+  log.size() is sent
+  every m in received satisfies (m in log)
+
+can reach
+  received is [pong, ping]
+  queue.size() is 2
+
+whenever queue is not []
+  must reach queue is []
+
+action send(m: message)
+  only when sent < 3 and queue.size() < 2
+  queue becomes queue.append(m)
+  sent becomes sent + 1
+  log becomes log.append(m)
+
+action deliver
+  assume each call eventually runs if it stays enabled
+  only when queue is not []
+  received becomes received.append(queue.first())
+  queue becomes queue.rest()
+
+scenario "Delivered in order"
+  expect refusal of deliver
+  send(ping)
+  send(pong)
+  expect refusal of send(ping)
+  deliver
+  expect queue is [pong] and received is [ping]
+  deliver
+  expect received is [ping, pong] and received.last() is pong
+  expect refusal of deliver
+  send(ping)
+  expect refusal of send(ping)

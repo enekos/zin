@@ -1,8 +1,6 @@
 system "One cache key with a one-tick lifetime"
 state
-  present is a boolean
-initially
-  present is false
+  present: boolean initially false
 action put
   present becomes true
 action tick

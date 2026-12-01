@@ -5,65 +5,62 @@ system "Quantity editor"
 # flight, so an answer can be about an older draft than the one on screen.
 # The server's answers are actions too: a test decides when each one arrives.
 
-types
-  quantity is an integer from 0 to 2
+type quantity is 0..2
 
 state
-  draft is a quantity
-  saved is a quantity
-  sent is a quantity
-  status is one of idle, saving, failed
+  draft: quantity initially 0
+  saved: quantity initially 0
+  sent: quantity initially 0
+  status: one of idle, saving, failed initially idle
 
-initially
-  draft is 0
-  saved is 0
-  sent is 0
-  status is idle
+define settled as draft is saved and status is idle
 
 always
   (status is saving) is (sent is not saved)
 
-sometimes
+can reach
   status is failed
   status is saving and draft is not sent
 
-always possible draft is saved and status is idle
+from any state can reach settled
 
-whenever status is saving eventually status is not saving
+whenever status is saving
+  must reach status is not saving
 
 action increase
-  requires draft is less than 2
+  only when draft < 2
   draft becomes draft + 1
 
 action decrease
-  requires draft is more than 0
+  only when draft > 0
   draft becomes draft - 1
 
 action save
-  requires status is not saving
-  requires draft is not saved
+  only when status is not saving
+  only when draft is not saved
   sent becomes draft
   status becomes saving
 
-fair action server_ok
-  requires status is saving
+action server_ok
+  assume each call eventually runs if it stays enabled
+  only when status is saving
   saved becomes sent
   status becomes idle
 
 action server_fails
-  requires status is saving
+  only when status is saving
   sent becomes saved
   status becomes failed
 
 scenario "Save a change"
-  reject save
-  reject server_ok
+  expect refusal of save
+  expect refusal of server_ok
   increase
   save
-  reject save
+  expect refusal of save
   server_ok
   expect saved is 1 and status is idle
-  reject save
+  expect refusal of save
 
 scenario "An answer is about what was sent, not what is on screen"
   increase
@@ -80,17 +77,17 @@ scenario "A failed save can be retried"
   save
   server_fails
   expect saved is 0 and status is failed
-  reject server_fails
+  expect refusal of server_fails
   save
   server_ok
   expect saved is 1 and status is idle
 
 scenario "The quantity stays in range"
-  reject decrease
+  expect refusal of decrease
   increase
   increase
-  reject increase
+  expect refusal of increase
   decrease
   expect draft is 1
   decrease
-  reject decrease
+  expect refusal of decrease

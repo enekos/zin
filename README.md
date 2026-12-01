@@ -19,33 +19,29 @@ behavioral contract, and the `zin` tool does three things with it:
 system "Bank account"
 
 state
-  balance is an integer from 0 to 20
-  status is one of open, closed
-
-initially
-  balance is 0
-  status is open
+  balance: 0..20 initially 0
+  status: one of open, closed initially open
 
 always
   status is closed implies balance is 0
 
-action deposit(amount is an integer from 1 to 5)
-  requires status is open
-  requires balance + amount is at most 20
+action deposit(amount: 1..5)
+  only when status is open
+  only when balance + amount <= 20
   balance becomes balance + amount
 
-action withdraw(amount is an integer from 1 to 5)
-  requires status is open
-  requires amount is at most balance
+action withdraw(amount: 1..5)
+  only when status is open
+  only when amount <= balance
   balance becomes balance - amount
 
 action close
-  requires status is open
-  requires balance is 0
+  only when status is open
+  only when balance is 0
   status becomes closed
 
 action reopen
-  requires status is closed
+  only when status is closed
   status becomes open
 ```
 
@@ -155,19 +151,18 @@ fn conforms_to_specification() {
 | --- | --- |
 | `always <condition>` | the condition holds in all of them |
 | `never <condition>` | it holds in none of them |
-| `sometimes <condition>` | at least one satisfies it (the model is not vacuous) |
-| `eventually <condition>` | every execution reaches it |
-| `whenever <p> eventually <q>` | after any state where `p` holds, `q` always follows |
-| `always possible <condition>` | from every state there is still a way to reach it |
-| `terminal when <condition>` | the system only stops where you said it may; anything else is a deadlock |
+| `can reach <condition>` | at least one satisfies it (the model is not vacuous) |
+| `must reach <condition>` | every execution reaches it |
+| `whenever <p>` with an indented `must reach <q>` | after any state where `p` holds, `q` always follows |
+| `from any state can reach <condition>` | from every state there is still a way to reach it |
+| `may stop only when <condition>` | the system only stops where you said it may; anything else is a deadlock |
 
-Liveness is checked under the fairness you declare (`fair action`,
-`strongly fair action`), and a
+Liveness is checked under the fairness you declare (weak or strong per-call assumptions), and a
 violation is reported as a loop:
 
 ```console
 $ zin check examples/broken/stuck-job.zin
-violation: line 13: 'eventually status is succeeded' fails: the system can run forever without it happening
+violation: examples/broken/stuck-job.zin:10:3: 'must reach status is succeeded' fails: the system can run forever without it happening
 counterexample:
   start: status=queued
   then forever:
@@ -176,7 +171,7 @@ counterexample:
 ```
 
 `succeed` is weakly fair, and a crash keeps disabling it. Declaring
-`strongly fair action succeed` (a call enabled again and again is eventually
+`assume each call eventually runs if enabled infinitely often` on `succeed` (a call enabled again and again is eventually
 taken) makes the property hold.
 
 Concurrency bugs are ordinary counterexamples. `examples/broken/lost-update.zin`
@@ -184,7 +179,7 @@ models two workers doing read-then-write on a shared counter:
 
 ```console
 $ zin check examples/broken/lost-update.zin
-violation: line 21: 'always (every w in worker satisfies at of w is done) implies counter is 2' is violated
+violation: examples/broken/lost-update.zin:15:3: 'always every w in worker satisfies (at[w] is done) implies counter is 2' is violated
 counterexample:
   start: at={alice: idle, bob: idle}, counter=0, seen={alice: 0, bob: 0}
   1. read(alice)  ->  at={alice: holding, bob: idle}
@@ -196,9 +191,9 @@ counterexample:
 Exploration is exhaustive within the declared finite domains. Hitting the state
 limit is an error, never a silent partial pass.
 
-Larger systems split into components: several `system` blocks in one file
-share no state and synchronize on actions with the same name
-(`examples/request-reply.zin`). Identical components declared
+Larger systems split into components: each `component` owns its state, and
+components synchronize on the actions a `share` line declares between them
+(`examples/request-reply.zin`). Values of a type declared
 `interchangeable` are explored once per arrangement up to renaming
 (`examples/mutex.zin`). See [the language reference](docs/language.md).
 
@@ -210,14 +205,20 @@ notices:
 
 ```console
 $ zin audit delivery.zin
-caught   line 21: action pack: drop 'requires paid' ('always stage is packed implies paid' is violated)
-SURVIVED line 27: action ship: drop 'requires stage is packed' (no property or scenario notices)
+caught   line 21: action pack: drop 'only when paid' ('always stage is packed implies paid' is violated)
+SURVIVED line 27: action ship: drop 'only when stage is packed' (no property or scenario notices)
 ...
 16 behavior-changing mutants: 15 caught, 1 survived (1 equivalent, 0 skipped)
 ```
 
 Each survivor is a rule you can delete without anything failing: either it is
 redundant or a property is missing.
+
+`zin observe` asks the same of the adapter: given the fields `observe`
+returns, which states can a test run never tell apart, and which transitions
+could land in a look-alike state without the plan noticing?
+`zin plan --observe a,b` adds the tests that close the second gap. See
+[conformance](docs/conformance.md#what-observe-can-tell-apart).
 
 ## Checking real executions
 
@@ -234,14 +235,18 @@ The bindings ship a `Recorder` that writes this format.
 ## Commands
 
 ```text
-zin check <spec>... [--format json] [--symmetry on|off]
-                                      prove every property over every reachable state
+zin check <spec>... [--format json] [--symmetry on|off] [--fix]
+                                      prove every property over every reachable state;
+                                      --fix applies the fixes errors suggest
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
+         [--observe a,b]              also confirm each state reached under that observation
+zin observe <spec> [--fields a,b]     which states a test run can tell apart
 zin trace <spec> <events.jsonl|->     check a recorded execution
 zin audit <spec>                      list specification changes nothing notices
 zin init <framework> <spec>           print a conformance test skeleton
 zin report <spec>                     Markdown report with Mermaid diagrams
 zin diagram <spec> [scenario]         Mermaid state or sequence diagram
+zin explain [code]                    what a diagnostic code means, with an example and its fix
 ```
 
 Exit codes: `0` ok, `1` the specification or implementation is wrong, `2` the
@@ -267,6 +272,10 @@ a committed `<spec>.plan.json` so test machines need no Rust toolchain.
 
 ## Documentation
 
+The full documentation, with a tutorial, every construct of the language and every binding,
+is at **[enekos.github.io/zin](https://enekos.github.io/zin/)**. The pages in `docs/` are the
+reference it is built from:
+
 - [Language guide](docs/language.md): the complete grammar and semantics
 - [Conformance testing](docs/conformance.md): adapters, coverage, CI, traces
 - [Checking a web interface](docs/browser.md): Playwright, clicks, held requests
@@ -280,8 +289,9 @@ MIT — see [LICENSE](LICENSE).
 
 ## Scope
 
-Zin models finite-state systems: bounded integers, booleans, enums, and maps
-over them. It does not model unbounded data, real time, probabilities or
+Zin models finite-state systems: bounded integers, booleans and enums, and
+records, maps, optional values, sets, bounded lists and enumerations with
+members built from them. It does not model unbounded data, real time, probabilities or
 floating point. Conformance testing shows that an implementation agrees with
 the model on every modeled transition; it is exhaustive over the model, not a
 proof about the implementation's code.

@@ -2,9 +2,11 @@
 
 use crate::audit::{MutantFate, audit};
 use crate::check::{Options, Verification, verify, verify_with};
+use crate::induction::{Broken, Induction, check_induction};
 use crate::json::Json;
 use crate::mermaid::{sequence_diagram, state_diagram};
-use crate::plan::{Cover, Plan, PlanOptions, state_json};
+use crate::observe::adequacy;
+use crate::plan::{Cover, Plan, PlanOptions, TestKind, state_json};
 use crate::report::render_markdown;
 use crate::scaffold::{Framework, scaffold};
 use crate::trace::check_trace_reader;
@@ -19,19 +21,30 @@ pub const USAGE: &str = "\
 zin - specifications you can prove, then run against your code
 
 usage:
-  zin check <spec>... [--format json] [--symmetry on|off]
-                                        prove every property over every reachable state
+  zin check <spec>... [--format json] [--symmetry on|off] [--inductive] [--fix]
+                                        prove every property over every reachable state;
+                                        --inductive also asks whether every call from any
+                                        state satisfying the always/never properties keeps them;
+                                        --fix applies each fix a diagnostic is sure of
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
-           [--component NAME]
+           [--component NAME] [--observe FIELDS]
                                         derive the conformance test plan (JSON);
-                                        --component NAME tests one block of a composition
-  zin trace <spec> <events.jsonl|->     check a recorded execution against the specification
+                                        --component NAME tests one block of a composition;
+                                        --observe a,b adds tests that confirm each state
+                                        reached when observe() returns only those fields
+  zin observe <spec> [--fields a,b] [--component NAME]
+                                        which states a test run can tell apart when observe()
+                                        returns those fields (none: accepted/rejected only)
+  zin trace <spec> <events.jsonl|-> [--symmetry on|off]
+                                        check a recorded execution against the specification
   zin audit <spec>                      mutate the specification; list changes nothing notices
   zin init <framework> <spec>           print a conformance test skeleton
                                         (pytest, unittest, jest, vitest, node, playwright,
                                         testing-library, go, rust, junit)
   zin report <spec>                     Markdown report with Mermaid diagrams
   zin diagram <spec> [scenario]         Mermaid state diagram, or one scenario's sequence diagram
+  zin explain [code]                    what a diagnostic code means and how to fix it;
+                                        without a code, list them
 
 exit codes: 0 ok, 1 the specification or implementation is wrong, 2 the input could not be used";
 
@@ -45,17 +58,28 @@ pub struct Output {
 struct Arguments {
     positional: Vec<String>,
     options: Vec<(String, String)>,
+    flags: Vec<String>,
 }
 
 impl Arguments {
     fn parse(args: &[String], valued: &[&str]) -> Result<Self> {
+        Self::parse_with_flags(args, valued, &[])
+    }
+
+    /// As [`Arguments::parse`], where the options in `flags` take no value.
+    fn parse_with_flags(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Self> {
         let mut parsed = Self {
             positional: Vec::new(),
             options: Vec::new(),
+            flags: Vec::new(),
         };
         let mut rest = args.iter();
         while let Some(argument) = rest.next() {
             if let Some(name) = argument.strip_prefix("--") {
+                if flags.contains(&name) {
+                    parsed.flags.push(name.to_string());
+                    continue;
+                }
                 if !valued.contains(&name) {
                     return Err(Error::usage(format!("unknown option --{name}")));
                 }
@@ -76,6 +100,10 @@ impl Arguments {
             .rev()
             .find(|(option, _)| option == name)
             .map(|(_, value)| value.as_str())
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.flags.iter().any(|flag| flag == name)
     }
 
     fn one(&self, what: &str) -> Result<&str> {
@@ -162,68 +190,33 @@ fn error_json(error: &Error) -> Json {
         ),
         ("message", Json::str(error.message.clone())),
         ("trace", trace),
+        (
+            "fixes",
+            Json::Array(
+                error
+                    .fixes()
+                    .map(|fix| {
+                        Json::object([
+                            ("span", span_json(&fix.span)),
+                            ("replacement", Json::str(fix.replacement.clone())),
+                            ("label", Json::str(fix.label.clone())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
     ])
 }
 
-fn check_json(path: &str, spec: Option<&Spec>, result: &Result<Verification>) -> Json {
+fn check_json(path: &str, spec: Option<&Spec>, result: &Result<Checked>) -> Json {
     match result {
-        Ok(verification) => Json::object([
-            ("file", Json::str(path)),
-            ("ok", Json::Bool(true)),
-            ("system", Json::str(verification.model.name.clone())),
-            ("states", Json::count(verification.graph.state_count())),
-            ("calls", Json::count(verification.model.call_count())),
-            (
-                "attempted_calls",
-                Json::count(
-                    verification
-                        .graph
-                        .state_count()
-                        .saturating_mul(verification.model.call_count()),
-                ),
-            ),
-            ("relabelings", Json::count(verification.graph.relabelings())),
-            (
-                "transitions",
-                Json::count(verification.graph.transition_count()),
-            ),
-            ("up_to_symmetry", Json::Bool(verification.reduced)),
-            ("terminal_states", Json::count(verification.terminal_states)),
-            (
-                "properties",
-                Json::Array(
-                    verification
-                        .properties
-                        .iter()
-                        .map(|property| {
-                            let span = spec.and_then(|spec| spec.statement_span(property.line));
-                            Json::object([
-                                ("property", Json::str(property.text.clone())),
-                                (
-                                    "line",
-                                    Json::count(span.as_ref().map_or(property.line, |s| s.line)),
-                                ),
-                                ("span", span.as_ref().map_or(Json::Null, span_json)),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-            (
-                "scenarios",
-                Json::Array(
-                    verification
-                        .scenarios
-                        .iter()
-                        .map(|scenario| Json::str(scenario.name.clone()))
-                        .collect(),
-                ),
-            ),
-            (
-                "notes",
-                Json::Array(verification.notes.iter().map(Json::str).collect()),
-            ),
-        ]),
+        Ok((verification, induction)) => {
+            let mut json = verification_json(path, spec, verification);
+            if let (Json::Object(entries), Some(induction)) = (&mut json, induction) {
+                entries.push(("inductive".to_string(), induction_json(spec, induction)));
+            }
+            json
+        }
         Err(error) => Json::object([
             ("file", Json::str(path)),
             ("ok", Json::Bool(false)),
@@ -232,24 +225,215 @@ fn check_json(path: &str, spec: Option<&Spec>, result: &Result<Verification>) ->
     }
 }
 
+/// A verified specification and, when asked for, whether its properties are inductive.
+type Checked = (Verification, Option<Induction>);
+
+fn verification_json(path: &str, spec: Option<&Spec>, verification: &Verification) -> Json {
+    Json::object([
+        ("file", Json::str(path)),
+        ("ok", Json::Bool(true)),
+        ("system", Json::str(verification.model.name.clone())),
+        ("states", Json::count(verification.graph.state_count())),
+        ("calls", Json::count(verification.model.call_count())),
+        (
+            "attempted_calls",
+            Json::count(
+                verification
+                    .graph
+                    .state_count()
+                    .saturating_mul(verification.model.call_count()),
+            ),
+        ),
+        ("relabelings", Json::count(verification.graph.relabelings())),
+        (
+            "transitions",
+            Json::count(verification.graph.transition_count()),
+        ),
+        ("up_to_symmetry", Json::Bool(verification.reduced)),
+        ("terminal_states", Json::count(verification.terminal_states)),
+        (
+            "properties",
+            Json::Array(
+                verification
+                    .properties
+                    .iter()
+                    .map(|property| {
+                        let span = spec.and_then(|spec| spec.statement_span(property.line));
+                        Json::object([
+                            ("property", Json::str(property.text.clone())),
+                            (
+                                "line",
+                                Json::count(span.as_ref().map_or(property.line, |s| s.line)),
+                            ),
+                            ("span", span.as_ref().map_or(Json::Null, span_json)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "scenarios",
+            Json::Array(
+                verification
+                    .scenarios
+                    .iter()
+                    .map(|scenario| Json::str(scenario.name.clone()))
+                    .collect(),
+            ),
+        ),
+        (
+            "notes",
+            Json::Array(verification.notes.iter().map(Json::str).collect()),
+        ),
+        (
+            "unguarded_reads",
+            Json::Array(
+                verification
+                    .unguarded
+                    .iter()
+                    .map(|read| {
+                        Json::object([
+                            ("code", Json::str("read.unguarded")),
+                            ("read", Json::str(read.read.clone())),
+                            ("subject", Json::str(read.subject.clone())),
+                            ("span", read.span.as_ref().map_or(Json::Null, span_json)),
+                            ("message", Json::str(read.message.clone())),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ])
+}
+
+/// The file and line of a statement, or `line N` for standard input.
+fn statement_line(spec: Option<&Spec>, line: usize) -> (String, usize) {
+    spec.and_then(|spec| spec.statement_span(line))
+        .map_or((String::new(), line), |span| (span.file, span.line))
+}
+
+fn induction_json(spec: Option<&Spec>, induction: &Induction) -> Json {
+    let counterexample = induction
+        .counterexample
+        .as_ref()
+        .map_or(Json::Null, |found| {
+            let (property, message, line) = match &found.broken {
+                Broken::Property { text, line } => (Json::str(text.clone()), Json::Null, *line),
+                Broken::Fault { message, line } => (Json::Null, Json::str(message.clone()), *line),
+            };
+            let (file, line) = statement_line(spec, line);
+            Json::object([
+                ("state", state_json(&found.state)),
+                ("call", Json::str(found.call.clone())),
+                ("next", found.next.as_ref().map_or(Json::Null, state_json)),
+                ("property", property),
+                ("fault", message),
+                ("file", Json::str(file)),
+                ("line", Json::count(line)),
+            ])
+        });
+    Json::object([
+        ("holds", Json::Bool(induction.holds())),
+        ("properties", Json::count(induction.properties)),
+        (
+            "well_typed_states",
+            Json::count(induction.well_typed_states),
+        ),
+        (
+            "satisfying_states",
+            Json::count(induction.satisfying_states),
+        ),
+        ("counterexample", counterexample),
+    ])
+}
+
+fn induction_text(spec: Option<&Spec>, induction: &Induction) -> String {
+    if induction.properties == 0 {
+        return "  note: there are no always or never properties to check for induction\n"
+            .to_string();
+    }
+    let (properties, hold) = if induction.properties == 1 {
+        ("the always/never property".to_string(), "holds")
+    } else {
+        (
+            format!("the {} always/never properties", induction.properties),
+            "hold",
+        )
+    };
+    let Some(found) = &induction.counterexample else {
+        return format!(
+            "  inductive: {properties} still {hold} after every call from any of the {} of {} well-typed states where {} {hold}\n",
+            induction.satisfying_states,
+            induction.well_typed_states,
+            if induction.properties == 1 {
+                "it"
+            } else {
+                "they"
+            },
+        );
+    };
+    let place = |line: usize| match statement_line(spec, line) {
+        (file, line) if !file.is_empty() => format!("{file}:{line}"),
+        (_, line) => format!("line {line}"),
+    };
+    let mut text = match &found.broken {
+        Broken::Property { text, line } => format!(
+            "  not inductive: {} breaks '{text}' ({}) from a state where {properties} {hold}\n",
+            found.call,
+            place(*line)
+        ),
+        Broken::Fault { message, line } => format!(
+            "  not inductive: {} faults ({}) from a state where {properties} {hold}: {message}\n",
+            found.call,
+            place(*line)
+        ),
+    };
+    let _ = writeln!(text, "    state: {}", crate::display_state(&found.state));
+    let _ = writeln!(
+        text,
+        "    {}  ->  {}",
+        found.call,
+        found.next.as_ref().map_or_else(
+            || "fault".to_string(),
+            |next| crate::display_changes(&found.state, next)
+        )
+    );
+    text.push_str(match found.broken {
+        Broken::Property { .. } => {
+            "  no reachable state looks like this one, but the properties do not rule it out; add an 'always' that does, so that each call preserves them on its own\n"
+        }
+        Broken::Fault { .. } => {
+            "  no reachable state looks like this one, but the properties do not rule it out; add an 'always' that does, or an 'only when' guard that refuses the call there\n"
+        }
+    });
+    text
+}
+
+/// How `check` and `trace` verify: with symmetry reduction unless `--symmetry off`.
+fn verify_options(arguments: &Arguments) -> Result<Options> {
+    let symmetry = match arguments.option("symmetry") {
+        None | Some("on") => true,
+        Some("off") => false,
+        Some(other) => {
+            return Err(Error::usage(format!(
+                "--symmetry is on or off, not '{other}'"
+            )));
+        }
+    };
+    Ok(Options { symmetry })
+}
+
 fn check(args: &[String]) -> Result<Output> {
-    let arguments = Arguments::parse(args, &["format", "symmetry"])?;
+    let arguments =
+        Arguments::parse_with_flags(args, &["format", "symmetry"], &["inductive", "fix"])?;
+    let inductive = arguments.flag("inductive");
+    let fix = arguments.flag("fix");
     let json = match arguments.option("format") {
         None | Some("text") => false,
         Some("json") => true,
         Some(other) => return Err(Error::usage(format!("unknown format '{other}'"))),
     };
-    let options = Options {
-        symmetry: match arguments.option("symmetry") {
-            None | Some("on") => true,
-            Some("off") => false,
-            Some(other) => {
-                return Err(Error::usage(format!(
-                    "--symmetry is on or off, not '{other}'"
-                )));
-            }
-        },
-    };
+    let options = verify_options(&arguments)?;
     if arguments.positional.is_empty() {
         return Err(Error::usage("check needs at least one specification file"));
     }
@@ -260,11 +444,20 @@ fn check(args: &[String]) -> Result<Output> {
     };
     let mut results = Vec::new();
     for path in &arguments.positional {
+        if fix {
+            apply_fixes(path, options, &mut output.stdout)?;
+        }
         let spec = load_spec(path);
         let result = spec
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|spec| verify_with(spec, options));
+            .and_then(|spec| verify_with(spec, options))
+            .and_then(|verification| {
+                let induction = inductive
+                    .then(|| check_induction(&verification))
+                    .transpose()?;
+                Ok((verification, induction))
+            });
         if let Err(error) = &result {
             output.code = output.code.max(error.kind.exit_code());
         }
@@ -273,10 +466,15 @@ fn check(args: &[String]) -> Result<Output> {
             continue;
         }
         match result {
-            Ok(verification) => {
+            Ok((verification, induction)) => {
                 let _ = writeln!(output.stdout, "ok {}", verification.summary());
                 for note in &verification.notes {
                     let _ = writeln!(output.stdout, "  note: {note}");
+                }
+                if let Some(induction) = &induction {
+                    output
+                        .stdout
+                        .push_str(&induction_text(spec.as_ref().ok(), induction));
                 }
             }
             Err(error)
@@ -284,10 +482,15 @@ fn check(args: &[String]) -> Result<Output> {
                     .source_span()
                     .is_some_and(|span| !span.file.is_empty()) =>
             {
-                let _ = writeln!(output.stderr, "{}: {error}", error.kind.label());
+                let _ = writeln!(output.stderr, "{}: {}", error.kind.label(), error.report());
             }
             Err(error) => {
-                let _ = writeln!(output.stderr, "{path}: {}: {error}", error.kind.label());
+                let _ = writeln!(
+                    output.stderr,
+                    "{path}: {}: {}",
+                    error.kind.label(),
+                    error.report()
+                );
             }
         }
     }
@@ -305,6 +508,89 @@ fn check(args: &[String]) -> Result<Output> {
     Ok(output)
 }
 
+/// The most fixes `check --fix` applies to one specification.
+const MAX_FIXES: usize = 64;
+
+/// Apply the fix of each error that has exactly one, checking again after
+/// each, until the specification checks or an error has no single fix.
+fn apply_fixes(path: &str, options: Options, log: &mut String) -> Result<()> {
+    if path == "-" {
+        return Err(Error::usage("--fix needs files, not standard input"));
+    }
+    for _ in 0..MAX_FIXES {
+        let Err(error) = load_spec(path).and_then(|spec| verify_with(&spec, options)) else {
+            return Ok(());
+        };
+        let mut fixes = error.fixes();
+        let (Some(fix), None) = (fixes.next(), fixes.next()) else {
+            return Ok(());
+        };
+        let original = replace_span(fix)?;
+        let _ = writeln!(
+            log,
+            "fixed {}:{}:{}: {original} -> {}",
+            fix.span.file, fix.span.line, fix.span.column, fix.replacement
+        );
+    }
+    Ok(())
+}
+
+/// Write `fix` into its file and return the text it replaced.
+fn replace_span(fix: &crate::Fix) -> Result<String> {
+    let span = &fix.span;
+    let text = read(&span.file, MAX_SPEC_BYTES)?;
+    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let unusable = || {
+        Error::usage(format!(
+            "cannot apply the fix at {}:{}",
+            span.file, span.line
+        ))
+    };
+    let line = lines
+        .get_mut(span.line.wrapping_sub(1))
+        .ok_or_else(unusable)?;
+    let chars: Vec<char> = line.chars().collect();
+    let (start, end) = (span.column.wrapping_sub(1), span.end_column.wrapping_sub(1));
+    let original: String = chars.get(start..end).ok_or_else(unusable)?.iter().collect();
+    if original == fix.replacement {
+        return Err(unusable());
+    }
+    let fixed: String = chars[..start]
+        .iter()
+        .chain(fix.replacement.chars().collect::<Vec<_>>().iter())
+        .chain(&chars[end..])
+        .collect();
+    *line = &fixed;
+    std::fs::write(&span.file, lines.concat())
+        .map_err(|e| Error::usage(format!("cannot write {}: {e}", span.file)))?;
+    Ok(original)
+}
+
+fn explain(args: &[String]) -> Result<Output> {
+    let arguments = Arguments::parse(args, &[])?;
+    let Some(code) = arguments.positional.first() else {
+        let mut out = String::new();
+        for explanation in crate::explanations() {
+            let _ = writeln!(out, "{:<30}{}", explanation.code, explanation.summary);
+        }
+        return Ok(ok(out));
+    };
+    let explanation = crate::explanation(code).ok_or_else(|| {
+        Error::usage(format!("unknown code '{code}'; zin explain lists them")).suggest_closest(
+            code,
+            crate::explanations()
+                .iter()
+                .map(|explanation| explanation.code),
+        )
+    })?;
+    Ok(ok(format!(
+        "{}: {}\n{}",
+        explanation.code,
+        explanation.summary,
+        explanation.body()
+    )))
+}
+
 fn plan(args: &[String]) -> Result<Output> {
     let arguments = Arguments::parse(
         args,
@@ -315,6 +601,7 @@ fn plan(args: &[String]) -> Result<Output> {
             "step-budget",
             "pair-limit",
             "component",
+            "observe",
         ],
     )?;
     let mut options = PlanOptions::default();
@@ -346,21 +633,162 @@ fn plan(args: &[String]) -> Result<Output> {
         Some(name) => crate::verify_component(&spec, name)?,
         None => verify(&spec)?,
     };
-    let plan = Plan::build(&verification, &options)?;
+    let plan = match arguments.option("observe") {
+        Some(fields) => Plan::build_observing(&verification, &options, &field_list(fields))?,
+        None => Plan::build(&verification, &options)?,
+    };
+    let blind = plan
+        .identification
+        .as_ref()
+        .map_or(0, |identification| identification.blind_states);
+    let stderr = if blind > 0 {
+        format!(
+            "warning: {} cannot be told from another under this observation; run zin observe\n",
+            crate::counted(blind, "state", "states")
+        )
+    } else {
+        String::new()
+    };
     let mut text = plan.to_json(&verification).to_compact();
     text.push('\n');
     match arguments.option("out") {
         Some(path) => {
             std::fs::write(path, text)
                 .map_err(|error| Error::usage(format!("cannot write {path}: {error}")))?;
-            Ok(ok(format!(
-                "ok {}\nplan: {} -> {path}\n",
-                verification.summary(),
-                plan.summary()
-            )))
+            Ok(Output {
+                code: 0,
+                stdout: format!(
+                    "ok {}\nplan: {} -> {path}\n",
+                    verification.summary(),
+                    plan.summary()
+                ),
+                stderr,
+            })
         }
-        None => Ok(ok(text)),
+        None => Ok(Output {
+            code: 0,
+            stdout: text,
+            stderr,
+        }),
     }
+}
+
+/// The names in a comma-separated option value; an empty value names none.
+fn field_list(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn observe(args: &[String]) -> Result<Output> {
+    let arguments = Arguments::parse(args, &["fields", "component"])?;
+    let fields = field_list(arguments.option("fields").unwrap_or(""));
+    let spec = load_spec(arguments.one("specification file")?)?;
+    let verification = match arguments.option("component") {
+        Some(name) => crate::verify_component(&spec, name)?,
+        None => verify(&spec)?,
+    };
+    let adequacy = adequacy(&verification, &fields)?;
+    let mut stdout = String::new();
+    let _ = writeln!(stdout, "ok {}", verification.summary());
+    let observing = if adequacy.fields.is_empty() {
+        "no fields (accepted and rejected calls only)".to_string()
+    } else {
+        adequacy.fields.join(", ")
+    };
+    let _ = writeln!(
+        stdout,
+        "observing {observing}: {} show {}",
+        crate::counted(adequacy.states, "state", "states"),
+        crate::counted(
+            adequacy.observations,
+            "distinct observation",
+            "distinct observations"
+        )
+    );
+    if let Some(hardest) = &adequacy.hardest {
+        let _ = writeln!(
+            stdout,
+            "states that look alike are told apart by at most {}, for example",
+            crate::counted(adequacy.depth, "further call", "further calls")
+        );
+        let _ = writeln!(stdout, "  {}", crate::display_state(&hardest.first));
+        let _ = writeln!(stdout, "  {}", crate::display_state(&hardest.second));
+        let _ = writeln!(stdout, "  by: {}", hardest.calls.join(", "));
+    }
+    for group in &adequacy.blind {
+        let _ = writeln!(
+            stdout,
+            "BLIND {} that no sequence of calls tells apart, for example",
+            crate::counted(group.states, "state", "states")
+        );
+        for state in &group.examples {
+            let _ = writeln!(stdout, "  {}", crate::display_state(state));
+        }
+        let it = if group.differ.len() == 1 {
+            "it"
+        } else {
+            "them"
+        };
+        let _ = writeln!(
+            stdout,
+            "  they differ in {}: observe {it}, or the specification does not need {it}",
+            group.differ.join(", ")
+        );
+    }
+    if adequacy.blind_groups > adequacy.blind.len() {
+        let _ = writeln!(
+            stdout,
+            "... and {} more blind groups",
+            adequacy.blind_groups - adequacy.blind.len()
+        );
+    }
+    let flag = if adequacy.fields.is_empty() {
+        "--observe ''".to_string()
+    } else {
+        format!("--observe {}", adequacy.fields.join(","))
+    };
+    match Plan::build_observing(&verification, &PlanOptions::default(), &fields) {
+        Ok(plan) => {
+            if let Some(identification) = &plan.identification {
+                let steps: usize = plan
+                    .tests
+                    .iter()
+                    .filter(|test| test.kind == TestKind::Identify)
+                    .map(|test| test.steps.len())
+                    .sum();
+                let _ = writeln!(
+                    stdout,
+                    "default plan: {} of {} transitions could reach a look-alike state unnoticed; zin plan {flag} adds {} ({steps} steps)",
+                    identification.unconfirmed,
+                    identification.transitions,
+                    crate::counted(identification.tests, "test", "tests"),
+                );
+            }
+        }
+        Err(error) if error.kind == ErrorKind::Limit => {
+            let _ = writeln!(stdout, "note: zin plan {flag} is not feasible: {error}");
+        }
+        Err(error) => return Err(error),
+    }
+    if adequacy.adequate() {
+        let _ = writeln!(stdout, "every state can be told apart");
+    } else {
+        let _ = writeln!(
+            stdout,
+            "{} in {} cannot be told apart",
+            crate::counted(adequacy.blind_states, "state", "states"),
+            crate::counted(adequacy.blind_groups, "blind group", "blind groups")
+        );
+    }
+    Ok(Output {
+        code: u8::from(!adequacy.adequate()),
+        stdout,
+        stderr: String::new(),
+    })
 }
 
 fn ok(stdout: String) -> Output {
@@ -372,13 +800,14 @@ fn ok(stdout: String) -> Output {
 }
 
 fn trace(args: &[String]) -> Result<Output> {
-    let arguments = Arguments::parse(args, &[])?;
+    let arguments = Arguments::parse(args, &["symmetry"])?;
     let [spec, events] = arguments.positional.as_slice() else {
         return Err(Error::usage(
             "trace needs a specification file and an events file (or - for stdin)",
         ));
     };
-    let verification = load(spec)?;
+    // Replay steps the model directly, so it needs the same proof as check, not the full graph.
+    let verification = verify_with(&load_spec(spec)?, verify_options(&arguments)?)?;
     let report = if events == "-" {
         check_trace_reader(
             &verification.model,
@@ -502,6 +931,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
         "plan" => plan(rest),
         "trace" => trace(rest),
         "audit" => run_audit(rest),
+        "observe" => observe(rest),
         "init" => init(rest),
         "report" => {
             let arguments = Arguments::parse(rest, &[])?;
@@ -510,6 +940,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
             )?)))
         }
         "diagram" => diagram(rest),
+        "explain" => explain(rest),
         "--version" | "-V" | "version" => Ok(ok(format!("zin {}\n", env!("CARGO_PKG_VERSION")))),
         "--help" | "-h" | "help" => Ok(ok(format!("{USAGE}\n"))),
         other => Err(Error::usage(format!(
@@ -527,9 +958,9 @@ pub fn run(args: &[String]) -> Output {
             code: error.kind.exit_code(),
             stdout: String::new(),
             stderr: if error.kind == ErrorKind::Usage {
-                format!("{error}\n")
+                format!("{}\n", error.report())
             } else {
-                format!("{}: {error}\n", error.kind.label())
+                format!("{}: {}\n", error.kind.label(), error.report())
             },
         },
     }

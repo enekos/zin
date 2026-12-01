@@ -1,71 +1,97 @@
 # Changelog
 
-## 0.3.0 — 2026-11-22
+## 0.7.0 — 2026-11-30
 
-- Checker: model faults inside `some`/`every` over interchangeable values are
-  no longer hidden by symmetry reduction. An interval analysis over declared
-  domains turns reduction off only when such a quantifier can actually fault,
-  and a generated suite compares reduced and full exploration (#20). Check
-  JSON reports `calls`, `attempted_calls` and `relabelings`.
-- Planning: a hard total replay budget (`--step-budget`), depth-aware tours
-  with `--max-steps` as a soft target, and `--cover pairs` (adjacent calls,
-  chained into tours; `--pair-limit` samples them) (#17, #19). `Plan::build`
-  rejects symmetry-reduced graphs (#20).
-- Language: `include "relative/path.zin"` loads a specification from several
-  files. Inclusion is textual, each file is read once, and paths stay within
-  the entry file's directory. Rust: `parse_file` (#21).
-- Diagnostics carry the file, line and column the parser recorded for the
-  offending token, a stable `code` and, for conflicting declarations, a
-  `related` location: `zin check --format json` reports `code`, `span` and
-  `related`; Rust has `Error::code`, `source_span` and `related_span`.
-  Composition conflict messages no longer embed line numbers (#21).
-- `zin plan --component NAME` tests one block of a composition against a
-  controllable environment; Rust: `verify_component`. Plans gain `sources`
-  and `component`, and a plan's `fingerprint` covers every included file (#21).
-- Trace replay reads JSONL incrementally under a byte limit; audit survivors
-  show a shortest distinguishing call sequence; conformance failures verify
-  shorter reproductions and print a pasteable scenario (#16).
-- Runners: `docs/plan.schema.json` defines the plan, and the Python,
-  JavaScript, Go and JUnit runners pass one shared set of contract cases
-  (`bindings/fixtures/contract`): staleness over included files, option
-  compatibility, malformed calls, observation normalization and the exact
-  divergence report. They accept `max_steps`, `step_budget`, `pair_limit` and
-  `component` and compare only the options passed with a committed plan. Go
-  no longer drops the error from a shorter replay, and every runner rejects a
-  call whose arguments do not fit its action (#22).
-- Model coverage: `pytest --zin-coverage` and the `zin-verify/vitest` entry
-  with `zin-verify/vitest-reporter` report the model operations executed,
-  planned and eligible, failures and observed fields. `vitest` is an optional
-  peer dependency (#22).
-- JUnit 5 runner (`bindings/junit`, `io.github.enekos:zin-junit`): plan tests
-  become dynamic tests and `zin init junit` prints a skeleton that finds its
-  specification on the test classpath. Install it from a checkout; it is not
-  on Maven Central yet (#23).
-- Packaging: the crate, wheel and npm tarball are installed into clean
-  consumers in CI, and every npm entry point must load with only declared
-  dependencies.
-- Minimum supported Rust is now 1.88 (let chains). 0.2.0 declared 1.85 but did
-  not build on it.
-- Breaking for Rust callers:
-  - `Action::fair: bool` is now `Action::fairness: Fairness` (`Unfair`, `Weak`
-    or `Strong`).
-  - `PlanOptions`, `Plan`, `Cover` and `TestKind` are `#[non_exhaustive]`:
-    start from `PlanOptions::default()` or `PlanOptions::cover(..)` and assign
-    fields.
-  - AST nodes gain `span` fields, `Expr::Name` is a struct variant, and
-    `Error` has a private field.
+- Breaking: a revised grammar replaces the original one; there is no
+  compatibility mode, so 0.6 specifications need porting. The
+  [language reference](docs/language.md) has every form, and the shipped
+  examples and plans are migrated. The main changes:
+  - Declarations: `balance: 0..20 initially 0` on one line; records and
+    variants may put one member or case per line.
+  - Expressions read left to right: `orders[c].status`, `p in inside`,
+    `job matches running` (also on a plain `one of`), and methods
+    `size() first() last() rest() add(x) remove(x) union(x) difference(x)
+    append(x) remove_all(x)`. `has`, `with`, `without`, `X of Y`, `equals`
+    and `==`/`!=`/`=`/`!` are gone; the operators say what to write instead.
+  - Actions: `only when` replaces `requires`; `x goes from a to b` is a
+    guarded transition; fairness is
+    `assume each call eventually runs if it stays enabled` (or
+    `... if enabled infinitely often`).
+  - Properties: `can reach`, `from any state can reach` and `must reach`
+    are distinct; `whenever ... must reach ...` is a response.
+  - Scenarios: `expect refusal of call(...)` replaces `reject`.
+  - Composition: one `system` with a `component` per owner of state;
+    `share send(...) between A and B` declares a synchronized action and
+    each participant binds its parameters in `on send(...)`. Private actions
+    may reuse a name, whole-system plans qualify collisions and projected
+    plans keep local names.
+  - A field can no longer share a name with an enum case.
+- Bindings emit refusal steps as `expect refusal of ...` in pasteable
+  scenarios.
+- Fix: a map literal keyed by an interchangeable type could give its keys
+  different values (`load becomes {ann: 0, ben: 0, cid: 2}`), which singles
+  values out. Symmetry reduction then explored the wrong representatives:
+  `zin check` could pass a specification that `--symmetry off` rejects, or
+  print a counterexample that was not a real run. Such literals are now a
+  specification error, in `initially`, actions and properties alike.
+- Breaking: a field an adapter observes must be complete. An observed map
+  lists every key, a record every member, a variant its case and that case's
+  members, at every depth; to observe less, leave the whole field out. Before,
+  `observe()` returning `{}` for a map, record or variant matched any value, so
+  an implementation that reported nothing passed. A native set now matches
+  only with each member once (`zin.Set{"ann", "ann"}` no longer matches
+  `[ann, ben]`) and is a mismatch for a list field. The same rule applies in
+  every runner (Rust, Python, JavaScript, Go, JUnit) and in `zin trace`.
+- Fix: a map literal whose entries have different types
+  (`{ka: 1, kb: nothing}`, `{ka: idle, kb: run with {n: 2}}`) was laid out
+  with each entry in its own width, so values landed in the wrong keys:
+  assignments stored the wrong map, comparisons with it were wrong, and
+  `initially` rejected valid values. Each entry now takes the map's value
+  layout.
+- A counterexample found on symmetry representatives that does not replay as
+  a real run is no longer printed. The check is repeated on the full state
+  space, with a note.
 
-## 0.2.0 — 2026-11-18
+## 0.6.0 — 2026-11-26
 
-First published release. The crate is `zin-spec` (crates.io `zin` belongs to an
-unrelated project); the binary and the library are still `zin`.
-
-- Language: maps, quantifiers, `always`/`never`/`sometimes`, `eventually`,
-  `whenever … eventually`, `always possible`, `fair action`, `terminal when`.
-- Tools: `check`, `plan`, `trace`, `audit`, `init`, `report`, `diagram`.
-- Conformance: `zin plan` derives tests that take every transition and try
-  every refusal; bindings replay them in pytest/unittest, Jest (CommonJS and
-  ESM), Vitest, node:test, Mocha, `go test` and `cargo test`. A plan
-  fingerprint refuses a stale committed plan.
-- Packages: `zin-spec` (crates.io), `zin-verify` (PyPI, npm), the Go module,
-  and prebuilt binaries on GitHub releases. MIT license.
+- `zin check --inductive` asks whether the `always` and `never` properties
+  together are an inductive invariant: whether every call from any
+  well-typed state where they hold, reachable or not, leads to a state where
+  they hold again. When they are not, it shows the first counterexample to
+  induction (a state, a call and the property it breaks or the fault it
+  raises), which points at the `always` that is missing. The result is
+  informational: exit code 0 either way. `check/1` gains an `inductive`
+  object. Rust: `check_induction`, `Induction`.
+- Suggested fixes. An unknown name suggests the closest declared name of a
+  kind that fits where it stands, and the text output shows the corrected
+  line. This covers fields, maps, record members, parameters, enum values
+  (quoted or not), `true`/`false`/`nothing`, named types, map keys in
+  literals, and actions and parameters in scenarios. A missing `include`
+  suggests the closest `.zin` file next to it. `zin check --fix` applies
+  every suggestion that is the only one for its error. `check/1` errors gain
+  a `fixes` list; Rust has `Error::fixes`, `Fix` and `Error::report`.
+- `zin explain <code>` explains every diagnostic code with a failing
+  specification, its exact output and a fix; `zin explain` lists the codes.
+  The pages are `docs/errors/<code>.md`, and the test suite runs each
+  example. Text output of an error with a code finer than its kind ends with
+  `= see: zin explain <code>`. Rust: `explanation`, `explanations`.
+- `read or else default`: the read, or the default where reading it finds no
+  value: an optional that is nothing (`left of lease or else 0`), a case
+  without the member (`attempt of job or else 0`) or an empty list (`first of
+  queue or else ping`, `rest of queue or else []`). It binds more tightly than
+  arithmetic, the default is evaluated only when used, and only absence falls
+  back: overflow and division by zero still fault. A read that can never be
+  absent is an error. Symmetry reduction stays on for quantifiers whose reads
+  have defaults.
+- `zin check` notes each read that can find no value and that no earlier
+  condition guards (`lease is not nothing`, `job is running`, `queue is not
+  []`, `length of queue > 0`, ...), with the guard and the default to write.
+  `check/1` lists them under `unguarded_reads` with the code
+  `read.unguarded`; Rust: `Verification::unguarded`.
+- Rust API: `ast::Expr::OrElse`.
+- One plan format, `plan/1`, for every specification. It carries records,
+  nested maps, optional values, sets, lists and enumerations with members, and
+  always records `sources`, `component`, the planning options and their
+  `defaults`. Every runner accepts exactly `plan/1`, and the schema requires
+  every key `zin plan` writes. Earlier releases are not listed here; their
+  history lives in the git tags.

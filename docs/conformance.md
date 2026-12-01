@@ -43,13 +43,15 @@ as a rejection.
 | Python | raises `zin.Rejected` or a type listed in `rejects`, or returns `False` |
 | JavaScript | throws `Rejected` or an error for which `rejects(error)` is true, or returns `false` |
 | Go | returns an error wrapping `zin.ErrRejected` |
-| Rust | returns `Outcome::Rejected` (`Result` and `bool` convert) |
+| Rust | returns `Outcome::Rejected`; `bool` and `Result<_, Refused>` convert, other errors go through `Outcome::refused_if` |
 
 **What state can be seen?** `observe` is optional and may return any subset of
 the specification's fields; only the returned fields are compared. Maps are
 dictionaries / objects / Go maps keyed by the specification's key names, and
-may also be partial. Without `observe`, wrong state is still detected once it
+list every key: a field is either left out or reported in full. Without `observe`, wrong state is still detected once it
 changes which calls are accepted, only later and with a less direct message.
+How much later, and whether at all, is what [`zin observe`](#what-observe-can-tell-apart)
+answers.
 
 Mapping is the adapter's job. If the implementation stores cents and the
 specification counts whole units, or uses its own enum type, convert in
@@ -101,7 +103,7 @@ For CommonJS Jest projects, use `const { verify } = require("zin-verify")`
 and `path.join(__dirname, "account.zin")`. Call `verify` at file scope: each
 scenario and tour is collected as its own native Jest test, with a fresh
 adapter and awaited cleanup. ESM Jest projects need Jest's VM-module setup;
-see the [complete Jest setup and example](../bindings/js/README.md#jest).
+see the [complete Jest setup and example](https://github.com/enekos/zin/blob/main/bindings/js/README.md#jest).
 
 For a page in a browser, `zin-verify/playwright` registers the plan with
 Playwright Test and adds helpers for clicks and held requests; see
@@ -161,7 +163,10 @@ use zin::conform::{Adapter, Args, Outcome, assert_conforms};
 impl Adapter for Harness {
     fn call(&mut self, action: &str, args: &Args) -> Outcome {
         match action {
-            "close" => self.account.close().into(),
+            // Only a refusal is a rejection; any other error panics and fails the test.
+            "close" => Outcome::refused_if(self.account.close(), |error| {
+                matches!(error, AccountError::NotEmpty | AccountError::Closed)
+            }),
             other => panic!("unknown action {other}"),
         }
     }
@@ -174,7 +179,10 @@ fn conforms() {
 ```
 
 The Rust binding is the `zin` crate itself (a dev-dependency); the plan is
-derived in-process, so there is nothing to install or commit.
+derived in-process, so there is nothing to install or commit. A specification
+that uses `include` needs its files, not just its text: call
+`assert_conforms_file(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/spec.zin"), ...)`
+(or `check_file`), which is what `zin init rust` generates.
 
 ### JUnit 5
 
@@ -212,7 +220,7 @@ Each plan test is a dynamic test. Put `account.zin`, and a committed
 `account.plan.json` if you want one, in `src/test/resources`. Arguments arrive
 by parameter name as `Long`, `Boolean` or `String`. Return `false` for a
 refusal; any exception fails the test. `zin init junit account.zin` prints
-this skeleton. See [the binding's README](../bindings/junit/README.md).
+this skeleton. See [the binding's README](https://github.com/enekos/zin/blob/main/bindings/junit/README.md).
 
 ## Where the plan comes from
 
@@ -226,8 +234,10 @@ The Python, JavaScript, Go and JUnit bindings look, in order, for:
 
 A plan file is used only if it is fresh for the specification and every file
 it includes, and was derived with each planning option you passed (`cover`,
-`max_steps`, `step_budget`, `pair_limit`, `component`); options you leave out
-are not compared. All runners follow the same
+`max_steps`, `step_budget`, `pair_limit`, `component`). A sibling plan must
+also use zin's default for every option you leave out, so a committed plan
+with weaker coverage (say `--cover scenarios`) is never picked up silently;
+naming a plan explicitly is the opt-in to its options. All runners follow the same
 [contract](plan-format.md#what-a-binding-must-do) and run the same cases.
 
 So you choose per project:
@@ -271,7 +281,7 @@ every few calls. A tour ends early only when restarting is cheaper than
 walking on.
 
 `--step-budget` is a hard ceiling on every emitted step: authored scenarios,
-`sometimes` witnesses, routes between obligations and refusals (default and
+`can reach` witnesses, routes between obligations and refusals (default and
 maximum 2,000,000). A plan that cannot fit exits with a limit error instead
 of silently covering less. `scenarios` cover runs only authored scenarios, so
 it skips generated witnesses too.
@@ -279,6 +289,48 @@ it skips generated witnesses too.
 The number of steps is roughly `states × calls`. When that is too many for a
 slow implementation (a database, a browser), shrink the model's ranges for
 testing, use `states`, or run `transitions` nightly.
+
+## What observe can tell apart
+
+A runner sees whether each call is accepted and the fields `observe` returns.
+Two states with the same observation are told apart only by a later call that
+one accepts and the other rejects, or that leads them to different
+observations. `zin observe` computes this for a given set of fields:
+
+```console
+$ zin observe examples/editor.zin --fields draft,status
+ok Quantity editor: 36 states, 96 transitions, 5 properties, 4 scenarios
+observing draft, status: 36 states show 9 distinct observations
+states that look alike are told apart by at most 3 further calls, for example
+  draft=0, saved=0, sent=1, status=saving
+  draft=0, saved=0, sent=2, status=saving
+  by: increase, server_ok, reject save
+default plan: 53 of 96 transitions could reach a look-alike state unnoticed; zin plan --observe draft,status adds 48 tests (427 steps)
+every state can be told apart
+```
+
+Without `--fields` it answers for an adapter with no `observe` at all.
+
+- **Blind states.** When no sequence of calls separates two states, no test
+  can notice the implementation being in one instead of the other. The
+  command lists them with the fields they differ in and exits `1`: observe
+  one of those fields, or the specification carries state nothing depends on.
+- **Look-alike states.** The default plan takes every transition once, but
+  what follows it in the tour may not separate the state reached from one
+  that looks the same. An implementation whose `save` stores the wrong `sent`
+  then passes. `zin plan --observe draft,status` adds `identify` tests: the
+  shortest setup, the transition, then the shortest calls that every
+  look-alike state would answer differently. `--observe ''` plans for an
+  adapter without `observe`.
+
+The identify tests assume the adapter returns exactly the named fields.
+Commit the plan next to the specification (`--out`) to have every runner use
+it; a runner does not yet check that the adapter observes those fields. The
+guarantee is the one of state identification in finite-state testing: a
+single transition that lands in another *specified* state is caught. An
+implementation with states the specification does not have is outside it.
+The extra tests count against `--step-budget`; a model with too many
+look-alike states exits with a limit error that says to observe more fields.
 
 ## What it does and does not show
 
@@ -321,13 +373,13 @@ is the same recorder for code that runs in a browser.
 ## Auditing the specification
 
 Conformance is only as strong as the specification. `zin audit spec.zin`
-applies small changes (drop a `requires`, drop an assignment, flip a
+applies small changes (drop an `only when` guard, drop an assignment, flip a
 comparison, shift a constant) and re-checks each mutant:
 
 - **caught**: a property or scenario fails. Good.
 - **SURVIVED**: the reachable behavior changed and nothing noticed. The report
   shows a shortest distinguishing prefix, the call, and both outcomes. Add a
-  property or a scenario (a `reject` line is often enough), or delete the
+  property or a scenario (an `expect refusal of` line is often enough), or delete the
   redundant rule.
 - **same**: the reachable behavior is unchanged; the rule is implied by others.
 

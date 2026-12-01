@@ -27,6 +27,11 @@ import (
 // PlanFormat is the plan file format this package reads.
 const PlanFormat = "plan/1"
 
+// Set marks an observed value as a set: it matches the specification's set
+// in any order, each element exactly once. Observe a list as an ordinary
+// slice; a Set observed for a list field is a mismatch.
+type Set []any
+
 // listedSteps is how many of the latest steps a report lists before eliding
 // earlier ones.
 const listedSteps = 8
@@ -81,14 +86,16 @@ type Adapter interface {
 }
 
 // Observer is optionally implemented by an Adapter to expose any subset of
-// the specification's state fields. Integers, booleans, strings,
-// fmt.Stringers and maps of those are understood.
+// the specification's state fields. A field it returns must be complete: a
+// map with every key, a record with every member. Integers, booleans,
+// strings, fmt.Stringers, maps, slices, Sets and structs of those are
+// understood.
 type Observer interface {
 	Observe() map[string]any
 }
 
 // Plan is a derived test plan, as written by `zin plan`. docs/plan.schema.json
-// defines it; the pointer fields are absent from plans written before 0.3.
+// defines it.
 type Plan struct {
 	Format      string            `json:"zin"`
 	System      string            `json:"system"`
@@ -99,12 +106,74 @@ type Plan struct {
 	MaxSteps    *int              `json:"max_steps"`
 	StepBudget  *int              `json:"step_budget"`
 	PairLimit   *int              `json:"pair_limit"`
+	Defaults    *Defaults         `json:"defaults"`
+	Fields      []Field           `json:"fields"`
 	Actions     []Action          `json:"actions"`
 	States      []map[string]any  `json:"states"`
 	Parents     []*[2]int         `json:"parents"`
 	Calls       []Call            `json:"calls"`
 	Tests       []Test            `json:"tests"`
 	Summary     Summary           `json:"summary"`
+}
+
+// Defaults are the planning options zin plan uses when none are given.
+type Defaults struct {
+	Cover      string `json:"cover"`
+	MaxSteps   *int   `json:"max_steps"`
+	StepBudget *int   `json:"step_budget"`
+	PairLimit  *int   `json:"pair_limit"`
+}
+
+// Field is a state variable of the specification.
+type Field struct {
+	Name string `json:"name"`
+	Type Type   `json:"type"`
+}
+
+// Type is a state variable's type: integer, boolean, enum, map, record,
+// optional, set, list or variant.
+type Type struct {
+	Kind     string   `json:"kind"`
+	Min      *int     `json:"min"`
+	Max      *int     `json:"max"`
+	Values   []string `json:"values"`
+	Keys     []string `json:"keys"`
+	Value    *Type    `json:"value"`
+	Members  []Field  `json:"members"`
+	Capacity int      `json:"capacity"`
+	Element  *Type    `json:"element"`
+	Cases    []Case   `json:"cases"`
+}
+
+// Case is one case of a variant type.
+type Case struct {
+	Name    string  `json:"name"`
+	Members []Field `json:"members"`
+}
+
+// member is the type of a map value, record member or variant case's members
+// under key, or nil when unknown.
+func (t *Type) member(key string) *Type {
+	if t == nil {
+		return nil
+	}
+	switch t.Kind {
+	case "map":
+		return t.Value
+	case "record":
+		for index := range t.Members {
+			if t.Members[index].Name == key {
+				return &t.Members[index].Type
+			}
+		}
+	case "variant":
+		for _, item := range t.Cases {
+			if item.Name == key {
+				return &Type{Kind: "record", Members: item.Members}
+			}
+		}
+	}
+	return nil
 }
 
 // Action is one action of the specification.
@@ -289,12 +358,28 @@ func fresh(plan *Plan, spec string) bool {
 	return currentFingerprint(spec, plan.Sources) == plan.Fingerprint
 }
 
-func equalInt(recorded, requested *int) bool {
-	return requested == nil || (recorded != nil && *recorded == *requested)
+func sameInt(left, right *int) bool {
+	return (left == nil) == (right == nil) && (left == nil || *left == *right)
 }
 
-// compatible compares only the options passed; the component is identity.
-func compatible(plan *Plan, settings config) bool {
+// matchInt compares a passed option with the plan, or an option left out with
+// the plan's default unless the plan was named explicitly.
+func matchInt(recorded, requested, fallback *int, explicit bool) bool {
+	switch {
+	case requested != nil:
+		return recorded != nil && *recorded == *requested
+	case explicit:
+		return true
+	default:
+		return sameInt(recorded, fallback)
+	}
+}
+
+// compatible requires passed options to match; the component is identity. A
+// sibling picked automatically must also match the plan's recorded defaults for
+// every option left out, so weaker coverage is never chosen silently. An
+// explicit plan is the opt-in to whatever it was derived with.
+func compatible(plan *Plan, settings config, explicit bool) bool {
 	recorded, requested := "", ""
 	if plan.Component != nil {
 		recorded = *plan.Component
@@ -302,11 +387,25 @@ func compatible(plan *Plan, settings config) bool {
 	if settings.component != nil {
 		requested = *settings.component
 	}
-	return recorded == requested &&
-		(settings.cover == nil || *settings.cover == plan.Cover) &&
-		equalInt(plan.MaxSteps, settings.maxSteps) &&
-		equalInt(plan.StepBudget, settings.stepBudget) &&
-		equalInt(plan.PairLimit, settings.pairLimit)
+	if recorded != requested {
+		return false
+	}
+	defaults := plan.Defaults
+	if defaults == nil {
+		if !explicit && (settings.cover == nil || settings.maxSteps == nil ||
+			settings.stepBudget == nil || settings.pairLimit == nil) {
+			return false
+		}
+		defaults = &Defaults{}
+	}
+	cover := plan.Cover == defaults.Cover || explicit
+	if settings.cover != nil {
+		cover = *settings.cover == plan.Cover
+	}
+	return cover &&
+		matchInt(plan.MaxSteps, settings.maxSteps, defaults.MaxSteps, explicit) &&
+		matchInt(plan.StepBudget, settings.stepBudget, defaults.StepBudget, explicit) &&
+		matchInt(plan.PairLimit, settings.pairLimit, defaults.PairLimit, explicit)
 }
 
 func (c config) arguments(spec string) []string {
@@ -381,7 +480,7 @@ func LoadPlan(spec string, options ...Option) (*Plan, error) {
 		switch {
 		case !fresh(plan, spec):
 			reason = fmt.Sprintf("%s was derived from a different version of %s", cached, filepath.Base(spec))
-		case !compatible(plan, settings):
+		case !compatible(plan, settings, settings.plan != ""):
 			reason = fmt.Sprintf("%s was derived with different planning options", cached)
 		default:
 			return plan, nil
@@ -416,17 +515,43 @@ func LoadPlan(spec string, options ...Option) (*Plan, error) {
 	return parsePlan(output, resolved)
 }
 
-// plain converts a value into the plan's vocabulary: int64, bool, string, or
-// map[string]any of those.
+// planned converts a value decoded from the plan, whose numbers are integers
+// that encoding/json reads as float64, into the vocabulary of plain.
+func planned(value any) any {
+	switch typed := value.(type) {
+	case float64:
+		return int64(typed)
+	case []any:
+		out := make([]any, len(typed))
+		for index, item := range typed {
+			out[index] = planned(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for key, item := range typed {
+			out[key] = planned(item)
+		}
+		return out
+	}
+	return value
+}
+
+// plain converts a value into the plan's vocabulary: int64, bool, string,
+// nil, []any, Set, or map[string]any of those. A struct becomes a map of its
+// exported fields, named by a `zin` tag, else a `json` tag, else the field
+// name with its first letter in lower case. Only Go integer kinds become
+// int64; a float stays a float and matches no integer.
 func plain(value any) any {
 	switch typed := value.(type) {
 	case nil:
 		return nil
-	case float64:
-		if typed == float64(int64(typed)) {
-			return int64(typed)
+	case Set:
+		out := make(Set, len(typed))
+		for index, item := range typed {
+			out[index] = plain(item)
 		}
-		return typed
+		return out
 	case fmt.Stringer:
 		return typed.String()
 	}
@@ -446,11 +571,53 @@ func plain(value any) any {
 			out[fmt.Sprint(plain(key.Interface()))] = plain(reflected.MapIndex(key).Interface())
 		}
 		return out
+	case reflect.Slice, reflect.Array:
+		out := make([]any, reflected.Len())
+		for index := range out {
+			out[index] = plain(reflected.Index(index).Interface())
+		}
+		return out
+	case reflect.Pointer:
+		if reflected.IsNil() {
+			return nil
+		}
+		return plain(reflected.Elem().Interface())
+	case reflect.Struct:
+		out := map[string]any{}
+		for index := 0; index < reflected.NumField(); index++ {
+			field := reflected.Type().Field(index)
+			if !field.IsExported() {
+				continue
+			}
+			out[memberName(field)] = plain(reflected.Field(index).Interface())
+		}
+		return out
 	}
 	return value
 }
 
+func memberName(field reflect.StructField) string {
+	for _, tag := range []string{"zin", "json"} {
+		if name, _, _ := strings.Cut(field.Tag.Get(tag), ","); name != "" && name != "-" {
+			return name
+		}
+	}
+	return strings.ToLower(field.Name[:1]) + field.Name[1:]
+}
+
 func show(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return "nothing"
+	case Set:
+		return show([]any(typed))
+	case []any:
+		parts := make([]string, len(typed))
+		for index, item := range typed {
+			parts[index] = show(item)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	}
 	entries, ok := value.(map[string]any)
 	if !ok {
 		return fmt.Sprint(value)
@@ -467,18 +634,86 @@ func show(value any) string {
 	return "{" + strings.Join(parts, ", ") + "}"
 }
 
-func same(expected, observed any) bool {
-	wanted, ok := expected.(map[string]any)
-	if !ok {
-		return expected == observed
+// same compares a complete observed value with the expected one; kind is
+// the value's type from the plan's fields, or nil when unknown.
+func same(expected, observed any, kind *Type) bool {
+	if kind != nil && kind.Kind == "optional" {
+		kind = kind.Value
 	}
-	actual, ok := observed.(map[string]any)
-	if !ok {
+	switch wanted := expected.(type) {
+	case []any:
+		return sameItems(wanted, observed, kind)
+	case map[string]any:
+		actual, ok := observed.(map[string]any)
+		if !ok || len(actual) != len(wanted) {
+			return false
+		}
+		for key, want := range wanted {
+			item, found := actual[key]
+			if !found || !same(want, item, kind.member(key)) {
+				return false
+			}
+		}
+		return true
+	}
+	if observed != nil && !reflect.TypeOf(observed).Comparable() {
 		return false
 	}
-	for key, item := range actual {
-		want, known := wanted[key]
-		if !known || !same(want, item) {
+	return expected == observed
+}
+
+// sameItems compares a list in order, and a Set in any order with each
+// expected element matched exactly once. A Set never matches a list field.
+func sameItems(expected []any, observed any, kind *Type) bool {
+	var element *Type
+	if kind != nil && kind.Kind == "list" {
+		element = kind.Element
+	}
+	switch typed := observed.(type) {
+	case Set:
+		if kind != nil && kind.Kind == "list" {
+			return false
+		}
+		return sameSet(expected, typed, element)
+	case []any:
+		if len(typed) != len(expected) {
+			return false
+		}
+		for index, item := range typed {
+			if !same(expected[index], item, element) {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// sameSet pairs every observed element with its own expected element.
+func sameSet(expected []any, observed Set, element *Type) bool {
+	if len(observed) != len(expected) {
+		return false
+	}
+	owner := make([]int, len(expected))
+	for index := range owner {
+		owner[index] = -1
+	}
+	var assign func(item int, tried []bool) bool
+	assign = func(item int, tried []bool) bool {
+		for index, want := range expected {
+			if tried[index] || !same(want, observed[item], element) {
+				continue
+			}
+			tried[index] = true
+			if owner[index] < 0 || assign(owner[index], tried) {
+				owner[index] = item
+				return true
+			}
+		}
+		return false
+	}
+	for item := range observed {
+		if !assign(item, make([]bool, len(expected))) {
 			return false
 		}
 	}
@@ -488,6 +723,7 @@ func same(expected, observed any) bool {
 type runner struct {
 	plan   *Plan
 	params map[string][]string
+	types  map[string]*Type
 }
 
 func newRunner(plan *Plan) (*runner, error) {
@@ -502,7 +738,11 @@ func newRunner(plan *Plan) (*runner, error) {
 		}
 		params[action.Name] = names
 	}
-	return &runner{plan: plan, params: params}, nil
+	types := make(map[string]*Type, len(plan.Fields))
+	for index := range plan.Fields {
+		types[plan.Fields[index].Name] = &plan.Fields[index].Type
+	}
+	return &runner{plan: plan, params: params, types: types}, nil
 }
 
 func (r *runner) text(step [2]int) string {
@@ -545,8 +785,9 @@ func (r *runner) compare(adapter Adapter, state int, after string) string {
 			return fmt.Sprintf("Observe() returned %q, which is not a state field of the specification", field)
 		}
 		actual := plain(observed[field])
-		if !same(plain(wanted), actual) {
-			return fmt.Sprintf("%s, %s is %s, but the specification says %s", after, field, show(actual), show(plain(wanted)))
+		want := plain(planned(wanted))
+		if !same(want, actual, r.types[field]) {
+			return fmt.Sprintf("%s, %s is %s, but the specification says %s", after, field, show(actual), show(want))
 		}
 	}
 	return ""
@@ -564,7 +805,7 @@ func (r *runner) run(adapter Adapter, steps [][2]int) (int, string, error) {
 		names := r.params[call.Action]
 		args := make(Args, len(call.Args))
 		for position, value := range call.Args {
-			args[names[position]] = plain(value)
+			args[names[position]] = plain(planned(value))
 		}
 		err := adapter.Call(call.Action, args)
 		if err != nil && !errors.Is(err, ErrRejected) {
@@ -633,7 +874,11 @@ func (r *runner) check(test Test, factory func() Adapter) error {
 	taken := test.Steps[:failed]
 	lines := make([]string, 0, len(taken))
 	for _, step := range taken {
-		lines = append(lines, "  "+r.text(step))
+		prefix := "  "
+		if step[1] < 0 {
+			prefix = "  expect refusal of "
+		}
+		lines = append(lines, prefix+r.plan.Calls[step[0]].Text)
 	}
 	if len(lines) == 0 {
 		lines = append(lines, "  expect true")

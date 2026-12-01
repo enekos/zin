@@ -1,0 +1,62 @@
+system "Retried job"
+
+# A job is retried until it succeeds or runs out of attempts. The attempt
+# count belongs to the running state and the reason to the failed one, so
+# neither exists when it means nothing.
+
+type attempt is 1..3
+
+type Job is one of
+  queued
+  running(attempt: attempt)
+  succeeded
+  failed(reason: one of crashed, timed_out)
+
+state
+  job: Job initially queued
+  tries: 0..3 initially 0
+
+always
+  job matches running implies job.attempt is tries
+  job matches failed implies tries is 3
+never
+  job is failed(reason: timed_out) and tries < 3
+
+can reach
+  job is succeeded
+  job is failed(reason: crashed)
+  job is failed(reason: timed_out)
+  job is running(attempt: 3)
+
+must reach
+  job is succeeded or job matches failed
+
+action start
+  assume each call eventually runs if it stays enabled
+  only when job is queued
+  job becomes running(attempt: tries + 1)
+  tries becomes tries + 1
+
+action succeed
+  only when job matches running
+  job becomes succeeded
+
+action crash
+  only when job matches running
+  job becomes if job.attempt is 3 then failed(reason: crashed) else queued
+
+action time_out
+  only when job matches running and job.attempt is 3
+  job becomes failed(reason: timed_out)
+
+scenario "Third time lucky"
+  expect refusal of succeed
+  start
+  crash
+  start
+  expect job is running(attempt: 2)
+  crash
+  start
+  succeed
+  expect job is succeeded and tries is 3
+  expect refusal of start

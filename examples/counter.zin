@@ -3,47 +3,40 @@ system "Shared counter with a lock"
 # The fix for examples/broken/lost-update.zin: a worker must hold the lock
 # from its read to its write.
 
-types
-  worker is one of alice, bob
-  phase is one of idle, holding, done
+type worker is one of alice, bob
+type phase is one of idle, holding, done
 
 state
-  counter is an integer from 0 to 2
-  seen is a map from worker to an integer from 0 to 2
-  at is a map from worker to phase
-  locked is a boolean
-
-initially
-  counter is 0
-  seen of every worker is 0
-  at of every worker is idle
-  locked is false
+  counter: 0..2 initially 0
+  seen: map from worker to 0..2 initially map {each: 0}
+  at: map from worker to phase initially map {each: idle}
+  locked: boolean initially false
 
 always
-  counter is number of w in worker where at of w is done
-  locked is some w in worker satisfies at of w is holding
+  counter is count(w in worker where at[w] is done)
+  locked is some w in worker satisfies (at[w] is holding)
 
-eventually
+must reach
   counter is 2
 
-terminal when every w in worker satisfies at of w is done
+may stop only when every w in worker satisfies (at[w] is done)
 
-action read(w is a worker)
-  requires at of w is idle
-  requires not locked
+action read(w: worker)
+  only when at[w] is idle
+  only when not locked
   locked becomes true
-  seen of w becomes counter
-  at of w becomes holding
+  seen[w] becomes counter
+  at[w] becomes holding
 
-action write(w is a worker)
-  requires at of w is holding
-  counter becomes seen of w + 1
-  at of w becomes done
+action write(w: worker)
+  only when at[w] is holding
+  counter becomes seen[w] + 1
+  at[w] becomes done
   locked becomes false
 
 scenario "One after the other"
   read(alice)
-  reject read(bob)
+  expect refusal of read(bob)
   write(alice)
   read(bob)
   write(bob)

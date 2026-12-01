@@ -1,10 +1,12 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    Field, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Span, Spec, TargetKey,
+    Field, Method, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Span, Spec,
     TypeDecl, TypeExpr, UnaryOperator, Value, is_reserved_word,
 };
 use crate::{Error, Result};
 use std::collections::BTreeMap;
+
+mod network;
 
 const I64_MIN_MAGNITUDE: u64 = 9_223_372_036_854_775_808;
 const MAX_NESTING: usize = 64;
@@ -21,14 +23,16 @@ enum Token {
     RightParen,
     LeftBracket,
     RightBracket,
+    LeftBrace,
+    RightBrace,
+    Colon,
+    Dot,
+    Range,
     Comma,
     Plus,
     Minus,
     Star,
     Slash,
-    Equal,
-    EqualEqual,
-    NotEqual,
     Less,
     LessEqual,
     Greater,
@@ -53,9 +57,13 @@ impl Line {
             .checked_sub(self.content.as_ptr().addr())
             .and_then(|offset| self.content.get(..offset))
             .map_or(0, |before| before.chars().count());
+        let before = self.content.chars().take(offset).collect::<String>();
+        let breaks = before.bytes().filter(|b| *b == b'\n').count();
         At {
-            line: self.number,
-            column: self.column + offset,
+            line: self.number + breaks,
+            column: before
+                .rsplit_once('\n')
+                .map_or(self.column + offset, |(_, tail)| 1 + tail.chars().count()),
         }
     }
 }
@@ -80,10 +88,11 @@ impl At {
 #[derive(Debug, Clone, Copy)]
 enum Section {
     None,
-    Types,
+    Record(usize),
+    Cases(usize),
     State,
-    Initially,
     Properties(PropertyKind),
+    Response(usize),
     Action(usize),
     Scenario(usize),
 }
@@ -92,7 +101,6 @@ enum Section {
 struct Seen {
     system: bool,
     state: bool,
-    initially: bool,
 }
 
 pub(crate) fn fingerprint(source: &str) -> String {
@@ -120,49 +128,111 @@ pub fn parse(source: &str) -> Result<Spec> {
 /// As [`parse`], with errors in the coordinates of `source`.
 pub(crate) fn parse_unlocated(source: &str) -> Result<Spec> {
     let lines = logical_lines(source)?;
-    let mut components: Vec<Vec<Line>> = Vec::new();
-    for line in lines {
-        let starts_system = line.indent == 0 && after_keyword(&line.content, "system").is_some();
-        match components.last_mut() {
-            Some(component) if !starts_system => component.push(line),
-            _ => components.push(vec![line]),
-        }
+    if lines.iter().any(|line| {
+        line.indent == 0
+            && ["component", "share"]
+                .iter()
+                .any(|word| after_keyword(&line.content, word).is_some())
+    }) {
+        let mut spec = network::parse(lines)?;
+        spec.fingerprint = fingerprint(source);
+        return Ok(spec);
     }
-    let composed = components.len() > 1;
-    let mut specs = Vec::with_capacity(components.len());
-    for lines in components {
-        specs.push(parse_component(lines, composed)?);
-    }
-    let mut spec = if specs.len() == 1 {
-        specs.pop().unwrap_or_else(Spec::empty)
-    } else if specs.is_empty() {
-        parse_component(Vec::new(), false)?
-    } else {
-        crate::compose::compose(specs)?
-    };
+    let mut spec = body(lines, false, None, &mut BTreeMap::new())?;
     spec.fingerprint = fingerprint(source);
     Ok(spec)
 }
 
-/// One `system` block. In a composition a block may leave out state, to hold
-/// properties and scenarios about the whole.
-fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
+fn body(
+    lines: Vec<Line>,
+    composed: bool,
+    name: Option<String>,
+    handlers: &mut BTreeMap<usize, Action>,
+) -> Result<Spec> {
     let mut spec = Spec::empty();
     let mut section = Section::None;
     let mut seen = Seen::default();
 
+    if let Some(name) = name {
+        spec.name = name;
+        seen.system = true;
+    }
+    let mut last_field_indent = None;
+    let mut completed_response = false;
     for line in lines {
         if line.indent == 0 {
-            section = parse_top_level(&mut spec, &line, &mut seen)?;
+            if matches!(section, Section::Response(_)) && !completed_response {
+                return Err(Error::at(
+                    line.number,
+                    "whenever needs an indented must reach",
+                ));
+            }
+            completed_response = false;
+            last_field_indent = None;
+            if let Some(action) = handlers.remove(&line.number) {
+                section = Section::Action(spec.actions.len());
+                spec.actions.push(action);
+            } else {
+                section = parse_top_level(&mut spec, &line, &mut seen)?;
+            }
             continue;
+        }
+        if matches!(section, Section::State) {
+            if let Some(value) = after_keyword(&line.content, "initially") {
+                if last_field_indent.is_none_or(|indent| line.indent <= indent) {
+                    return Err(Error::at(
+                        line.number,
+                        "indent the initializer beneath its field",
+                    ));
+                }
+                let field = spec
+                    .state
+                    .last()
+                    .ok_or_else(|| Error::at(line.number, "missing field"))?;
+                spec.initially.push(initial_value(field, value, &line)?);
+                last_field_indent = None;
+                continue;
+            }
+            last_field_indent = Some(line.indent);
+        }
+        if matches!(section, Section::Response(_)) {
+            if completed_response {
+                return Err(Error::at(
+                    line.number,
+                    "whenever takes one must reach clause",
+                ));
+            }
+            completed_response = true;
         }
         parse_block_line(&mut spec, section, &line)?;
     }
 
+    if matches!(section, Section::Response(_)) && !completed_response {
+        return Err(Error::new("whenever needs an indented must reach"));
+    }
+    for declaration in &mut spec.types {
+        match &declaration.kind {
+            TypeExpr::Record(fields) if fields.is_empty() => {
+                return Err(Error::at(declaration.line, "a record needs fields"));
+            }
+            TypeExpr::Variant(cases) if cases.is_empty() => {
+                return Err(Error::at(
+                    declaration.line,
+                    "one of needs at least one case",
+                ));
+            }
+            TypeExpr::Variant(cases) if cases.iter().all(|(_, fields)| fields.is_empty()) => {
+                declaration.kind = TypeExpr::Enum {
+                    values: cases.iter().map(|(case, _)| case.clone()).collect(),
+                };
+            }
+            _ => {}
+        }
+    }
     if !seen.system {
         return Err(Error::new("a specification must start with system \"...\""));
     }
-    if composed && !seen.state && !seen.initially {
+    if composed && !seen.state {
         return Ok(spec);
     }
     let fail = |message: &str| match composed {
@@ -172,33 +242,46 @@ fn parse_component(lines: Vec<Line>, composed: bool) -> Result<Spec> {
     if !seen.state || spec.state.is_empty() {
         return Err(fail("declare at least one field in a state block"));
     }
-    if !seen.initially {
-        return Err(fail("declare an initially block"));
-    }
     Ok(spec)
 }
 
 fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()> {
     let content = line.content.as_str();
     match section {
-        Section::Types => {
-            let (interchangeable, content) = match after_keyword(content, "interchangeable") {
-                Some(rest) => (true, rest),
-                None => (false, content),
-            };
+        Section::Record(index) => {
             let field = parse_field(content, line.at(content))?;
-            spec.types.push(TypeDecl {
-                name: field.name,
-                kind: field.kind,
-                interchangeable,
-                line: field.line,
-                span: field.span,
-            });
+            if let TypeExpr::Record(fields) = &mut spec.types[index].kind {
+                if fields.iter().any(|member| member.name == field.name) {
+                    return Err(Error::at(
+                        line.number,
+                        format!("duplicate record member {}", field.name),
+                    ));
+                }
+                fields.push(field);
+            }
         }
-        Section::State => spec.state.push(parse_field(content, line.at(content))?),
-        Section::Initially => {
-            spec.initially
-                .push(parse_assignment(content, "is", line.at(content))?);
+        Section::Cases(index) => {
+            let declaration = &mut spec.types[index];
+            let mut tokens = Tokens::new(content, line.at(content))?;
+            let case = tokens.take_case(&declaration.name)?;
+            tokens.finish()?;
+            if let TypeExpr::Variant(cases) = &mut declaration.kind {
+                cases.push(case);
+            }
+        }
+        Section::State => {
+            let (declaration, initializer) = split_at_word(content, "initially")
+                .map_or((content, None), |(field, value)| (field, Some(value)));
+            let field = parse_field(declaration, line.at(declaration))?;
+            if let Some(value) = initializer {
+                spec.initially.push(initial_value(&field, value, line)?);
+            }
+            spec.state.push(field);
+        }
+        Section::Response(index) => {
+            let condition = after_keyword(content, "must reach")
+                .ok_or_else(|| Error::at(line.number, "expected must reach after whenever"))?;
+            spec.properties[index].condition = parse_condition(condition, line.at(condition))?;
         }
         Section::Properties(kind) => spec.properties.push(Property {
             kind,
@@ -211,17 +294,31 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
                 .actions
                 .get_mut(index)
                 .ok_or_else(|| Error::at(line.number, "missing action"))?;
-            if let Some(source) = after_keyword(content, "requires") {
+            if let Some(promise) = after_keyword(content, "assume") {
+                if action.fairness != Fairness::Unfair {
+                    return Err(Error::at(line.number, "duplicate fairness assumption"));
+                }
+                let promise: Vec<&str> = promise.split_whitespace().collect();
+                action.fairness = match promise.join(" ").as_str() {
+                    "each call eventually runs if it stays enabled" => Fairness::Weak,
+                    "each call eventually runs if enabled infinitely often" => Fairness::Strong,
+                    _ => {
+                        return Err(Error::at(
+                            line.number,
+                            "unknown fairness assumption: write 'assume each call eventually \
+                             runs if it stays enabled' or '... if enabled infinitely often'",
+                        ));
+                    }
+                };
+            } else if let Some(source) = after_keyword(content, "only when") {
                 if source.is_empty() {
-                    return Err(Error::at(line.number, "requires needs a condition"));
+                    return Err(Error::at(line.number, "only when needs a condition"));
                 }
                 action
                     .requires
                     .push(parse_condition(source, line.at(source))?);
             } else {
-                action
-                    .assignments
-                    .push(parse_assignment(content, "becomes", line.at(content))?);
+                parse_effect(action, content, line.at(content))?;
             }
         }
         Section::Scenario(index) => {
@@ -229,16 +326,13 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
                 .scenarios
                 .get_mut(index)
                 .ok_or_else(|| Error::at(line.number, "missing scenario"))?;
-            let step = if let Some(source) = after_keyword(content, "expect") {
+            let step = if let Some(source) = after_keyword(content, "expect refusal of") {
+                ScenarioStep::Reject(parse_call(source, line.at(source))?)
+            } else if let Some(source) = after_keyword(content, "expect") {
                 if source.is_empty() {
                     return Err(Error::at(line.number, "expect needs a condition"));
                 }
                 ScenarioStep::Expect(parse_condition(source, line.at(source))?)
-            } else if let Some(source) = after_keyword(content, "reject") {
-                if source.is_empty() {
-                    return Err(Error::at(line.number, "reject needs an action call"));
-                }
-                ScenarioStep::Reject(parse_call(source, line.at(source))?)
             } else {
                 ScenarioStep::Call(parse_call(content, line.at(content))?)
             };
@@ -252,6 +346,23 @@ fn parse_block_line(spec: &mut Spec, section: Section, line: &Line) -> Result<()
         }
     }
     Ok(())
+}
+
+fn initial_value(field: &Field, source: &str, line: &Line) -> Result<Assignment> {
+    let mut tokens = Tokens::new(source, line.at(source))?;
+    let value = parse_expression(&mut tokens)?;
+    tokens.finish()?;
+    Ok(Assignment {
+        place: Expr::Name {
+            name: field.name.clone(),
+            span: field.span,
+        },
+        value,
+        source: line.content.clone(),
+        line: line.number,
+        target: field.span,
+        params: None,
+    })
 }
 
 fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Section> {
@@ -276,58 +387,69 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
             "the first declaration must be system \"...\"",
         ));
     }
-    match content {
-        "types" => return Ok(Section::Types),
-        "state" => {
-            if seen.state {
-                return Err(Error::at(line.number, "state may only be declared once"));
-            }
-            seen.state = true;
-            return Ok(Section::State);
+    if let Some(rest) = after_keyword(content, "define") {
+        let (name, value) = split_at_word(rest, "as")
+            .ok_or_else(|| Error::at(line.number, "expected define <name> as <condition>"))?;
+        let mut names = Tokens::new(name, line.at(name))?;
+        let (name, span) = names.take_word()?;
+        names.finish()?;
+        if is_reserved_word(&name)
+            || spec
+                .definitions
+                .insert(name.clone(), parse_condition(value, line.at(value))?)
+                .is_some()
+        {
+            return Err(Error::at(
+                line.number,
+                format!("invalid or duplicate definition {name}"),
+            )
+            .spanned(span));
         }
-        "initially" => {
-            if seen.initially {
-                return Err(Error::at(
-                    line.number,
-                    "initially may only be declared once",
-                ));
+        return Ok(Section::None);
+    }
+    let interchangeable = after_keyword(content, "interchangeable type");
+    if let Some(rest) = interchangeable.or_else(|| after_keyword(content, "type")) {
+        let (name, body) = split_at_word(rest, "is")
+            .ok_or_else(|| Error::at(line.number, "expected 'type Name is ...'"))?;
+        let mut names = Tokens::new(name, line.at(name))?;
+        let (name, span) = names.take_word()?;
+        names.finish()?;
+        let index = spec.types.len();
+        let (kind, section) = match body {
+            "a record" => (TypeExpr::Record(Vec::new()), Section::Record(index)),
+            "one of" => (TypeExpr::Variant(Vec::new()), Section::Cases(index)),
+            _ => {
+                let mut tokens = Tokens::new(body, line.at(body))?;
+                let kind = tokens.take_type(&name, false)?;
+                tokens.finish()?;
+                (kind, Section::None)
             }
-            seen.initially = true;
-            return Ok(Section::Initially);
+        };
+        spec.types.push(TypeDecl {
+            name,
+            kind,
+            interchangeable: interchangeable.is_some(),
+            line: line.number,
+            span,
+        });
+        return Ok(section);
+    }
+    if content == "state" {
+        if seen.state {
+            return Err(Error::at(line.number, "state may only be declared once"));
         }
-        _ => {}
+        seen.state = true;
+        return Ok(Section::State);
     }
     if let Some(section) = parse_property_declaration(spec, line)? {
         return Ok(section);
     }
-    if let Some(rest) = after_keyword(content, "terminal") {
-        let source = after_keyword(rest, "when")
-            .filter(|source| !source.is_empty())
-            .ok_or_else(|| Error::at(line.number, "expected 'terminal when <condition>'"))?;
+    if let Some(source) = after_keyword(content, "may stop only when") {
         if spec.terminal.is_some() {
-            return Err(Error::at(line.number, "terminal may only be declared once"));
+            return Err(Error::at(line.number, "duplicate stopping condition"));
         }
         spec.terminal = Some(parse_condition(source, line.at(source))?);
         return Ok(Section::None);
-    }
-    let fairness = if let Some(rest) = after_keyword(content, "strongly") {
-        Some((Fairness::Strong, after_keyword(rest, "fair")))
-    } else {
-        after_keyword(content, "fair").map(|rest| (Fairness::Weak, Some(rest)))
-    };
-    if let Some((fairness, rest)) = fairness {
-        let rest = rest
-            .and_then(|rest| after_keyword(rest, "action"))
-            .ok_or_else(|| {
-                Error::at(
-                    line.number,
-                    format!("expected '{} action <name>'", fairness.keyword()),
-                )
-            })?;
-        let mut action = parse_action(rest, line.at(rest))?;
-        action.fairness = fairness;
-        spec.actions.push(action);
-        return Ok(Section::Action(spec.actions.len() - 1));
     }
     if let Some(rest) = after_keyword(content, "action") {
         spec.actions.push(parse_action(rest, line.at(rest))?);
@@ -368,33 +490,26 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
 fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Section>> {
     let content = line.content.as_str();
     if let Some(rest) = after_keyword(content, "whenever") {
-        let (premise, condition) = split_at_word(rest, "eventually")
-            .filter(|(premise, condition)| !premise.is_empty() && !condition.is_empty())
-            .ok_or_else(|| {
-                Error::at(
-                    line.number,
-                    "expected 'whenever <condition> eventually <condition>'",
-                )
-            })?;
+        let premise = parse_condition(rest, line.at(rest))?;
+        let index = spec.properties.len();
         spec.properties.push(Property {
             kind: PropertyKind::LeadsTo,
-            premise: Some(parse_condition(premise, line.at(premise))?),
-            condition: parse_condition(condition, line.at(condition))?,
+            premise: Some(premise.clone()),
+            condition: premise,
             line: line.number,
         });
-        return Ok(Some(Section::None));
+        return Ok(Some(Section::Response(index)));
     }
-    let (kind, source) = if let Some(rest) = after_keyword(content, "always") {
-        match after_keyword(rest, "possible") {
-            Some(rest) => (PropertyKind::AlwaysPossible, rest),
-            None => (PropertyKind::Always, rest),
-        }
+    let (kind, source) = if let Some(rest) = after_keyword(content, "from any state can reach") {
+        (PropertyKind::AlwaysPossible, rest)
+    } else if let Some(rest) = after_keyword(content, "can reach") {
+        (PropertyKind::Sometimes, rest)
+    } else if let Some(rest) = after_keyword(content, "must reach") {
+        (PropertyKind::Eventually, rest)
+    } else if let Some(rest) = after_keyword(content, "always") {
+        (PropertyKind::Always, rest)
     } else if let Some(rest) = after_keyword(content, "never") {
         (PropertyKind::Never, rest)
-    } else if let Some(rest) = after_keyword(content, "sometimes") {
-        (PropertyKind::Sometimes, rest)
-    } else if let Some(rest) = after_keyword(content, "eventually") {
-        (PropertyKind::Eventually, rest)
     } else {
         return Ok(None);
     };
@@ -411,7 +526,8 @@ fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Sec
 }
 
 fn logical_lines(source: &str) -> Result<Vec<Line>> {
-    let mut result = Vec::new();
+    let mut result: Vec<Line> = Vec::new();
+    let mut delimiters = 0_i32;
     for (index, raw) in source.lines().enumerate() {
         let number = index + 1;
         let mut indent = 0;
@@ -423,6 +539,28 @@ fn logical_lines(source: &str) -> Result<Vec<Line>> {
             }
         }
         let content = strip_comment(raw).trim();
+        let continuing = delimiters > 0;
+        let mut quoted = false;
+        let mut escaped = false;
+        for ch in content.chars() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match ch {
+                '\\' if quoted => escaped = true,
+                '"' => quoted = !quoted,
+                '(' | '[' | '{' if !quoted => delimiters += 1,
+                ')' | ']' | '}' if !quoted => delimiters -= 1,
+                _ => {}
+            }
+        }
+        delimiters = delimiters.max(0);
+        if continuing && let Some(line) = result.last_mut() {
+            line.content.push('\n');
+            line.content.push_str(strip_comment(raw).trim_end());
+            continue;
+        }
         if content.is_empty() {
             continue;
         }
@@ -528,36 +666,39 @@ fn parse_condition(source: &str, at: At) -> Result<Condition> {
         source: source.trim().to_string(),
         line: at.line,
         span: at.span(source),
+        params: None,
     })
 }
 
-fn parse_assignment(source: &str, keyword: &str, at: At) -> Result<Assignment> {
+fn parse_effect(action: &mut Action, source: &str, at: At) -> Result<()> {
     let mut tokens = Tokens::new(source, at)?;
-    let (field, target) = tokens.take_word()?;
-    let key = if tokens.eat(&Token::LeftBracket) {
-        let key = parse_expression(&mut tokens)?;
-        tokens.expect(&Token::RightBracket)?;
-        TargetKey::At(key)
-    } else if tokens.eat_word("of") {
-        if tokens.eat_word("every") {
-            TargetKey::Every(tokens.take_word()?.0)
-        } else {
-            TargetKey::At(parse_primary(&mut tokens)?)
-        }
+    let span = tokens.span(0);
+    let place = tokens.nested(parse_target)?;
+    if tokens.eat_word("goes") {
+        tokens.expect_word("from")?;
+        let old = parse_expression(&mut tokens)?;
+        tokens.expect_word("to")?;
+        action.requires.push(Condition {
+            expr: binary(BinaryOperator::Equal, place.clone(), old),
+            source: source.to_string(),
+            line: at.line,
+            span,
+            params: None,
+        });
     } else {
-        TargetKey::Whole
-    };
-    tokens.expect_word(keyword)?;
+        tokens.expect_word("becomes")?;
+    }
     let value = parse_expression(&mut tokens)?;
     tokens.finish()?;
-    Ok(Assignment {
-        field,
-        key,
+    action.assignments.push(Assignment {
+        place,
         value,
-        source: source.trim().to_string(),
+        source: source.to_string(),
         line: at.line,
-        target,
-    })
+        target: span,
+        params: None,
+    });
+    Ok(())
 }
 
 fn parse_field(source: &str, at: At) -> Result<Field> {
@@ -595,8 +736,35 @@ fn parse_action(source: &str, at: At) -> Result<Action> {
 
 fn parse_call(source: &str, at: At) -> Result<ActionCall> {
     let mut tokens = Tokens::new(source, at)?;
-    let (name, span) = tokens.take_name()?;
-    let arguments = if tokens.eat(&Token::LeftParen) {
+    let (mut name, span) = tokens.take_name()?;
+    if tokens.eat(&Token::Dot) {
+        let (local, _) = tokens.take_word()?;
+        name.push('.');
+        name.push_str(&local);
+    }
+    let arguments = if tokens.peek() == Some(&Token::LeftParen)
+        && tokens.values.get(tokens.index + 2) == Some(&Token::Colon)
+    {
+        tokens.expect(&Token::LeftParen)?;
+        let mut values = BTreeMap::new();
+        loop {
+            let (name, span) = tokens.take_word()?;
+            tokens.expect(&Token::Colon)?;
+            if values
+                .insert(name.clone(), tokens.take_literal()?)
+                .is_some()
+            {
+                return Err(
+                    Error::at(span.line, format!("duplicate argument {name}")).spanned(span)
+                );
+            }
+            if !tokens.eat(&Token::Comma) {
+                break;
+            }
+        }
+        tokens.expect(&Token::RightParen)?;
+        CallArguments::Named(values)
+    } else if tokens.eat(&Token::LeftParen) {
         let mut values = Vec::new();
         if !tokens.eat(&Token::RightParen) {
             loop {
@@ -609,24 +777,6 @@ fn parse_call(source: &str, at: At) -> Result<ActionCall> {
             }
         }
         CallArguments::Positional(values)
-    } else if tokens.eat_word("with") {
-        let mut values = BTreeMap::new();
-        loop {
-            let (parameter, parameter_span) = tokens.take_word()?;
-            tokens.expect(&Token::Equal)?;
-            let value = tokens.take_literal()?;
-            if values.insert(parameter.clone(), value).is_some() {
-                return Err(
-                    Error::at(at.line, format!("duplicate argument {parameter}"))
-                        .spanned(parameter_span),
-                );
-            }
-            if tokens.eat(&Token::Comma) || tokens.eat_word("and") {
-                continue;
-            }
-            break;
-        }
-        CallArguments::Named(values)
     } else {
         CallArguments::Positional(Vec::new())
     };
@@ -826,7 +976,7 @@ impl Tokens {
                 "{name} is reserved for expressions; choose another name"
             )));
         }
-        self.expect_word("is")?;
+        self.expect(&Token::Colon)?;
         let kind = self.take_type(&name, parameter_list)?;
         Ok(Field {
             name,
@@ -837,13 +987,18 @@ impl Tokens {
     }
 
     fn take_type(&mut self, name: &str, parameter_list: bool) -> Result<TypeExpr> {
-        if !self.eat_word("a") {
-            self.eat_word("an");
+        let kind = self.take_plain_type(name, parameter_list)?;
+        if self.peek_word(0) == Some("or") && self.peek_word(1) == Some("nothing") {
+            self.index += 2;
+            return Ok(TypeExpr::Optional(Box::new(kind)));
         }
-        if self.eat_word("integer") {
-            self.expect_word("from")?;
+        Ok(kind)
+    }
+
+    fn take_plain_type(&mut self, name: &str, parameter_list: bool) -> Result<TypeExpr> {
+        if matches!(self.peek(), Some(Token::Integer(_) | Token::Minus)) {
             let min = self.take_signed_integer()?;
-            self.expect_word("to")?;
+            self.expect(&Token::Range)?;
             let max = self.take_signed_integer()?;
             if min > max {
                 return Err(self.previous_error(format!("{name} has an empty range")));
@@ -855,28 +1010,49 @@ impl Tokens {
         }
         if self.eat_word("one") {
             self.expect_word("of")?;
-            let mut values = vec![self.take_name()?.0];
+            let mut cases = vec![self.take_case(name)?];
             loop {
-                if self.eat_word("or") {
-                    values.push(self.take_name()?.0);
-                    continue;
+                if self.peek_word(0) == Some("or") && self.peek_word(1) == Some("nothing") {
+                    break;
                 }
                 if parameter_list && self.parameter_boundary() {
                     break;
                 }
                 if self.eat(&Token::Comma) {
-                    values.push(self.take_name()?.0);
+                    cases.push(self.take_case(name)?);
                     continue;
                 }
                 break;
             }
-            return Ok(TypeExpr::Enum { values });
+            if cases.iter().all(|(_, members)| members.is_empty()) {
+                let values = cases.into_iter().map(|(value, _)| value).collect();
+                return Ok(TypeExpr::Enum { values });
+            }
+            return Ok(TypeExpr::Variant(cases));
+        }
+        if self.eat_word("list") {
+            self.expect_word("of")?;
+            self.expect_word("at")?;
+            self.expect_word("most")?;
+            let capacity = self.take_nonnegative_integer()?;
+            if capacity == 0 {
+                return Err(self.previous_error(format!("{name} must hold at least one item")));
+            }
+            let element = self.take_type(name, parameter_list)?;
+            return Ok(TypeExpr::List {
+                capacity,
+                element: Box::new(element),
+            });
+        }
+        if self.eat_word("set") {
+            self.expect_word("of")?;
+            return Ok(TypeExpr::Set(self.take_word()?.0));
+        }
+        if self.eat_word("record") {
+            return Ok(TypeExpr::Record(self.take_members(name)?));
         }
         if self.eat_word("map") {
             self.expect_word("from")?;
-            if !self.eat_word("a") {
-                self.eat_word("an");
-            }
             let (key, _) = self.take_word()?;
             self.expect_word("to")?;
             let value = self.take_type(name, parameter_list)?;
@@ -888,15 +1064,46 @@ impl Tokens {
         match self.next() {
             Some(Token::Word(word)) if !is_reserved_word(&word) => Ok(TypeExpr::Named(word)),
             _ => Err(self.previous_error(
-                "expected 'an integer from ... to ...', 'a boolean', 'one of ...', 'a map from ... to ...', or a declared type",
+                "expected a bounded range, boolean, enumeration, collection, record, or declared type",
             )),
         }
+    }
+
+    /// `(name: <type>, ...)`: the members of a record or an enumeration case.
+    fn take_members(&mut self, name: &str) -> Result<Vec<Field>> {
+        self.expect(&Token::LeftParen)?;
+        let mut members: Vec<Field> = Vec::new();
+        loop {
+            let member = self.nested(|tokens| tokens.take_field(true))?;
+            if members.iter().any(|other| other.name == member.name) {
+                return Err(Error::at(
+                    self.at.line,
+                    format!("{name} has two members named {}", member.name),
+                )
+                .spanned(member.span));
+            }
+            members.push(member);
+            if self.eat(&Token::Comma) {
+                continue;
+            }
+            self.expect(&Token::RightParen)?;
+            return Ok(members);
+        }
+    }
+
+    /// A case of a `one of` type, with `(members)` when it carries data.
+    fn take_case(&mut self, name: &str) -> Result<(String, Vec<Field>)> {
+        let (case, _) = self.take_name()?;
+        if self.peek() == Some(&Token::LeftParen) {
+            return Ok((case, self.take_members(name)?));
+        }
+        Ok((case, Vec::new()))
     }
 
     fn parameter_boundary(&self) -> bool {
         self.peek() == Some(&Token::Comma)
             && self.peek_word(1).is_some()
-            && self.peek_word(2) == Some("is")
+            && self.values.get(self.index + 2) == Some(&Token::Colon)
     }
 
     fn finish(&self) -> Result<()> {
@@ -939,14 +1146,16 @@ fn token_name(token: &Token) -> String {
         Token::RightParen => ")",
         Token::LeftBracket => "[",
         Token::RightBracket => "]",
+        Token::LeftBrace => "{",
+        Token::RightBrace => "}",
+        Token::Dot => ".",
+        Token::Range => "..",
+        Token::Colon => ":",
         Token::Comma => ",",
         Token::Plus => "+",
         Token::Minus => "-",
         Token::Star => "*",
         Token::Slash => "/",
-        Token::Equal => "=",
-        Token::EqualEqual => "==",
-        Token::NotEqual => "!=",
         Token::Less => "<",
         Token::LessEqual => "<=",
         Token::Greater => ">",
@@ -960,10 +1169,21 @@ fn lex(source: &str, at: At) -> Result<(Vec<Token>, Vec<Span>)> {
     let mut tokens = Vec::new();
     let mut spans = Vec::new();
     let mut index = 0;
-    let span = |start: usize, width: usize| Span {
-        line: at.line,
-        column: at.column + start,
-        end_column: at.column + start + width,
+    let mut starts = vec![0];
+    starts.extend(
+        characters
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| (*c == '\n').then_some(i + 1)),
+    );
+    let span = |start: usize, width: usize| {
+        let row = starts.partition_point(|offset| *offset <= start) - 1;
+        let column = start - starts[row] + if row == 0 { at.column } else { 1 };
+        Span {
+            line: at.line + row,
+            column,
+            end_column: column + width,
+        }
     };
     let fail = |start: usize, width: usize, message: String| {
         Error::at(at.line, message).spanned(span(start, width))
@@ -979,14 +1199,30 @@ fn lex(source: &str, at: At) -> Result<(Vec<Token>, Vec<Span>)> {
             ')' => (Token::RightParen, 1),
             '[' => (Token::LeftBracket, 1),
             ']' => (Token::RightBracket, 1),
+            '{' => (Token::LeftBrace, 1),
+            '}' => (Token::RightBrace, 1),
+            '.' if characters.get(index + 1) == Some(&'.') => (Token::Range, 2),
+            '.' => (Token::Dot, 1),
+            ':' => (Token::Colon, 1),
             ',' => (Token::Comma, 1),
             '+' => (Token::Plus, 1),
             '-' => (Token::Minus, 1),
             '*' => (Token::Star, 1),
             '/' => (Token::Slash, 1),
-            '=' if followed_by_equal => (Token::EqualEqual, 2),
-            '=' => (Token::Equal, 1),
-            '!' if followed_by_equal => (Token::NotEqual, 2),
+            '=' | '!' => {
+                let (width, word) = match (character, followed_by_equal) {
+                    ('!', true) => (2, "'is not' tests that two values differ"),
+                    ('!', false) => (1, "'not' negates a condition"),
+                    (_, true) => (2, "'is' tests that two values are equal"),
+                    (_, false) => (1, "'is' compares and 'becomes' assigns"),
+                };
+                let found: String = characters.iter().skip(index).take(width).collect();
+                return Err(fail(
+                    index,
+                    width,
+                    format!("'{found}' is not an operator: {word}"),
+                ));
+            }
             '<' if followed_by_equal => (Token::LessEqual, 2),
             '<' => (Token::Less, 1),
             '>' if followed_by_equal => (Token::GreaterEqual, 2),
@@ -1101,25 +1337,49 @@ fn parse_not(tokens: &mut Tokens) -> Result<Expr> {
 
 fn parse_comparison(tokens: &mut Tokens) -> Result<Expr> {
     let left = parse_additive(tokens)?;
-    let operator =
-        if tokens.eat(&Token::Equal) || tokens.eat(&Token::EqualEqual) || tokens.eat_word("equals")
-        {
-            Some(BinaryOperator::Equal)
-        } else if tokens.eat(&Token::NotEqual) {
-            Some(BinaryOperator::NotEqual)
-        } else if tokens.eat(&Token::LessEqual) {
-            Some(BinaryOperator::LessEqual)
-        } else if tokens.eat(&Token::GreaterEqual) {
-            Some(BinaryOperator::GreaterEqual)
-        } else if tokens.eat(&Token::Less) {
-            Some(BinaryOperator::Less)
-        } else if tokens.eat(&Token::Greater) {
-            Some(BinaryOperator::Greater)
-        } else if tokens.eat_word("is") {
-            Some(parse_english_comparison(tokens)?)
-        } else {
-            None
+    let negated = tokens.peek_word(0) == Some("not") && tokens.peek_word(1) == Some("in");
+    if negated {
+        tokens.index += 1;
+    }
+    if tokens.eat_word("in") {
+        let membership = Expr::In {
+            item: Box::new(left),
+            collection: Box::new(parse_additive(tokens)?),
         };
+        return Ok(if negated {
+            Expr::Unary {
+                operator: UnaryOperator::Not,
+                value: Box::new(membership),
+            }
+        } else {
+            membership
+        });
+    }
+    if tokens.eat_word("matches") {
+        let (case, span) = tokens.take_name()?;
+        return Ok(Expr::Matches {
+            value: Box::new(left),
+            case,
+            span,
+        });
+    }
+    let operator = if tokens.eat(&Token::LessEqual) {
+        Some(BinaryOperator::LessEqual)
+    } else if tokens.eat(&Token::GreaterEqual) {
+        Some(BinaryOperator::GreaterEqual)
+    } else if tokens.eat(&Token::Less) {
+        Some(BinaryOperator::Less)
+    } else if tokens.eat(&Token::Greater) {
+        Some(BinaryOperator::Greater)
+    } else if tokens.eat_word("is") {
+        Some(if tokens.eat_word("not") {
+            BinaryOperator::NotEqual
+        } else {
+            BinaryOperator::Equal
+        })
+    } else {
+        None
+    };
     if let Some(operator) = operator {
         Ok(binary(operator, left, parse_additive(tokens)?))
     } else {
@@ -1127,43 +1387,12 @@ fn parse_comparison(tokens: &mut Tokens) -> Result<Expr> {
     }
 }
 
-fn parse_english_comparison(tokens: &mut Tokens) -> Result<BinaryOperator> {
-    if tokens.eat_word("at") {
-        if tokens.eat_word("least") {
-            Ok(BinaryOperator::GreaterEqual)
-        } else if tokens.eat_word("most") {
-            Ok(BinaryOperator::LessEqual)
-        } else {
-            Err(tokens.error("expected 'least' or 'most' after 'is at'"))
-        }
-    } else if tokens.eat_word("less") {
-        tokens.expect_word("than")?;
-        Ok(BinaryOperator::Less)
-    } else if tokens.eat_word("greater") || tokens.eat_word("more") {
-        tokens.expect_word("than")?;
-        Ok(BinaryOperator::Greater)
-    } else if tokens.eat_word("not") {
-        if tokens.eat_word("equal") {
-            tokens.eat_word("to");
-        }
-        Ok(BinaryOperator::NotEqual)
-    } else if tokens.eat_word("different") {
-        tokens.expect_word("from")?;
-        Ok(BinaryOperator::NotEqual)
-    } else {
-        if tokens.eat_word("equal") {
-            tokens.eat_word("to");
-        }
-        Ok(BinaryOperator::Equal)
-    }
-}
-
 fn parse_additive(tokens: &mut Tokens) -> Result<Expr> {
     let mut expression = parse_multiplicative(tokens)?;
     loop {
-        let operator = if tokens.eat(&Token::Plus) || tokens.eat_word("plus") {
+        let operator = if tokens.eat(&Token::Plus) {
             BinaryOperator::Add
-        } else if tokens.eat(&Token::Minus) || tokens.eat_word("minus") {
+        } else if tokens.eat(&Token::Minus) {
             BinaryOperator::Subtract
         } else {
             break;
@@ -1176,12 +1405,9 @@ fn parse_additive(tokens: &mut Tokens) -> Result<Expr> {
 fn parse_multiplicative(tokens: &mut Tokens) -> Result<Expr> {
     let mut expression = parse_unary(tokens)?;
     loop {
-        let operator = if tokens.eat(&Token::Star) || tokens.eat_word("times") {
+        let operator = if tokens.eat(&Token::Star) {
             BinaryOperator::Multiply
         } else if tokens.eat(&Token::Slash) {
-            BinaryOperator::Divide
-        } else if tokens.eat_word("divided") {
-            tokens.expect_word("by")?;
             BinaryOperator::Divide
         } else {
             break;
@@ -1189,6 +1415,13 @@ fn parse_multiplicative(tokens: &mut Tokens) -> Result<Expr> {
         expression = binary(operator, expression, parse_unary(tokens)?);
     }
     Ok(expression)
+}
+
+fn arithmetic(token: &Token) -> bool {
+    matches!(
+        token,
+        Token::Plus | Token::Minus | Token::Star | Token::Slash
+    )
 }
 
 fn parse_unary(tokens: &mut Tokens) -> Result<Expr> {
@@ -1202,27 +1435,62 @@ fn parse_unary(tokens: &mut Tokens) -> Result<Expr> {
             value: Box::new(tokens.nested(parse_unary)?),
         })
     } else {
-        parse_primary(tokens)
+        let arithmetic_before = tokens
+            .index
+            .checked_sub(1)
+            .and_then(|i| tokens.values.get(i))
+            .is_some_and(arithmetic);
+        let value = parse_primary(tokens)?;
+        if tokens.peek_word(0) == Some("or") && tokens.peek_word(1) == Some("else") {
+            tokens.index += 2;
+            let default = tokens.nested(parse_unary)?;
+            if arithmetic_before || tokens.peek().is_some_and(arithmetic) {
+                return Err(tokens.error("parenthesize the fallback or its arithmetic operand"));
+            }
+            Ok(Expr::OrElse {
+                value: Box::new(value),
+                default: Box::new(default),
+            })
+        } else {
+            Ok(value)
+        }
     }
 }
 
 fn parse_primary(tokens: &mut Tokens) -> Result<Expr> {
-    if tokens.peek_word(0) == Some("number")
-        && tokens.peek_word(1) == Some("of")
-        && tokens.peek_word(2).is_some()
-        && tokens.peek_word(3) == Some("in")
+    let base = parse_atom(tokens)?;
+    parse_subscripts(tokens, base)
+}
+
+fn parse_atom(tokens: &mut Tokens) -> Result<Expr> {
+    if tokens.peek_word(0) == Some("count")
+        && tokens.values.get(tokens.index + 1) == Some(&Token::LeftParen)
     {
         tokens.index += 2;
-        return parse_quantified(tokens, Quantifier::Count, "where");
+        let expr = parse_quantified(tokens, Quantifier::Count, "where")?;
+        tokens.expect(&Token::RightParen)?;
+        return Ok(expr);
     }
     match tokens.next() {
         Some(Token::Integer(value)) => Ok(Expr::Literal(Value::Integer(
             tokens.convert_integer(value, false)?,
         ))),
-        Some(Token::Text(value)) => Ok(Expr::Literal(Value::Symbol(value))),
+        Some(Token::Text(value)) => {
+            if tokens.peek() == Some(&Token::LeftParen) {
+                let span = tokens.previous_span();
+                parse_name(tokens, value, span)
+            } else {
+                Ok(Expr::Literal(Value::Symbol(value)))
+            }
+        }
         Some(Token::Word(word)) => match word.as_str() {
             "true" => Ok(Expr::Literal(Value::Boolean(true))),
             "false" => Ok(Expr::Literal(Value::Boolean(false))),
+            "nothing" => Ok(Expr::Literal(Value::Nothing)),
+            "map" if tokens.eat(&Token::LeftBrace) => parse_map(tokens),
+            "set" if tokens.eat(&Token::LeftBrace) => {
+                Ok(Expr::Set(parse_items(tokens, &Token::RightBrace)?))
+            }
             "if" => {
                 let condition = parse_expression(tokens)?;
                 tokens.expect_word("then")?;
@@ -1248,27 +1516,178 @@ fn parse_primary(tokens: &mut Tokens) -> Result<Expr> {
         Some(Token::LeftParen) => {
             let expression = parse_expression(tokens)?;
             tokens.expect(&Token::RightParen)?;
-            Ok(expression)
+            parse_subscripts(tokens, expression)
         }
+        Some(Token::LeftBrace) => parse_record(tokens),
+        Some(Token::LeftBracket) => Ok(Expr::List(parse_items(tokens, &Token::RightBracket)?)),
         _ => Err(tokens.previous_error("expected a value, name, or parenthesized expression")),
     }
 }
 
-fn parse_name(tokens: &mut Tokens, name: String, span: Span) -> Result<Expr> {
-    if tokens.eat(&Token::LeftBracket) {
-        let key = parse_expression(tokens)?;
-        tokens.expect(&Token::RightBracket)?;
-        return Ok(Expr::Index {
-            map: name,
-            key: Box::new(key),
-            span,
-        });
+/// The left side of an assignment: a field, or a path into one through
+/// `[key]`, `[each]` and `.member`.
+fn parse_target(tokens: &mut Tokens) -> Result<Expr> {
+    let (name, span) = tokens.take_word()?;
+    let place = Expr::Name { name, span };
+    parse_subscripts(tokens, place)
+}
+
+fn parse_items(tokens: &mut Tokens, end: &Token) -> Result<Vec<Expr>> {
+    let mut items = Vec::new();
+    if !tokens.eat(end) {
+        loop {
+            items.push(parse_expression(tokens)?);
+            if !tokens.eat(&Token::Comma) {
+                break;
+            }
+        }
+        tokens.expect(end)?;
     }
-    if tokens.eat_word("of") {
-        let key = tokens.nested(parse_primary)?;
-        return Ok(Expr::Index {
-            map: name,
-            key: Box::new(key),
+    Ok(items)
+}
+
+fn parse_map(tokens: &mut Tokens) -> Result<Expr> {
+    let mut entries = Vec::new();
+    let mut default = None;
+    loop {
+        if tokens.eat_word("each") {
+            tokens.expect(&Token::Colon)?;
+            if default
+                .replace(Box::new(parse_expression(tokens)?))
+                .is_some()
+            {
+                return Err(tokens.previous_error("duplicate map default"));
+            }
+        } else {
+            let key = tokens.take_literal()?.to_string();
+            if entries.iter().any(|(name, _)| name == &key) {
+                return Err(tokens.previous_error(format!("duplicate map key {key}")));
+            }
+            tokens.expect(&Token::Colon)?;
+            entries.push((key, parse_expression(tokens)?));
+        }
+        if !tokens.eat(&Token::Comma) {
+            break;
+        }
+    }
+    tokens.expect(&Token::RightBrace)?;
+    Ok(Expr::Map { entries, default })
+}
+
+fn parse_subscripts(tokens: &mut Tokens, mut base: Expr) -> Result<Expr> {
+    let mut depth = 0;
+    loop {
+        if tokens.eat(&Token::LeftBracket) {
+            let key = if tokens.eat_word("each") {
+                Expr::Each
+            } else {
+                parse_expression(tokens)?
+            };
+            tokens.expect(&Token::RightBracket)?;
+            base = Expr::Subscript {
+                base: Box::new(base),
+                key: Box::new(key),
+            };
+        } else if tokens.eat(&Token::Dot) {
+            let (name, span) = tokens.take_word()?;
+            base = if tokens.eat(&Token::LeftParen) {
+                parse_method(tokens, base, &name, span)?
+            } else {
+                Expr::Member {
+                    base: Box::new(base),
+                    name,
+                    span,
+                }
+            };
+        } else {
+            break;
+        }
+        depth += 1;
+        if depth > MAX_NESTING {
+            return Err(tokens.error("path is too deeply nested"));
+        }
+    }
+    Ok(base)
+}
+
+/// The rest of `base.name(`, after the opening parenthesis.
+fn parse_method(tokens: &mut Tokens, base: Expr, name: &str, span: Span) -> Result<Expr> {
+    let Some(method) = Method::named(name) else {
+        let known: Vec<String> = Method::ALL.into_iter().map(Method::usage).collect();
+        return Err(Error::at(
+            span.line,
+            format!(
+                "unknown method {name}; the methods are {}",
+                known.join(", ")
+            ),
+        )
+        .spanned(span)
+        .suggest_closest(name, Method::ALL.into_iter().map(Method::name)));
+    };
+    let argument = if tokens.eat(&Token::RightParen) {
+        None
+    } else {
+        let argument = parse_expression(tokens)?;
+        tokens.expect(&Token::RightParen)?;
+        Some(Box::new(argument))
+    };
+    if argument.is_some() != method.takes_argument() {
+        let expected = if method.takes_argument() {
+            "one argument"
+        } else {
+            "no argument"
+        };
+        return Err(Error::at(
+            span.line,
+            format!("{name} takes {expected}: write {}", method.usage()),
+        )
+        .spanned(span));
+    }
+    Ok(Expr::Call {
+        base: Box::new(base),
+        method,
+        argument,
+        span,
+    })
+}
+
+fn parse_record(tokens: &mut Tokens) -> Result<Expr> {
+    let mut members: Vec<(String, Expr)> = Vec::new();
+    loop {
+        let (member, span) = tokens.take_word()?;
+        if members.iter().any(|(other, _)| *other == member) {
+            return Err(
+                Error::at(tokens.at.line, format!("{member} is given twice")).spanned(span),
+            );
+        }
+        tokens.expect(&Token::Colon)?;
+        members.push((member, parse_expression(tokens)?));
+        if tokens.eat(&Token::Comma) {
+            continue;
+        }
+        tokens.expect(&Token::RightBrace)?;
+        return Ok(Expr::Record(members));
+    }
+}
+
+fn parse_name(tokens: &mut Tokens, name: String, span: Span) -> Result<Expr> {
+    if tokens.eat(&Token::LeftParen) {
+        let mut members = Vec::new();
+        loop {
+            let (member, _) = tokens.take_word()?;
+            if members.iter().any(|(name, _)| name == &member) {
+                return Err(tokens.previous_error("duplicate payload member"));
+            }
+            tokens.expect(&Token::Colon)?;
+            members.push((member, parse_expression(tokens)?));
+            if !tokens.eat(&Token::Comma) {
+                break;
+            }
+        }
+        tokens.expect(&Token::RightParen)?;
+        return Ok(Expr::Case {
+            name,
+            members,
             span,
         });
     }
@@ -1285,7 +1704,14 @@ fn parse_quantified(tokens: &mut Tokens, quantifier: Quantifier, link: &str) -> 
     tokens.expect_word("in")?;
     let (domain, _) = tokens.take_word()?;
     tokens.expect_word(link)?;
-    let body = parse_expression(tokens)?;
+    let body = if link == "satisfies" {
+        tokens.expect(&Token::LeftParen)?;
+        let body = parse_expression(tokens)?;
+        tokens.expect(&Token::RightParen)?;
+        body
+    } else {
+        parse_expression(tokens)?
+    };
     Ok(Expr::Quantified {
         quantifier,
         variable,

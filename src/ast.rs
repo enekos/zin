@@ -1,12 +1,13 @@
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
 pub const DEFAULT_STATE_LIMIT: usize = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Spec {
     pub name: String,
-    /// The `system` blocks a composition was made from; empty for one system.
+    /// The named components a system was built from; empty for one system.
     pub components: Vec<String>,
     pub state_limit: usize,
     pub fingerprint: String,
@@ -14,6 +15,9 @@ pub struct Spec {
     pub sources: BTreeMap<String, String>,
     pub(crate) source_map: Option<std::sync::Arc<crate::source::SourceMap>>,
     pub(crate) component_specs: std::sync::Arc<[Spec]>,
+    /// Whole-system call names mapped to this projection’s local actions.
+    pub(crate) local_actions: BTreeMap<String, String>,
+    pub definitions: BTreeMap<String, Condition>,
     pub types: Vec<TypeDecl>,
     pub state: Vec<Field>,
     pub initially: Vec<Assignment>,
@@ -34,6 +38,8 @@ impl Spec {
             sources: BTreeMap::new(),
             source_map: None,
             component_specs: std::sync::Arc::new([]),
+            local_actions: BTreeMap::new(),
+            definitions: BTreeMap::new(),
             types: Vec::new(),
             state: Vec::new(),
             initially: Vec::new(),
@@ -98,21 +104,75 @@ pub struct Field {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TypeExpr {
-    Integer { min: i64, max: i64 },
-    Enum { values: Vec<String> },
+    Integer {
+        min: i64,
+        max: i64,
+    },
+    Enum {
+        values: Vec<String>,
+    },
     Boolean,
     Named(String),
-    Map { key: String, value: Box<TypeExpr> },
+    Map {
+        key: String,
+        value: Box<TypeExpr>,
+    },
+    /// `record(name: <type>, ...)`: named members, in order.
+    Record(Vec<Field>),
+    /// `<type> or nothing`: a value of the type, or no value.
+    Optional(Box<TypeExpr>),
+    /// `set of <type>`: any selection of the named finite type's values.
+    Set(String),
+    /// `list of at most <capacity> <type>`: values in order, up to a bound.
+    List {
+        capacity: usize,
+        element: Box<TypeExpr>,
+    },
+    /// `one of idle, running(attempts: <type>), ...`: an enumeration
+    /// whose values may carry members. Each case has its members, possibly none.
+    Variant(Vec<(String, Vec<Field>)>),
 }
 
 impl fmt::Display for TypeExpr {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Integer { min, max } => write!(formatter, "an integer from {min} to {max}"),
+            Self::Integer { min, max } => write!(formatter, "{min}..{max}"),
             Self::Enum { values } => write!(formatter, "one of {}", values.join(", ")),
-            Self::Boolean => formatter.write_str("a boolean"),
+            Self::Boolean => formatter.write_str("boolean"),
             Self::Named(name) => formatter.write_str(name),
-            Self::Map { key, value } => write!(formatter, "a map from {key} to {value}"),
+            Self::Map { key, value } => write!(formatter, "map from {key} to {value}"),
+            Self::Record(members) => {
+                let members = members
+                    .iter()
+                    .map(|member| format!("{}: {}", member.name, member.kind))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(formatter, "record({members})")
+            }
+            Self::Optional(value) => write!(formatter, "{value} or nothing"),
+            Self::Set(element) => write!(formatter, "set of {element}"),
+            Self::List { capacity, element } => {
+                write!(formatter, "list of at most {capacity} {element}")
+            }
+            Self::Variant(cases) => {
+                let cases = cases
+                    .iter()
+                    .map(|(name, members)| {
+                        if members.is_empty() {
+                            name.clone()
+                        } else {
+                            let members = members
+                                .iter()
+                                .map(|member| format!("{}: {}", member.name, member.kind))
+                                .collect::<Vec<_>>()
+                                .join(", ");
+                            format!("{name}({members})")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                write!(formatter, "one of {cases}")
+            }
         }
     }
 }
@@ -124,6 +184,10 @@ pub struct Condition {
     pub line: usize,
     /// The condition's text.
     pub span: Span,
+    /// The action parameters this clause may read. `None` means all of them.
+    /// A shared action carries each component's clauses with that component's
+    /// own parameters, so another component's parameter never shadows a name.
+    pub params: Option<Arc<[String]>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -142,10 +206,10 @@ impl PropertyKind {
         match self {
             Self::Always => "always",
             Self::Never => "never",
-            Self::Sometimes => "sometimes",
-            Self::Eventually => "eventually",
+            Self::Sometimes => "can reach",
+            Self::Eventually => "must reach",
             Self::LeadsTo => "whenever",
-            Self::AlwaysPossible => "always possible",
+            Self::AlwaysPossible => "from any state can reach",
         }
     }
 }
@@ -163,7 +227,7 @@ impl Property {
     pub fn display(&self) -> String {
         match &self.premise {
             Some(premise) => format!(
-                "whenever {} eventually {}",
+                "whenever {} must reach {}",
                 premise.source, self.condition.source
             ),
             None => format!("{} {}", self.kind.keyword(), self.condition.source),
@@ -172,21 +236,18 @@ impl Property {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum TargetKey {
-    Whole,
-    At(Expr),
-    Every(String),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Assignment {
-    pub field: String,
-    pub key: TargetKey,
+    /// What is assigned: a state field, or a path into one built from map
+    /// keys (`m[a][b]`), members (`order.status`) and `[each]`
+    /// ([`Expr::Each`] as a key).
+    pub place: Expr,
     pub value: Expr,
     pub source: String,
     pub line: usize,
-    /// The assigned field's name.
+    /// The first name of the assigned path.
     pub target: Span,
+    /// The action parameters this clause may read. `None` means all of them.
+    pub params: Option<Arc<[String]>>,
 }
 
 /// What the environment promises about an action's calls.
@@ -195,21 +256,11 @@ pub enum Fairness {
     /// No promise: a call may be ignored forever.
     #[default]
     Unfair,
-    /// `fair`: a call that stays enabled is eventually taken.
+    /// `if it stays enabled`: a call that stays enabled is eventually taken.
     Weak,
-    /// `strongly fair`: a call that is enabled again and again is eventually taken.
+    /// `if enabled infinitely often`: a call that is enabled again and again
+    /// is eventually taken.
     Strong,
-}
-
-impl Fairness {
-    #[must_use]
-    pub fn keyword(self) -> &'static str {
-        match self {
-            Self::Unfair => "",
-            Self::Weak => "fair",
-            Self::Strong => "strongly fair",
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -272,6 +323,16 @@ pub enum Value {
     Symbol(String),
     Boolean(bool),
     Map(BTreeMap<String, Value>),
+    /// The value of an optional that holds none.
+    Nothing,
+    /// The items of a list in order, or the members of a set in the order
+    /// their type declares them.
+    List(Vec<Value>),
+    /// A value of an enumeration case that carries members.
+    Tagged {
+        tag: String,
+        members: BTreeMap<String, Value>,
+    },
 }
 
 impl Value {
@@ -296,7 +357,23 @@ impl Value {
                     .join(", ");
                 format!("{{{entries}}}")
             }
-            Self::Integer(_) | Self::Boolean(_) => self.to_string(),
+            Self::List(items) => format!(
+                "[{}]",
+                items
+                    .iter()
+                    .map(Value::source)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::Tagged { tag, members } => {
+                let values = members
+                    .iter()
+                    .map(|(k, v)| format!("{k}: {}", v.source()))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}({values})", Self::Symbol(tag.clone()).source())
+            }
+            Self::Integer(_) | Self::Boolean(_) | Self::Nothing => self.to_string(),
         }
     }
 }
@@ -323,21 +400,17 @@ pub fn is_reserved_word(name: &str) -> bool {
             | "or"
             | "implies"
             | "is"
-            | "equals"
-            | "plus"
-            | "minus"
-            | "times"
-            | "divided"
-            | "of"
             | "in"
+            | "matches"
             | "if"
             | "then"
             | "else"
             | "every"
             | "some"
+            | "each"
             | "satisfies"
             | "where"
-            | "eventually"
+            | "nothing"
     )
 }
 
@@ -348,23 +421,152 @@ impl fmt::Display for Value {
             Self::Symbol(value) => formatter.write_str(value),
             Self::Boolean(value) => write!(formatter, "{value}"),
             Self::Map(_) => formatter.write_str(&self.source()),
+            Self::Nothing => formatter.write_str("nothing"),
+            Self::List(_) | Self::Tagged { .. } => formatter.write_str(&self.source()),
         }
+    }
+}
+
+/// A built-in operation on a set or a list, written `base.name(...)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    /// `c.size()`: how many members or items `c` holds.
+    Size,
+    /// `l.first()`: the first item of a list.
+    First,
+    /// `l.last()`: the last item of a list.
+    Last,
+    /// `l.rest()`: a list without its first item.
+    Rest,
+    /// `s.add(x)`: the set `s` and also the value `x`.
+    Add,
+    /// `s.remove(x)`: the set `s` except the value `x`.
+    Remove,
+    /// `s.union(t)`: every member of either set.
+    Union,
+    /// `s.difference(t)`: the members of `s` that `t` does not hold.
+    Difference,
+    /// `l.append(x)`: the list `l` with `x` at the end.
+    Append,
+    /// `l.remove_all(x)`: the list `l` without the items equal to `x`.
+    RemoveAll,
+}
+
+impl Method {
+    pub(crate) const ALL: [Self; 10] = [
+        Self::Size,
+        Self::First,
+        Self::Last,
+        Self::Rest,
+        Self::Add,
+        Self::Remove,
+        Self::Union,
+        Self::Difference,
+        Self::Append,
+        Self::RemoveAll,
+    ];
+
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Size => "size",
+            Self::First => "first",
+            Self::Last => "last",
+            Self::Rest => "rest",
+            Self::Add => "add",
+            Self::Remove => "remove",
+            Self::Union => "union",
+            Self::Difference => "difference",
+            Self::Append => "append",
+            Self::RemoveAll => "remove_all",
+        }
+    }
+
+    pub(crate) fn named(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|method| method.name() == name)
+    }
+
+    /// Whether the method is written with one argument rather than none.
+    #[must_use]
+    pub fn takes_argument(self) -> bool {
+        !matches!(self, Self::Size | Self::First | Self::Last | Self::Rest)
+    }
+
+    /// Whether a set (`on_sets`) or else a list has the method.
+    pub(crate) fn applies_to(self, on_sets: bool) -> bool {
+        match self {
+            Self::Size => true,
+            Self::Add | Self::Remove | Self::Union | Self::Difference => on_sets,
+            Self::First | Self::Last | Self::Rest | Self::Append | Self::RemoveAll => !on_sets,
+        }
+    }
+
+    /// The method as a call is written, such as `add(x)` or `size()`.
+    pub(crate) fn usage(self) -> String {
+        let argument = if self.takes_argument() { "x" } else { "" };
+        format!("{}({argument})", self.name())
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Expr {
+    /// `base.name`: a member of a record or of a case.
+    Member {
+        base: Box<Expr>,
+        name: String,
+        span: Span,
+    },
+    /// `base.method()` or `base.method(argument)`. The parser gives a method
+    /// an argument exactly when [`Method::takes_argument`].
+    Call {
+        base: Box<Expr>,
+        method: Method,
+        argument: Option<Box<Expr>>,
+        /// The method name.
+        span: Span,
+    },
+    /// `item in collection`: whether the set or list holds `item`.
+    In {
+        item: Box<Expr>,
+        collection: Box<Expr>,
+    },
+    /// `value matches case`: whether `value` is in `case`, whatever members
+    /// the case carries.
+    Matches {
+        value: Box<Expr>,
+        case: String,
+        /// The case name.
+        span: Span,
+    },
+    /// `map {key: value, each: default}`.
+    Map {
+        entries: Vec<(String, Expr)>,
+        default: Option<Box<Expr>>,
+    },
     Literal(Value),
     Name {
         name: String,
         span: Span,
     },
-    Index {
-        map: String,
+    /// `base[key]` where `base` is itself an entry or member: `m[a][b]`.
+    Subscript {
+        base: Box<Expr>,
         key: Box<Expr>,
-        /// The map's name.
+    },
+    /// `{name: value, ...}`: a record value.
+    Record(Vec<(String, Expr)>),
+    /// A case constructor, such as `running(attempt: 2)`.
+    Case {
+        name: String,
+        members: Vec<(String, Expr)>,
         span: Span,
     },
+    /// `set {a, b, ...}`.
+    Set(Vec<Expr>),
+    /// `[a, b, ...]`.
+    List(Vec<Expr>),
+    /// `each` as a key in an assignment target: all keys at once.
+    Each,
     Unary {
         operator: UnaryOperator,
         value: Box<Expr>,
@@ -384,6 +586,12 @@ pub enum Expr {
         variable: String,
         domain: String,
         body: Box<Expr>,
+    },
+    /// `value or else default`: `value`, or `default` where reading `value`
+    /// finds nothing, a case without the member, or an empty list.
+    OrElse {
+        value: Box<Expr>,
+        default: Box<Expr>,
     },
 }
 
@@ -415,4 +623,37 @@ pub enum BinaryOperator {
     Subtract,
     Multiply,
     Divide,
+}
+
+impl Expr {
+    /// Direct operands, in source evaluation order.
+    pub(crate) fn children_mut(&mut self) -> Vec<&mut Expr> {
+        match self {
+            Self::Literal(_) | Self::Name { .. } | Self::Each => vec![],
+            Self::Member { base, .. } => vec![base],
+            Self::Call { base, argument, .. } => std::iter::once(&mut **base)
+                .chain(argument.as_deref_mut())
+                .collect(),
+            Self::In { item, collection } => vec![item, collection],
+            Self::Matches { value, .. } | Self::Unary { value, .. } => vec![value],
+            Self::Subscript { base, key } => vec![base, key],
+            Self::OrElse { value, default } => vec![value, default],
+            Self::Binary { left, right, .. } => vec![left, right],
+            Self::If {
+                condition,
+                then,
+                otherwise,
+            } => vec![condition, then, otherwise],
+            Self::Quantified { body, .. } => vec![body],
+            Self::Record(members) | Self::Case { members, .. } => {
+                members.iter_mut().map(|(_, v)| v).collect()
+            }
+            Self::Set(items) | Self::List(items) => items.iter_mut().collect(),
+            Self::Map { entries, default } => entries
+                .iter_mut()
+                .map(|(_, v)| v)
+                .chain(default.as_deref_mut())
+                .collect(),
+        }
+    }
 }

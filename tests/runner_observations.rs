@@ -17,6 +17,8 @@ fn value(json: &Json) -> Value {
         Json::Bool(b) => Value::Boolean(*b),
         Json::Str(s) => Value::Symbol(s.clone()),
         Json::Object(_) => Value::Map(state(json)),
+        Json::Null => Value::Nothing,
+        Json::Array(items) => Value::List(items.iter().map(value).collect()),
         _ => panic!("unexpected fixture value {json:?}"),
     }
 }
@@ -31,30 +33,47 @@ fn state(json: &Json) -> State {
         .collect()
 }
 
-fn model(expected: &State) -> String {
-    let (mut types, mut fields, mut initial) = (String::new(), String::new(), String::new());
-    for (name, item) in expected {
-        let kind = match item {
-            Value::Boolean(_) => "a boolean",
-            Value::Integer(_) => "an integer from 0 to 1",
-            Value::Symbol(_) => "one of open, closed",
-            Value::Map(entries) => {
-                let keys = entries.keys().cloned().collect::<Vec<_>>().join(", ");
-                types = format!("types\n  key is one of {keys}\n");
-                for (key, v) in entries {
-                    initial.push_str(&format!("  {name} of {key} is {}\n", v.source()));
-                }
-                "a map from key to a boolean"
-            }
-        };
-        fields.push_str(&format!("  {name} is {kind}\n"));
-        if !matches!(item, Value::Map(_)) {
-            initial.push_str(&format!("  {name} is {}\n", item.source()));
+/// The declared type of a fixture value. Objects become records, which match
+/// observations the way maps do: every key, and nothing else.
+fn kind(item: &Value) -> String {
+    match item {
+        Value::Boolean(_) => "boolean".into(),
+        Value::Integer(_) => "0..2".into(),
+        Value::Nothing => "0..2 or nothing".into(),
+        Value::Tagged { .. } => unreachable!("fixtures write cases as objects"),
+        Value::List(items) => {
+            let symbols: Vec<String> = items
+                .iter()
+                .filter_map(|item| match item {
+                    Value::Symbol(_) => Some(item.source()),
+                    _ => None,
+                })
+                .collect();
+            let element = match items.first() {
+                Some(Value::Symbol(_)) => format!("one of {}, other", symbols.join(", ")),
+                Some(item) => kind(item),
+                None => "0..2".into(),
+            };
+            format!("list of at most 3 {element}")
         }
+        Value::Symbol(_) => format!("one of {}, other", item.source()),
+        Value::Map(entries) => format!(
+            "record({})",
+            entries
+                .iter()
+                .map(|(member, value)| format!("{member}: {}", kind(value)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
     }
-    format!(
-        "system \"Observer\"\n{types}state\n{fields}initially\n{initial}action tick\n  requires true\n"
-    )
+}
+
+fn model(expected: &State) -> String {
+    let fields = expected
+        .iter()
+        .map(|(name, item)| format!("  {name}: {} initially {}\n", kind(item), item.source()))
+        .collect::<String>();
+    format!("system \"Observer\"\nstate\n{fields}action tick\n  only when true\n")
 }
 
 #[test]
@@ -82,4 +101,19 @@ fn rust_and_trace_replay_share_the_runner_observation_contract() {
             "{case:?}"
         );
     }
+}
+
+#[test]
+fn a_set_observation_holds_each_member_once() {
+    let src = "system \"Rooms\"\ntype person is one of ann, ben\nstate\n  inside: set of person initially set {}\naction enter(p: person)\n  only when p not in inside\n  inside becomes inside.add(p)\n";
+    let checked = verify(&parse(src).unwrap()).unwrap();
+    let run = |second: &str| {
+        let trace = format!(
+            "{{\"action\":\"enter\",\"args\":[\"ann\"],\"state\":{{\"inside\":[\"ann\"]}}}}\n\
+             {{\"action\":\"enter\",\"args\":[\"ben\"],\"state\":{{\"inside\":{second}}}}}\n"
+        );
+        check_trace(&checked.model, &trace)
+    };
+    assert!(run("[\"ben\",\"ann\"]").is_ok());
+    assert!(run("[\"ann\",\"ann\"]").is_err());
 }
