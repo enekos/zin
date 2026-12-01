@@ -432,21 +432,23 @@ class Runner {
     let message = await this.compare(adapter, 0, "before any action", progress);
     if (message) return [0, message];
     let state = 0;
+    let replayUntil = 0;
     for (let index = 0; index < steps.length; index++) {
       const step = steps[index];
       const [callId, to] = step;
       const call = this.plan.calls[callId];
       if (progress) progress.attempted = index + 1;
-      if (to < 0 && adapter.refusals) {
+      if (to < 0 && adapter.refusals && index >= replayUntil) {
         let end = index + 1;
         while (end < steps.length && steps[end][1] < 0) end++;
+        replayUntil = end;
         const calls = steps.slice(index, end).map(([id]) => this.plan.calls[id]);
         const refused = await adapter.refusals(calls);
         if (refused === true) {
           message = await this.step(calls.map(call => `reject ${call.text}`).join(", "), async () => {
             if (adapter.settle) await adapter.settle();
             return this.compare(adapter, state, "after checking refusals", progress);
-          });
+          }, this.location?.(calls[0].action));
           if (progress) progress.attempted = end;
           if (message) return [end, message];
           if (progress) progress.matched = end;

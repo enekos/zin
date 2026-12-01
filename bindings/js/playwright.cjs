@@ -63,6 +63,10 @@ function playwrightTest(options) {
 function verify(spec, factory, options = {}) {
   const test = playwrightTest(options);
   const planFile = String(spec).endsWith(".json");
+  if (factory.fields && options.observe !== undefined && (options.observe.length !== factory.fields.length ||
+      !factory.fields.every(field => options.observe.includes(field)))) {
+    throw new PlanError("observe must match the fields the binding reads, or be left out");
+  }
   const plan = loadPlan(spec, factory.fields && !planFile ? { ...options, observe: factory.fields } : options);
   if (factory.fields && planFile && (!Array.isArray(plan.observe) || plan.observe.length !== factory.fields.length ||
       !factory.fields.every(field => plan.observe.includes(field)))) {

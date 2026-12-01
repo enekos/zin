@@ -283,3 +283,52 @@ test("maxSteps shortens the generated tours", () => {
   assert.throws(() => loadPlan(ACCOUNT, { maxSteps: 0 }), PlanError);
   assert.throws(() => loadPlan(ACCOUNT, { maxSteps: 40, bin: "/nonexistent/zin" }), /--max-steps 40/);
 });
+
+test("refusals() checks a run of refused calls at once and falls back when it declines", async () => {
+  const plan = loadPlan(ACCOUNT);
+  const batched = [];
+  const declined = [];
+  const titles = [];
+  const options = {
+    step: (text, body) => {
+      titles.push(text);
+      return body();
+    },
+  };
+  for (const planTest of plan.tests) {
+    await runTest(plan, planTest, () => ({ ...adapter()(), refusals: async (calls) => (batched.push(calls.length), true) }), options);
+    await runTest(plan, planTest, () => ({ ...adapter()(), refusals: async (calls) => (declined.push(calls.length), false) }));
+  }
+  assert.ok(batched.length > 0 && batched.some((size) => size > 1), "no run of refusals was batched");
+  assert.deepEqual(declined, batched);
+  assert.ok(titles.some((title) => title.startsWith("reject ") && title.includes(", reject ")));
+  await assert.rejects(
+    check(ACCOUNT, () => ({ ...adapter("cap")(), refusals: async () => false })),
+    diverges(/accepted deposit\(\d\), but the specification rejects it/),
+  );
+});
+
+test("a failed batch of refusals is located at its first call", async () => {
+  const plan = loadPlan(ACCOUNT);
+  const planTest = plan.tests.find((candidate) => candidate.steps.some(([, to]) => to < 0));
+  const first = planTest.steps.findIndex(([, to]) => to < 0);
+  const action = plan.calls[planTest.steps[first][0]].action;
+  const located = [];
+  const lying = () => {
+    const real = adapter()();
+    let checked = false;
+    return {
+      ...real,
+      refusals: async () => ((checked = true), true),
+      observe: () => (checked ? { ...real.observe(), balance: -1 } : real.observe()),
+    };
+  };
+  await assert.rejects(
+    runTest(plan, planTest, lying, {
+      location: (name) => ({ file: "account.zin", line: name.length, column: 1, name }),
+      step: (text, body, location) => (location && located.push([text, location.name]), body()),
+    }),
+    diverges(/after checking refusals/),
+  );
+  assert.ok(located.some(([text, name]) => text.startsWith("reject ") && name === action), JSON.stringify(located));
+});
