@@ -2,7 +2,7 @@
 // context route, and Playwright consults page routes before context routes,
 // so requests a gate handles never reach it. Every page of the context is
 // covered, including popups and pages the adapter opens later.
-const API = new Set(["fetch", "xhr", "eventsource", "ping", "websocket"]);
+const API = new Set(["fetch", "xhr", "eventsource", "ping"]);
 
 function allowed(allow, url) {
   return allow.some((rule) =>
@@ -22,8 +22,8 @@ function prepare(initial) {
 }
 
 /**
- * Fails the test on any API request (fetch, XHR, event stream, beacon or
- * WebSocket) that no gate or `allow` rule handles, seeds `Math.random`, and
+ * Fails the test on any API request (fetch, XHR, event stream or beacon, and
+ * WebSocket with `webSockets: true`) that no gate or `allow` rule handles, seeds `Math.random`, and
  * turns off CSS animations, transitions and motion. Takes a page or a
  * browser context.
  */
@@ -51,7 +51,11 @@ async function hermetic(target, options = {}) {
   await Promise.all(context.pages().map(motion));
   context.on("page", motion);
   await context.route("**/*", guard);
-  if (typeof context.routeWebSocket === "function") await context.routeWebSocket(/.*/, sockets);
+  // Dev servers keep their own sockets (Vite's HMR, for one), so WebSockets are guarded only on request.
+  if (options.webSockets) {
+    if (typeof context.routeWebSocket !== "function") throw new Error("hermetic webSockets needs Playwright 1.48 or later");
+    await context.routeWebSocket(/.*/, sockets);
+  }
   return {
     async dispose() {
       context.off("page", motion);

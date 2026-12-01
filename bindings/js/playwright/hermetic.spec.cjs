@@ -32,7 +32,7 @@ test("popups, beacons and WebSockets are guarded too", async ({ page: tab }) => 
   await popup.evaluate(() => fetch("http://api.test/from-popup").catch(() => null));
   await expect(guard.dispose()).rejects.toThrow("http://api.test/from-popup");
 
-  const sockets = await hermetic(tab);
+  const sockets = await hermetic(tab, { webSockets: true });
   await tab.evaluate(() => new Promise((done) => {
     const socket = new WebSocket("ws://socket.test/live");
     socket.onclose = socket.onerror = () => done();

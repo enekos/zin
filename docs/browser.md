@@ -253,8 +253,9 @@ Use its `Adapter` with `satisfies` for a function adapter, or check a declarativ
 map with `satisfies Binding<Actions, State>` from `zin-verify/playwright`.
 
 Use `hermetic: { seed: 1 }` to block service workers for the generated tests
-and fail a test on an ungated fetch, XHR, event stream, beacon or WebSocket from
-any page of the test's browser context, popups included. List endpoints that may
+and fail a test on an ungated fetch, XHR, event stream or beacon from any page of
+the test's browser context, popups included; add `webSockets: true` to guard
+WebSockets too (off by default, since dev servers such as Vite keep an HMR socket). List endpoints that may
 reach the network in `allow` (URL prefixes, patterns or predicates). Every page
 gets a seeded `Math.random`, reduced motion and no CSS animations or transitions;
 `crypto` and `Date` are not controlled (use `clock()`), and code that waits for

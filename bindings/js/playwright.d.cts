@@ -22,12 +22,14 @@ export interface HermeticOptions {
   seed?: number;
   /** Requests that may reach the network: URL prefixes, patterns or predicates. */
   allow?: (string | RegExp | ((url: string) => boolean))[];
+  /** Also fail on an ungated WebSocket (Playwright 1.48+). Off by default because dev servers keep their own sockets. */
+  webSockets?: boolean;
 }
 
 /**
  * Guard a page's browser context, or a context, as `hermetic` does for the
  * generated tests: `dispose()` throws if an API request (fetch, XHR, event
- * stream, beacon or WebSocket) reached no gate and no `allow` rule.
+ * stream or beacon, and WebSocket with `webSockets`) reached no gate and no `allow` rule.
  */
 export function hermetic(target: Page | BrowserContext, options?: HermeticOptions): Promise<{ dispose(): Promise<void> }>;
 
