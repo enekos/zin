@@ -651,3 +651,26 @@ fn a_specification_with_includes_conforms_from_its_file() {
         scaffold.stdout
     );
 }
+
+#[test]
+fn types_declare_every_field_kind_as_the_plan_writes_it() {
+    let source = "system \"Every\"\n\ntype who is one of ann, ben\ntype job is one of\n  queued\n  running(attempt: 1..2)\ntype slot is a record\n  owner: who or nothing\n  tags: set of who\n\nstate\n  slots: map from who to slot\n    initially map {each: {owner: nothing, tags: set {}}}\n  queue: list of at most 2 who initially []\n  task: job initially queued\n\naction start\n  only when task is queued\n  task becomes running(attempt: 1)\n\naction push(w: who)\n  only when queue.size() < 2\n  queue becomes queue.append(w)\n";
+    let path = std::env::temp_dir().join(format!("zin-types-{}.zin", std::process::id()));
+    std::fs::write(&path, source).unwrap();
+    let output = zin::cli::run(&["types", path.to_str().unwrap()].map(String::from));
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    for line in [
+        r#"  "slots": Record<"ann" | "ben", { "owner": ("ann" | "ben") | null; "tags": ReadonlyArray<"ann" | "ben"> | ReadonlySet<"ann" | "ben"> }>;"#,
+        r#"  "queue": ReadonlyArray<"ann" | "ben">;"#,
+        r#"  "task": "queued" | { "running": { "attempt": number } };"#,
+        r#"  "start": (args: {}) => Awaitable<unknown>;"#,
+        r#"  "push": (args: { "w": "ann" | "ben" }) => Awaitable<unknown>;"#,
+    ] {
+        assert!(
+            output.stdout.lines().any(|l| l == line),
+            "{line}\n{}",
+            output.stdout
+        );
+    }
+}

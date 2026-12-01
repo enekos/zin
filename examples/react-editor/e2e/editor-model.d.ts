@@ -8,11 +8,11 @@ export type State = {
 };
 
 export type Actions = {
-  "increase": (args: {  }) => Awaitable<unknown>;
-  "decrease": (args: {  }) => Awaitable<unknown>;
-  "save": (args: {  }) => Awaitable<unknown>;
-  "server_ok": (args: {  }) => Awaitable<unknown>;
-  "server_fails": (args: {  }) => Awaitable<unknown>;
+  "increase": (args: {}) => Awaitable<unknown>;
+  "decrease": (args: {}) => Awaitable<unknown>;
+  "save": (args: {}) => Awaitable<unknown>;
+  "server_ok": (args: {}) => Awaitable<unknown>;
+  "server_fails": (args: {}) => Awaitable<unknown>;
 };
 
 export type Adapter = { actions: Actions; observe: () => Awaitable<Partial<State>> };
