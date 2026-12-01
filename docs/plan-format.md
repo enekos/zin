@@ -48,6 +48,7 @@ Written by `zin plan`. Compact JSON, one line.
 | `max_steps`, `step_budget`, `pair_limit` | the soft tour target, the hard total step ceiling and the pair sample size (null unless a sampled `pairs` plan) the plan was derived with. |
 | `defaults` | the `cover`, `max_steps`, `step_budget` and `pair_limit` that `zin plan` uses when none are given. |
 | `observe` | only in plans from `zin plan --observe`: the fields the adapter's `observe` is taken to return, in declaration order (empty for an adapter without `observe`). The plan's `identify` tests rule out states that look alike under these fields. |
+| `action_locations` | only in plans the CLI writes: each action's declaration, keyed by action name, as `file` (relative to the specification's directory, `/` separators), `line` and `column` (one-based). Playwright attaches them to steps and divergence reports. |
 | `summary` | full-model `states`, `transitions` and `refusals`, plus the emitted `tests`, `accepted_steps` and `rejected_steps`. `eligible_pairs` and `covered_pairs` are numbers for `pairs` plans and null otherwise. |
 | `fields` | the state variables. Types: `integer` (`min`, `max`), `boolean`, `enum` (`values`), `map` (`keys` as strings, `value` type), `record` (`members`, each a `name` and a `type`), `optional` (`value` type), `set` (`values`, the element type's values as strings), `list` (`capacity`, `element` type) and `variant` (`cases`, each a `name` and its `members`) |
 | `actions` | actions and their parameters, in declaration order |
@@ -226,5 +227,3 @@ apply one. The list is empty when no fix is known.
 ## Trace events
 
 Read by `zin trace`; see [conformance testing](conformance.md#checking-recorded-executions).
-
-CLI plans may include `action_locations`, keyed by action name. Each entry gives the declaration file relative to the source specification directory and its one-based line and column. Playwright uses these locations for steps and divergence reports.

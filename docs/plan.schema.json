@@ -18,6 +18,20 @@
     "max_steps": { "type": "integer", "minimum": 1 },
     "step_budget": { "type": "integer", "minimum": 1 },
     "pair_limit": { "type": ["integer", "null"], "minimum": 1 },
+    "action_locations": {
+      "description": "Written by the CLI: where each action is declared, keyed by action name. file is relative to the specification's directory with / separators; line and column are one-based.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["file", "line", "column"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "column": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "observe": {
       "description": "Present only in plans from zin plan --observe: the state fields the adapter's observe is taken to return, in declaration order. The identify tests rule out states that look alike under exactly these fields.",
       "type": "array",

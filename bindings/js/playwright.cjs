@@ -19,6 +19,7 @@
 // `verify` registers one Playwright test per plan test; every step is a `test.step`.
 
 const { basename, dirname, resolve } = require("node:path");
+const { existsSync } = require("node:fs");
 const { fileURLToPath } = require("node:url");
 const { PlanError, Rejected, loadPlan, runTest } = require("./index.cjs");
 
@@ -62,14 +63,21 @@ function verify(spec, factory, options = {}) {
   const test = playwrightTest(options);
   const plan = loadPlan(spec, options);
   const path = spec instanceof URL || String(spec).startsWith("file:") ? fileURLToPath(spec) : String(spec);
+  // Locations are relative to the specification's directory, which a plan
+  // file only names when it sits next to its specification.
+  const base = !path.endsWith(".json")
+    ? dirname(path)
+    : path.endsWith(".plan.json") && existsSync(`${path.slice(0, -".plan.json".length)}.zin`)
+      ? dirname(path)
+      : null;
   const run = {
     observeTimeout: options.observeTimeout ?? OBSERVE_TIMEOUT_MS,
     observeInterval: options.observeInterval,
     location(action) {
       const at = plan.action_locations?.[action];
-      return at && { ...at, file: resolve(dirname(path), at.file) };
+      return at && base !== null ? { ...at, file: resolve(base, at.file) } : undefined;
     },
-    step: (text, body, location) => test.step(text, body, { location }),
+    step: (text, body, location) => test.step(text, body, location && { location }),
   };
   test.describe(options.name ?? `${plan.system} conforms to ${basename(path)}`, () => {
     for (const planTest of plan.tests) {

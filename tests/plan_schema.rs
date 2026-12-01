@@ -263,3 +263,17 @@ fn the_schema_rejects_malformed_plans() {
         );
     }
 }
+
+#[test]
+fn cli_plans_with_action_locations_match_the_schema() {
+    let spec = root().join("examples/editor.zin");
+    let output = zin::cli::run(&["plan".to_string(), spec.to_string_lossy().into_owned()]);
+    assert_eq!(output.code, 0, "{}", output.stderr);
+    let plan = Json::parse(output.stdout.trim()).unwrap();
+    let Some(Json::Object(locations)) = plan.get("action_locations") else {
+        panic!("no action_locations in {}", output.stdout);
+    };
+    let (_, save) = locations.iter().find(|(name, _)| name == "save").unwrap();
+    assert_eq!(save.get("file"), Some(&Json::str("editor.zin")));
+    assert_valid(&plan, "zin plan examples/editor.zin");
+}

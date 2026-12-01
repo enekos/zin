@@ -20,6 +20,13 @@ export interface Adapter {
 
 export type Factory = () => Awaitable<Adapter>;
 
+/** A declaration in the specification: an absolute file, one-based line and column. */
+export interface SpecLocation {
+  file: string;
+  line: number;
+  column: number;
+}
+
 export interface PlanTest {
   name: string;
   kind: "scenario" | "witness" | "tour" | "identify";
@@ -43,6 +50,8 @@ export interface Plan {
   defaults: { cover: Cover; max_steps: number; step_budget: number; pair_limit: number | null };
   /** Present only in plans from `zin plan --observe`: the fields observe() is taken to return. */
   observe?: string[];
+  /** Present in plans written by the CLI: each action's declaration, relative to the specification's directory. */
+  action_locations?: Record<string, SpecLocation>;
   fields: { name: string; type: unknown }[];
   actions: { name: string; params: { name: string; type: unknown }[] }[];
   states: Record<string, unknown>[];
@@ -94,7 +103,9 @@ export interface RunOptions {
   /** Pause between two observations, in milliseconds (default 20). */
   observeInterval?: number;
   /** Wraps every step, for frameworks that report steps; must return what `body` returns. */
-  step?: <T>(text: string, body: () => Promise<T>) => Awaitable<T>;
+  step?: <T>(text: string, body: () => Promise<T>, location?: SpecLocation) => Awaitable<T>;
+  /** Where an action is declared, for frameworks that link steps to source. */
+  location?: (action: string) => SpecLocation | undefined;
 }
 
 // `any`, so that a framework's own `describe` and `test` types fit whatever they expect a body to return.
