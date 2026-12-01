@@ -35,7 +35,8 @@ jobs:
           toolchain: 1.88.0
       - run: cargo test --locked
   test:
-    runs-on: ubuntu-latest
+    # Playwright's --with-deps installs fonts that Ubuntu 26.04 no longer ships.
+    runs-on: ubuntu-24.04
     env:
       ZIN_BIN: ${{ github.workspace }}/target/debug/zin
     steps:
