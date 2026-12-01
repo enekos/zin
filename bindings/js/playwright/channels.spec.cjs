@@ -75,7 +75,7 @@ test("hermetic actors report an ungated request from their own contexts", async 
 
 test("message channels order native window and BroadcastChannel events", async ({ page }) => {
   const { messages } = require("zin-verify/playwright");
-  const events = await messages(page, { broadcasts: ["changes"] });
+  const events = await messages(page, { windowMessages: true, broadcasts: ["changes"] });
   await page.route("https://messages.test/", r => r.fulfill({ contentType: "text/html", body: "<title>Messages</title>" }));
   await page.goto("https://messages.test/");
   await page.evaluate(() => {
@@ -117,6 +117,40 @@ test("dialog, visibility and permission changes are observable browser actions",
   await opened;
   await held.accept("Alice");
   expect(await answer).toBe("Alice");
-  expect(() => held.dismiss()).toThrow(Rejected);
+  await expect(held.dismiss()).rejects.toThrow(Rejected);
+  await held.dispose();
+  await grants.grant("geolocation");
+  await grants.dispose();
+  await grants.grant("geolocation");
+  await Promise.all([grants.revoke("geolocation"), grants.grant("notifications")]);
+  await grants.dispose();
+});
+
+test("a held dialog is observed without touching the blocked page, and the runner replays it", async ({ page }) => {
+  const { runTest } = require("zin-verify");
+  const { dialogs } = require("zin-verify/playwright");
+  await page.setContent('<button onclick="document.querySelector(\'output\').textContent = confirm(\'Delete?\') ? \'deleted\' : \'kept\'">Delete</button><output>kept</output>');
+  const plan = {
+    system: "Delete", actions: [{ name: "ask", params: [] }, { name: "confirm", params: [] }],
+    calls: [{ action: "ask", args: [], text: "ask" }, { action: "confirm", args: [], text: "confirm" }],
+    fields: [{ name: "shown", type: { kind: "enum", values: ["kept", "asking", "deleted"] } }],
+    states: [{ shown: "kept" }, { shown: "asking" }, { shown: "deleted" }], parents: [null, [0, 0], [1, 1]],
+  };
+  const held = dialogs(page);
+  const factory = () => ({
+    actions: {
+      // Schedule the click: it would not return until the dialog is answered.
+      ask: async () => {
+        await page.evaluate(() => setTimeout(() => document.querySelector("button").click()));
+        await expect.poll(() => held.pending).toBe(1);
+      },
+      confirm: () => held.accept(),
+    },
+    observe: held.observe(
+      async () => ({ shown: await page.locator("output").textContent() }),
+      (dialog) => ({ shown: dialog.message() === "Delete?" ? "asking" : dialog.message() }),
+    ),
+  });
+  await runTest(plan, { name: "delete", steps: [[0, 1], [1, 2]] }, factory, { observeTimeout: 1000 });
   await held.dispose();
 });

@@ -146,13 +146,20 @@ export function actors<A extends string>(target: Browser | BrowserContext, value
   page(actor: A): Page; dispose(): Promise<void>;
 }>;
 
+/** While a dialog is held the page's script is blocked: observe through `observe(read, whileOpen)`. */
 export function dialogs(page: Page): {
-  readonly pending: number; accept(value?: string): Promise<void>; dismiss(): Promise<void>; dispose(): Promise<void>;
+  readonly pending: number;
+  readonly current: Dialog | undefined;
+  accept(value?: string): Promise<void>;
+  dismiss(): Promise<void>;
+  observe<T>(read: () => Awaitable<T>, whileOpen: (dialog: Dialog) => Awaitable<T>): () => Promise<T>;
+  dispose(): Promise<void>;
 };
 export function permissions(context: BrowserContext, origin: string): {
   grant(name: string): Promise<void>; revoke(name: string): Promise<void>; dispose(): Promise<void>;
 };
 export function visibility(page: Page, hidden: boolean): Promise<void>;
+/** Holds selected BroadcastChannel messages, and window messages when `windowMessages` is true (default false). */
 export function messages(page: Page, options?: { windowMessages?: boolean; broadcasts?: string[] }): Promise<{
   pending(): Promise<unknown[]>; release(index?: number): Promise<void>;
 }>;

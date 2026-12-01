@@ -1,5 +1,35 @@
 # Changelog
 
+## Unreleased
+
+- Browser verification (`zin-verify/playwright`):
+  - `bind()` maps actions to accessible buttons and gated responses and
+    fields to `role`, `testId`, `text(css)` or functions; CSS text fields are
+    read in one browser command, and runs of refused calls are checked at once
+    through `refusals()`.
+  - `hermetic` fails a test on an ungated fetch, XHR, event stream or beacon
+    from any page of its context (WebSockets with `webSockets: true`), seeds
+    `Math.random` and turns off motion; `coverage` with
+    `zin-verify/playwright-reporter` counts model operations across shards.
+  - Channels for WebSocket frames, SSE, the clock, history, connectivity,
+    actors, dialogs, permissions, visibility and window/BroadcastChannel
+    messages; `monitor` samples DOM fields between observations and `onState`
+    probes each canonical state.
+  - Steps and divergence reports point at the action's declaration
+    (`action_locations` in CLI plans).
+- `zin types <spec>` emits TypeScript declarations for an adapter, covering
+  records, optional values, sets, lists and variants.
+- `zin plan --restore` starts tours at the states they cover for adapters
+  with `restore(state)`. Such plans carry `restore: true` and declare
+  `plan/2` when a test has `from`; a restored divergence is replayed from the
+  initial state to tell a wrong `restore()` from a wrong implementation.
+- `zin init playwright <spec> --url URL` scaffolds a binding from a live page,
+  and `zin doctor <spec> --binding FILE` diagnoses one (exit 1 findings,
+  2 setup problems).
+- zin-verify is published to npm only after the release workflow succeeds.
+- Breaking (Rust API): `PlanTest` has a new public field `from`, so struct
+  literals need it; `PlanOptions` and `Plan` gain `restore`.
+
 ## 0.7.0 — 2026-11-30
 
 - Breaking: a revised grammar replaces the original one; there is no

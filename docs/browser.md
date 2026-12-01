@@ -332,6 +332,9 @@ test application's absolute URL in that factory.
 
 `dialogs(page)` queues native dialogs. Schedule a dialog-opening action so it
 can return control to the runner, then accept or dismiss the pending dialog.
+While a dialog is open the page's script is blocked and any read of the page
+waits for the answer, so observe through
+`held.observe(read, (dialog) => ({ ...fields while the dialog is open }))`.
 `permissions(context, origin)` grants and revokes permissions in a dedicated
 context whose overrides it owns. `visibility(page, hidden)` simulates
 `document.hidden`, `visibilityState` and the visibility event in the current
@@ -339,6 +342,7 @@ document. It does not simulate background timer throttling.
 
 Install `await messages(page, { windowMessages: true, broadcasts: ["changes"] })`
 before navigation to hold window messages and selected native BroadcastChannel
-messages. Inspect waiting payloads with `pending()` and choose the next delivery
+messages. Window messages are held only when asked for, since libraries
+schedule work through `window.postMessage`. Inspect waiting payloads with `pending()` and choose the next delivery
 with `release(index)`. The queue belongs to the current document. Replayed
 messages are synthetic events and have `isTrusted === false`.
