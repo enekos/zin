@@ -17,11 +17,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Static musl binaries run on any Linux; install.sh prefers them.
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl, musl: true }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl, musl: true }
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
           - { os: macos-latest, target: aarch64-apple-darwin }
           # No Intel macOS runner is needed: cross-compile from Apple silicon.
-          - { os: macos-latest, target: x86_64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin, cross: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -31,7 +34,19 @@ jobs:
         with:
           toolchain: 1.99.1
           targets: ${{ matrix.target }}
+      - if: matrix.musl
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
       - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Run the built binary
+        if: ${{ !matrix.cross }}
+        run: |
+          bin="target/${{ matrix.target }}/release/zin"
+          test "$("$bin" --version)" = "zin ${TAG#v}"
+          "$bin" check examples/account.zin
+      - name: Confirm the musl binary is static
+        if: matrix.musl
+        run: |
+          file "target/${{ matrix.target }}/release/zin" | tee /dev/stderr | grep -qE 'statically linked|static-pie linked'
       - name: Archive
         run: |
           name="zin-${TAG}-${{ matrix.target }}"
@@ -52,10 +67,31 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
-      - run: sha256sum zin-*.tar.gz > SHA256SUMS
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+          path: source
+      - run: |
+          cp source/install.sh .
+          sha256sum zin-*.tar.gz install.sh > SHA256SUMS
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$TAG" zin-*.tar.gz SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+        run: gh release create "$TAG" zin-*.tar.gz install.sh SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes --verify-tag
+
+  # The published release installs and runs with the one-line installer.
+  installer:
+    needs: github-release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - name: Install from the release
+        run: |
+          curl -fsSL "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/install.sh" \
+            | ZIN_VERSION="$TAG" ZIN_INSTALL_DIR="$RUNNER_TEMP/bin" sh
+          test "$("$RUNNER_TEMP/bin/zin" --version)" = "zin ${TAG#v}"
 
   # Each registry publishes only once it is set up, so a release never fails
   # on a registry that is not configured yet.

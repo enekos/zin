@@ -22,13 +22,15 @@ proof as tests against a Python and a JavaScript implementation. Every output on
 ## Install
 
 ```sh
-cargo install zin-spec            # the zin binary (Rust 1.88+)
+curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh   # prebuilt zin, checksum-verified
+cargo install zin-spec            # or build the zin binary (Rust 1.88+)
 npm install --save-dev zin-verify # Jest, Vitest, node:test, Mocha, Playwright
 go get github.com/enekos/zin/bindings/go
 pip install /path/to/zin/bindings/python   # pytest / unittest, from a checkout
 ```
 
-Prebuilt `zin` binaries for Linux and macOS (x86_64, arm64) are attached to each
+The installer puts `zin` in `~/.local/bin` (`sh -s -- --to DIR --version vX.Y.Z`
+to change either); the archives are also on each
 [GitHub release](https://github.com/enekos/zin/releases). You need the binary to check
 specifications; test machines can do without it if you [commit the plan](#commit-the-plan).
 
