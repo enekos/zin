@@ -46,7 +46,7 @@ jobs:
       - name: Confirm the musl binary is static
         if: matrix.musl
         run: |
-          file "target/${{ matrix.target }}/release/zin" | tee /dev/stderr | grep -q 'statically linked'
+          file "target/${{ matrix.target }}/release/zin" | tee /dev/stderr | grep -qE 'statically linked|static-pie linked'
       - name: Archive
         run: |
           name="zin-${TAG}-${{ matrix.target }}"

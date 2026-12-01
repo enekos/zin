@@ -31,7 +31,7 @@ jobs:
           sudo apt-get update && sudo apt-get install -y musl-tools
           target="$(uname -m | sed 's/arm64/aarch64/')-unknown-linux-musl"
           cargo build --release --locked --target "$target"
-          file "target/$target/release/zin" | tee /dev/stderr | grep -q 'statically linked'
+          file "target/$target/release/zin" | tee /dev/stderr | grep -qE 'statically linked|static-pie linked'
           scripts/test_install.sh "target/$target/release/zin"
 
   # The script as it stands against the newest published release, piped as
