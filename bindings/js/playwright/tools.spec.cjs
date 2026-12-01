@@ -14,6 +14,7 @@ test("browser CLI discovers controls and diagnoses bindings from a consuming pro
     const source = execFileSync(binary, ["init", "playwright", spec, "--url", url], opts);
     expect(source).toContain('button("Lock")');
     expect(source).toContain("bind action unlock");
+    expect(source).toContain('import { bind, button, verify } from "zin-verify/playwright";');
     const binding = join(dir, "binding.cjs");
     writeFileSync(binding, `const { bind, button } = require(${JSON.stringify(require.resolve("zin-verify/playwright"))});
       module.exports = bind({ url: ${JSON.stringify(url)}, actions: { lock: button("Missing") }, fields: { locked: () => false } });`);

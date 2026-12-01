@@ -42,7 +42,9 @@ usage:
   zin audit <spec>                      mutate the specification; list changes nothing notices
   zin types <spec>                      emit TypeScript declarations for an adapter
   zin doctor <spec> --binding FILE      diagnose a Playwright adapter exported by FILE
-  zin init <framework> <spec> [--url URL] print a test skeleton; Playwright can inspect a page
+                                        (exit 1: findings, 2: setup problem)
+  zin init <framework> <spec> [--url URL]
+                                        print a test skeleton; --url inspects a page (playwright)
                                         (pytest, unittest, jest, vitest, node, playwright,
                                         testing-library, go, rust, junit)
   zin report <spec>                     Markdown report with Mermaid diagrams
@@ -914,7 +916,8 @@ fn run_audit(args: &[String]) -> Result<Output> {
 }
 
 fn browser_tool(command: &str, spec: &str, argument: &str) -> Result<Output> {
-    let script = "require('zin-verify/browser-tools').main(process.argv.slice(1)).catch(e => { console.error(e.message); process.exitCode = 2 })";
+    // Exit 1 is reserved for doctor's findings: every setup problem exits 2.
+    let script = "Promise.resolve().then(() => require('zin-verify/browser-tools').main(process.argv.slice(1))).catch(e => { console.error(e?.code === 'MODULE_NOT_FOUND' ? 'zin ' + process.argv[1] + ' needs zin-verify and @playwright/test installed in this project: ' + e.message.split('\\n')[0] : (e?.message ?? String(e))); process.exitCode = 2 })";
     let mut node = std::process::Command::new("node");
     if std::env::var_os("ZIN_BIN").is_none() {
         node.env(

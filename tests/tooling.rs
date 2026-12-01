@@ -674,3 +674,48 @@ fn types_declare_every_field_kind_as_the_plan_writes_it() {
         );
     }
 }
+
+#[test]
+fn browser_tools_report_setup_problems_apart_from_findings() {
+    let spec = concat!(env!("CARGO_MANIFEST_DIR"), "/examples/editor.zin");
+    let run = |args: &[&str]| {
+        zin::cli::run(
+            &args
+                .iter()
+                .map(|arg| (*arg).to_string())
+                .collect::<Vec<_>>(),
+        )
+    };
+    let wrong = run(&["init", "jest", spec, "--url", "http://localhost:1/"]);
+    assert_eq!(wrong.code, 2);
+    assert!(
+        wrong
+            .stderr
+            .contains("--url needs the playwright framework"),
+        "{}",
+        wrong.stderr
+    );
+    let unbound = run(&["doctor", spec]);
+    assert_eq!(unbound.code, 2);
+    assert!(
+        unbound.stderr.contains("doctor needs --binding FILE"),
+        "{}",
+        unbound.stderr
+    );
+    // The crate root has no node_modules, so zin-verify cannot be found from here.
+    let has_node = std::process::Command::new("node")
+        .arg("--version")
+        .output()
+        .is_ok();
+    if has_node && !std::path::Path::new("node_modules/zin-verify").exists() {
+        let missing = run(&["doctor", spec, "--binding", "binding.mjs"]);
+        assert_eq!(missing.code, 2, "{}", missing.stderr);
+        assert!(
+            missing
+                .stderr
+                .contains("needs zin-verify and @playwright/test"),
+            "{}",
+            missing.stderr
+        );
+    }
+}
