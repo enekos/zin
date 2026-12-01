@@ -101,14 +101,22 @@ function verify(spec, factory, options = {}) {
         testBody(options.fixtures ?? ["page"], async (fixtures, testInfo) => {
           const progress = model ? { attempted: 0, matched: 0, fields: new Set() } : undefined;
           const guard = options.hermetic && await hermetic(fixtures.page, options.hermetic);
+          let failure;
           try {
             await runTest(plan, planTest, () => factory(fixtures, testInfo), { ...run, progress });
+          } catch (error) {
+            failure = error;
+            throw error;
           } finally {
             if (model) await testInfo.attach("zin-coverage", {
               contentType: "application/json",
               body: Buffer.from(JSON.stringify(coverageRecord(model, planTest, progress))),
             });
-            if (guard) await guard.dispose();
+            // An ungated request is reported with a divergence, never instead of it.
+            if (guard) await guard.dispose().catch((ungated) => {
+              if (!failure) throw ungated;
+              if (failure instanceof Error) failure.message += `\n${ungated.message}`;
+            });
           }
         }),
       );
@@ -229,4 +237,4 @@ async function gate(target, url, options) {
 }
 
 const bind = binding({ gate, click });
-module.exports = { bind, button, response, role, oneOf, testId, Rejected, Gate, verify, actionable, click, fill, gate };
+module.exports = { bind, button, response, role, oneOf, testId, Rejected, Gate, verify, actionable, click, fill, gate, hermetic };

@@ -17,6 +17,20 @@ export { Rejected } from "./index.cjs";
 
 type BuiltIn = PlaywrightTestArgs & PlaywrightTestOptions & PlaywrightWorkerArgs & PlaywrightWorkerOptions;
 
+export interface HermeticOptions {
+  /** Seed for `Math.random` (default 1). `crypto` and `Date` are not controlled; use `clock()` for time. */
+  seed?: number;
+  /** Requests that may reach the network: URL prefixes, patterns or predicates. */
+  allow?: (string | RegExp | ((url: string) => boolean))[];
+}
+
+/**
+ * Guard a page's browser context, or a context, as `hermetic` does for the
+ * generated tests: `dispose()` throws if an API request (fetch, XHR, event
+ * stream, beacon or WebSocket) reached no gate and no `allow` rule.
+ */
+export function hermetic(target: Page | BrowserContext, options?: HermeticOptions): Promise<{ dispose(): Promise<void> }>;
+
 export interface VerifyOptions<Fixtures> extends PlanOptions {
   /** The `test` to register with: yours when you extended it with fixtures. Defaults to the one from `@playwright/test`. */
   test?: TestType<any, any>;
@@ -24,8 +38,8 @@ export interface VerifyOptions<Fixtures> extends PlanOptions {
   fixtures?: (keyof Fixtures & string)[];
   /** Attach operation coverage for zin-verify/playwright-reporter or a merged blob report. */
   coverage?: boolean;
-  /** Block ungated fetch/XHR/event streams and seed randomness on each page load. The suite blocks service workers. */
-  hermetic?: boolean | { seed?: number };
+  /** Fail a test on an ungated API request and seed `Math.random` on every page of the test's context. The suite blocks service workers. */
+  hermetic?: boolean | HermeticOptions;
   /** The suite name. */
   name?: string;
   /** How long an observation may take to match the specification, in milliseconds (default 5000). */

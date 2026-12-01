@@ -332,3 +332,32 @@ test("a failed batch of refusals is located at its first call", async () => {
   );
   assert.ok(located.some(([text, name]) => text.startsWith("reject ") && name === action), JSON.stringify(located));
 });
+
+test("the Playwright coverage reporter counts final attempts and names repeated suites", async () => {
+  const { coverageModel, coverageRecord } = await import("../coverage.cjs");
+  const { default: ZinReporter } = await import("../playwright-reporter.cjs");
+  const plan = loadPlan(ACCOUNT);
+  const model = coverageModel(plan, "Bank");
+  const [first] = plan.tests;
+  const record = (attempted, matched) =>
+    Buffer.from(JSON.stringify(coverageRecord(model, first, { attempted, matched, fields: new Set(["balance"]) })));
+  const result = (status, retry, attempted, matched) => ({
+    status, retry, attachments: [{ name: "zin-coverage", body: record(attempted, matched) }],
+  });
+  const test = (project) => ({ retries: 1, parent: { titlePath: () => ["", project, "a.spec.ts", "Bank", first.name] } });
+  const reporter = new ZinReporter();
+  reporter.onTestEnd(test("chromium"), result("failed", 0, 1, 0));
+  reporter.onTestEnd(test("chromium"), result("passed", 1, first.steps.length, first.steps.length));
+  reporter.onTestEnd(test("firefox"), result("passed", 0, 1, 1));
+  const lines = [];
+  const log = console.log;
+  console.log = (line) => lines.push(line);
+  try {
+    reporter.onEnd();
+  } finally {
+    console.log = log;
+  }
+  assert.equal(lines.length, 2, lines.join("\n"));
+  assert.match(lines.find((line) => line.includes("chromium")), /, 0 failed/);
+  assert.ok(lines.every((line) => /^Zin Bank \[/.test(line)), lines.join("\n"));
+});

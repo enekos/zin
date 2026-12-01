@@ -54,12 +54,16 @@ function report(records) {
     if (record.failed) group.failed.add(record.failed);
     if (record.failedPair) group.failedPairs.add(record.failedPair);
   }
-  for (const group of groups.values()) {
+  const suites = new Map();
+  for (const { model } of groups.values()) suites.set(model.suite, (suites.get(model.suite) ?? 0) + 1);
+  for (const [key, group] of groups) {
     const { model } = group;
+    // The same suite in several projects or files: say which one this line counts.
+    const where = suites.get(model.suite) > 1 ? ` [${JSON.parse(key)[2]}]` : "";
     const scope = model.eligible == null ? "" : `, ${model.eligible} eligible`;
     const pairs = model.plannedPairs == null ? "" :
       `; pairs ${group.pairs.size}/${model.plannedPairs} planned, ${model.eligiblePairs} eligible, ${group.failedPairs.size} failed`;
-    console.log(`Zin ${model.suite}: operations ${group.executed.size}/${model.planned} planned${scope}, ${group.failed.size} failed${pairs}; observed: ${[...group.fields].sort().join(", ") || "(none)"}`);
+    console.log(`Zin ${model.suite}${where}: operations ${group.executed.size}/${model.planned} planned${scope}, ${group.failed.size} failed${pairs}; observed: ${[...group.fields].sort().join(", ") || "(none)"}`);
   }
 }
 
