@@ -1,0 +1,50 @@
+name: installer
+on:
+  push:
+    branches: [main]
+    paths: [install.sh, scripts/test_install.sh, .github/workflows/installer.yml]
+  pull_request:
+    paths: [install.sh, scripts/test_install.sh, .github/workflows/installer.yml]
+permissions:
+  contents: read
+jobs:
+  local-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - if: runner.os == 'Linux'
+        run: shellcheck -s sh install.sh scripts/test_install.sh
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: ${{ runner.os == 'Linux' && format('{0}-unknown-linux-musl', runner.arch == 'ARM64' && 'aarch64' || 'x86_64') || '' }}
+      - run: cargo build --release --locked
+      # The glibc build, packed as this machine's archive, plus the fallback for releases without musl.
+      - run: scripts/test_install.sh target/release/zin
+      - name: Static musl build, as the release makes it
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update && sudo apt-get install -y musl-tools
+          target="$(uname -m | sed 's/arm64/aarch64/')-unknown-linux-musl"
+          cargo build --release --locked --target "$target"
+          file "target/$target/release/zin" | tee /dev/stderr | grep -q 'statically linked'
+          scripts/test_install.sh "target/$target/release/zin"
+
+  # The script as it stands against the newest published release, piped as
+  # the README shows it.
+  latest-release:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          sh < install.sh
+          "$HOME/.local/bin/zin" --version
+          "$HOME/.local/bin/zin" check examples/account.zin

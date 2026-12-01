@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- One-line installer: `curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh`
+  picks the right release archive, verifies it against `SHA256SUMS` and
+  installs to `~/.local/bin` (`--version`, `--to`). Releases add static musl
+  Linux builds, attach `install.sh`, run each native binary before
+  publishing and install the published release on Linux and macOS.
 - Browser verification (`zin-verify/playwright`):
   - `bind()` maps actions to accessible buttons and gated responses and
     fields to `role`, `testId`, `text(css)` or functions; CSS text fields are
