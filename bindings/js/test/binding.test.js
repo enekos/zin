@@ -283,3 +283,145 @@ test("maxSteps shortens the generated tours", () => {
   assert.throws(() => loadPlan(ACCOUNT, { maxSteps: 0 }), PlanError);
   assert.throws(() => loadPlan(ACCOUNT, { maxSteps: 40, bin: "/nonexistent/zin" }), /--max-steps 40/);
 });
+
+test("refusals() checks a run of refused calls at once and falls back when it declines", async () => {
+  const plan = loadPlan(ACCOUNT);
+  const batched = [];
+  const declined = [];
+  const titles = [];
+  const options = {
+    step: (text, body) => {
+      titles.push(text);
+      return body();
+    },
+  };
+  for (const planTest of plan.tests) {
+    await runTest(plan, planTest, () => ({ ...adapter()(), refusals: async (calls) => (batched.push(calls.length), true) }), options);
+    await runTest(plan, planTest, () => ({ ...adapter()(), refusals: async (calls) => (declined.push(calls.length), false) }));
+  }
+  assert.ok(batched.length > 0 && batched.some((size) => size > 1), "no run of refusals was batched");
+  assert.deepEqual(declined, batched);
+  assert.ok(titles.some((title) => title.startsWith("reject ") && title.includes(", reject ")));
+  await assert.rejects(
+    check(ACCOUNT, () => ({ ...adapter("cap")(), refusals: async () => false })),
+    diverges(/accepted deposit\(\d\), but the specification rejects it/),
+  );
+});
+
+test("a failed batch of refusals is located at its first call", async () => {
+  const plan = loadPlan(ACCOUNT);
+  const planTest = plan.tests.find((candidate) => candidate.steps.some(([, to]) => to < 0));
+  const first = planTest.steps.findIndex(([, to]) => to < 0);
+  const action = plan.calls[planTest.steps[first][0]].action;
+  const located = [];
+  const lying = () => {
+    const real = adapter()();
+    let checked = false;
+    return {
+      ...real,
+      refusals: async () => ((checked = true), true),
+      observe: () => (checked ? { ...real.observe(), balance: -1 } : real.observe()),
+    };
+  };
+  await assert.rejects(
+    runTest(plan, planTest, lying, {
+      location: (name) => ({ file: "account.zin", line: name.length, column: 1, name }),
+      step: (text, body, location) => (location && located.push([text, location.name]), body()),
+    }),
+    diverges(/after checking refusals/),
+  );
+  assert.ok(located.some(([text, name]) => text.startsWith("reject ") && name === action), JSON.stringify(located));
+});
+
+test("the Playwright coverage reporter counts final attempts and names repeated suites", async () => {
+  const { coverageModel, coverageRecord } = await import("../coverage.cjs");
+  const { default: ZinReporter } = await import("../playwright-reporter.cjs");
+  const plan = loadPlan(ACCOUNT);
+  const model = coverageModel(plan, "Bank");
+  const [first] = plan.tests;
+  const record = (attempted, matched) =>
+    Buffer.from(JSON.stringify(coverageRecord(model, first, { attempted, matched, fields: new Set(["balance"]) })));
+  const result = (status, retry, attempted, matched) => ({
+    status, retry, attachments: [{ name: "zin-coverage", body: record(attempted, matched) }],
+  });
+  const test = (project) => ({ retries: 1, parent: { titlePath: () => ["", project, "a.spec.ts", "Bank", first.name] } });
+  const reporter = new ZinReporter();
+  reporter.onTestEnd(test("chromium"), result("failed", 0, 1, 0));
+  reporter.onTestEnd(test("chromium"), result("passed", 1, first.steps.length, first.steps.length));
+  reporter.onTestEnd(test("firefox"), result("passed", 0, 1, 1));
+  const lines = [];
+  const log = console.log;
+  console.log = (line) => lines.push(line);
+  try {
+    reporter.onEnd();
+  } finally {
+    console.log = log;
+  }
+  assert.equal(lines.length, 2, lines.join("\n"));
+  assert.match(lines.find((line) => line.includes("chromium")), /, 0 failed/);
+  assert.ok(lines.every((line) => /^Zin Bank \[/.test(line)), lines.join("\n"));
+});
+
+test("restore seeds the requested model state and compares it before any action", async () => {
+  const plan = loadPlan(ACCOUNT, { restore: true, maxSteps: 2 });
+  const item = plan.tests.find(test => test.from > 0);
+  assert.ok(item);
+  await assert.rejects(runTest(plan, item, adapter()), /needs adapter.restore/);
+  let restored;
+  await assert.rejects(runTest(plan, item, () => ({
+    actions: {}, restore(state) { restored = state; }, observe: () => ({ balance: -100 }),
+  })), /after restoring state, balance/);
+  assert.deepEqual(restored, plan.states[item.from]);
+});
+
+test("restored tests pass with a faithful restore() and blame a wrong one", async () => {
+  const plan = loadPlan(ACCOUNT, { restore: true });
+  assert.equal(plan.zin, "plan/2");
+  assert.equal(plan.restore, true);
+  const restored = plan.tests.filter((item) => item.from > 0);
+  assert.ok(restored.length > 0);
+  const restoring = (faithful) => () => {
+    let account = new Account();
+    return {
+      actions: {
+        deposit: ({ amount }) => account.deposit(amount),
+        withdraw: ({ amount }) => account.withdraw(amount),
+        close: () => account.close(),
+        reopen: () => account.reopen(),
+      },
+      rejects: (error) => error instanceof RangeError,
+      restore(state) {
+        account = new Account();
+        if (faithful) Object.assign(account, state);
+      },
+      observe: () => ({ balance: account.balance, status: account.status }),
+    };
+  };
+  for (const item of restored) await runTest(plan, item, restoring(true));
+  await assert.rejects(
+    runTest(plan, restored.find((item) => plan.states[item.from].balance !== 0), restoring(false)),
+    diverges(/after restoring state[\s\S]*suspect adapter\.restore\(\)/),
+  );
+  await assert.rejects(
+    runTest(plan, restored[0], () => ({ ...restoring(true)(), observe: undefined })),
+    /needs adapter\.observe\(\)/,
+  );
+});
+
+test("restore options are checked and a plan without restored tests stays plan/1", () => {
+  assert.throws(() => loadPlan(ACCOUNT, { restore: "false" }), /restore must be true or false/);
+  const scenarios = loadPlan(ACCOUNT, { restore: true, cover: "scenarios" });
+  assert.equal(scenarios.zin, "plan/1");
+  assert.equal(scenarios.restore, true);
+  assert.ok(scenarios.tests.every((item) => item.from === undefined));
+  assert.equal(loadPlan(ACCOUNT).restore, undefined);
+});
+
+test("a planned field observed through a Map counts as observed", async () => {
+  const plan = loadPlan(ACCOUNT, { observe: ["balance"] });
+  const viaMap = () => {
+    const base = adapter()();
+    return { ...base, observe: () => new Map([["balance", base.observe().balance]]) };
+  };
+  await runTest(plan, plan.tests[0], viaMap);
+});

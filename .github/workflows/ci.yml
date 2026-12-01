@@ -28,7 +28,7 @@ jobs:
       - run: cargo build
       - name: Check and audit the examples
         run: |
-          "$ZIN_BIN" check examples/*.zin
+          "$ZIN_BIN" check examples/*.zin examples/pilots/*.zin
           for spec in examples/*.zin; do "$ZIN_BIN" audit "$spec"; done
       - uses: actions/setup-python@v5
         with:
@@ -50,10 +50,14 @@ jobs:
           npm ci
           npx playwright install --with-deps --only-shell chromium
           npm test
-      - name: React example
+      - name: React example from the npm tarball
         working-directory: examples/react-editor
         run: |
+          "$ZIN_BIN" types ../editor.zin | diff - e2e/editor-model.d.ts
+          package=$(npm pack ../../bindings/js --silent --pack-destination "$RUNNER_TEMP")
           npm ci
+          npm install --no-save --package-lock=false "$RUNNER_TEMP/$package"
+          test ! -L node_modules/zin-verify
           npx playwright install --with-deps --only-shell chromium
           npm test
       - uses: actions/setup-go@v5

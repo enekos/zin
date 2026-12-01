@@ -6,7 +6,7 @@
   "type": "object",
   "required": ["zin", "system", "fingerprint", "sources", "component", "cover", "max_steps", "step_budget", "pair_limit", "defaults", "fields", "actions", "states", "parents", "calls", "tests", "summary"],
   "properties": {
-    "zin": { "enum": ["plan/1"] },
+    "zin": { "enum": ["plan/1", "plan/2"] },
     "system": { "type": "string" },
     "fingerprint": { "type": "string", "pattern": "^[0-9a-f]{16}$" },
     "sources": {
@@ -18,6 +18,24 @@
     "max_steps": { "type": "integer", "minimum": 1 },
     "step_budget": { "type": "integer", "minimum": 1 },
     "pair_limit": { "type": ["integer", "null"], "minimum": 1 },
+    "restore": {
+      "description": "Present and true only in plans from zin plan --restore.",
+      "enum": [true]
+    },
+    "action_locations": {
+      "description": "Written by the CLI: where each action is declared, keyed by action name. file is relative to the specification's directory with / separators; line and column are one-based.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["file", "line", "column"],
+        "additionalProperties": false,
+        "properties": {
+          "file": { "type": "string" },
+          "line": { "type": "integer", "minimum": 1 },
+          "column": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
     "observe": {
       "description": "Present only in plans from zin plan --observe: the state fields the adapter's observe is taken to return, in declaration order. The identify tests rule out states that look alike under exactly these fields.",
       "type": "array",
@@ -99,6 +117,7 @@
         "required": ["name", "kind", "steps"],
         "properties": {
           "name": { "type": "string" },
+          "from": { "type": "integer", "minimum": 1, "description": "Only in plan/2: the state the test starts from after restoring it." },
           "kind": { "enum": ["scenario", "witness", "tour", "identify"] },
           "steps": {
             "type": "array",

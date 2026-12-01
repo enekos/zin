@@ -10,7 +10,16 @@ homepage = "https://github.com/enekos/zin"
 readme = "README.md"
 keywords = ["specification", "model-checking", "testing", "conformance", "formal-methods"]
 categories = ["development-tools::testing", "command-line-utilities"]
-include = ["/src", "/tests", "/examples", "/docs", "/README.md", "/LICENSE"]
+include = [
+  "/src",
+  "/tests",
+  "/examples",
+  "/docs",
+  "/README.md",
+  "/LICENSE",
+  "!node_modules",
+  "!test-results",
+]
 
 [lib]
 name = "zin"

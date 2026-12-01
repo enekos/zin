@@ -27,18 +27,24 @@ usage:
                                         state satisfying the always/never properties keeps them;
                                         --fix applies each fix a diagnostic is sure of
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
-           [--component NAME] [--observe FIELDS]
+           [--component NAME] [--observe FIELDS] [--restore]
                                         derive the conformance test plan (JSON);
                                         --component NAME tests one block of a composition;
                                         --observe a,b adds tests that confirm each state
-                                        reached when observe() returns only those fields
+                                        reached when observe() returns only those fields;
+                                        --restore starts tours at the states they cover,
+                                        for runners whose adapter has restore() (plan/2)
   zin observe <spec> [--fields a,b] [--component NAME]
                                         which states a test run can tell apart when observe()
                                         returns those fields (none: accepted/rejected only)
   zin trace <spec> <events.jsonl|-> [--symmetry on|off]
                                         check a recorded execution against the specification
   zin audit <spec>                      mutate the specification; list changes nothing notices
-  zin init <framework> <spec>           print a conformance test skeleton
+  zin types <spec>                      emit TypeScript declarations for an adapter
+  zin doctor <spec> --binding FILE      diagnose a Playwright adapter exported by FILE
+                                        (exit 1: findings, 2: setup problem)
+  zin init <framework> <spec> [--url URL]
+                                        print a test skeleton; --url inspects a page (playwright)
                                         (pytest, unittest, jest, vitest, node, playwright,
                                         testing-library, go, rust, junit)
   zin report <spec>                     Markdown report with Mermaid diagrams
@@ -592,7 +598,7 @@ fn explain(args: &[String]) -> Result<Output> {
 }
 
 fn plan(args: &[String]) -> Result<Output> {
-    let arguments = Arguments::parse(
+    let arguments = Arguments::parse_with_flags(
         args,
         &[
             "out",
@@ -603,8 +609,12 @@ fn plan(args: &[String]) -> Result<Output> {
             "component",
             "observe",
         ],
+        &["restore"],
     )?;
-    let mut options = PlanOptions::default();
+    let mut options = PlanOptions {
+        restore: arguments.flag("restore"),
+        ..PlanOptions::default()
+    };
     if let Some(cover) = arguments.option("cover") {
         options.cover = Cover::parse(cover)?;
     }
@@ -649,7 +659,30 @@ fn plan(args: &[String]) -> Result<Output> {
     } else {
         String::new()
     };
-    let mut text = plan.to_json(&verification).to_compact();
+    let entry = std::path::Path::new(arguments.one("specification file")?);
+    let base = entry.parent().unwrap_or(std::path::Path::new(""));
+    let locations = verification
+        .model
+        .actions
+        .iter()
+        .filter_map(|action| {
+            let span = spec.statement_span(action.line)?;
+            let file = std::path::Path::new(&span.file).strip_prefix(base).ok()?;
+            Some((
+                action.name.clone(),
+                Json::object([
+                    ("file", Json::str(file.to_string_lossy().replace('\\', "/"))),
+                    ("line", Json::count(span.line)),
+                    ("column", Json::count(span.column)),
+                ]),
+            ))
+        })
+        .collect();
+    let mut json = plan.to_json(&verification);
+    if let Json::Object(entries) = &mut json {
+        entries.push(("action_locations".to_string(), Json::Object(locations)));
+    }
+    let mut text = json.to_compact();
     text.push('\n');
     match arguments.option("out") {
         Some(path) => {
@@ -882,8 +915,33 @@ fn run_audit(args: &[String]) -> Result<Output> {
     })
 }
 
+fn browser_tool(command: &str, spec: &str, argument: &str) -> Result<Output> {
+    // Exit 1 is reserved for doctor's findings: every setup problem exits 2.
+    let script = "Promise.resolve().then(() => require('zin-verify/browser-tools').main(process.argv.slice(1))).catch(e => { console.error(e?.code === 'MODULE_NOT_FOUND' ? 'zin ' + process.argv[1] + ' needs zin-verify and @playwright/test installed in this project: ' + e.message.split('\\n')[0] : (e?.message ?? String(e))); process.exitCode = 2 })";
+    let mut node = std::process::Command::new("node");
+    if std::env::var_os("ZIN_BIN").is_none() {
+        node.env(
+            "ZIN_BIN",
+            std::env::current_exe().map_err(|e| Error::usage(e.to_string()))?,
+        );
+    }
+    let result = node
+        .args(["-e", script, "--", command, spec, argument])
+        .output()
+        .map_err(|e| Error::usage(format!("the browser tools require Node.js: {e}")))?;
+    Ok(Output {
+        code: result
+            .status
+            .code()
+            .and_then(|n| u8::try_from(n).ok())
+            .unwrap_or(2),
+        stdout: String::from_utf8_lossy(&result.stdout).into_owned(),
+        stderr: String::from_utf8_lossy(&result.stderr).into_owned(),
+    })
+}
+
 fn init(args: &[String]) -> Result<Output> {
-    let arguments = Arguments::parse(args, &[])?;
+    let arguments = Arguments::parse(args, &["url"])?;
     let [framework, spec] = arguments.positional.as_slice() else {
         return Err(Error::usage(format!(
             "init needs a framework ({}) and a specification file",
@@ -891,6 +949,12 @@ fn init(args: &[String]) -> Result<Output> {
         )));
     };
     let framework = Framework::parse(framework)?;
+    if let Some(url) = arguments.option("url") {
+        if framework != Framework::Playwright {
+            return Err(Error::usage("--url needs the playwright framework"));
+        }
+        return browser_tool("init", spec, url);
+    }
     let verification = load(spec)?;
     let file = std::path::Path::new(spec)
         .file_name()
@@ -932,7 +996,20 @@ fn dispatch(args: &[String]) -> Result<Output> {
         "trace" => trace(rest),
         "audit" => run_audit(rest),
         "observe" => observe(rest),
+        "types" => {
+            let arguments = Arguments::parse(rest, &[])?;
+            let spec = load_spec(arguments.one("specification file")?)?;
+            let model = crate::Model::compile(&spec)?;
+            Ok(ok(crate::typescript::declarations(&model)))
+        }
         "init" => init(rest),
+        "doctor" => {
+            let args = Arguments::parse(rest, &["binding"])?;
+            let binding = args
+                .option("binding")
+                .ok_or_else(|| Error::usage("doctor needs --binding FILE"))?;
+            browser_tool("doctor", args.one("specification file")?, binding)
+        }
         "report" => {
             let arguments = Arguments::parse(rest, &[])?;
             Ok(ok(render_markdown(&load(

@@ -1,0 +1,24 @@
+system "Reordered socket replies"
+
+type id is one of first, second
+
+state
+  pending: map from id to boolean initially map {each: false}
+  received: one of none, first, second initially none
+
+action request(n: id)
+  only when not pending[n]
+  pending[n] becomes true
+
+action deliver(n: id)
+  only when pending[n]
+  pending[n] becomes false
+  received becomes n
+
+scenario "Second reply overtakes first"
+  request(first)
+  request(second)
+  deliver(second)
+  expect received is second
+  deliver(first)
+  expect refusal of deliver(first)

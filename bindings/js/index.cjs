@@ -112,6 +112,12 @@ const fresh = (plan, spec) => currentFingerprint(spec, plan.sources) === plan.fi
 function compatible(plan, requested, explicit) {
   if ((plan.component ?? null) !== (requested.component ?? null)) return false;
   const defaults = plan.defaults !== null && typeof plan.defaults === "object" ? plan.defaults : {};
+  if ((requested.restore !== undefined || !explicit) && (plan.restore === true) !== !!requested.restore) return false;
+  const observed = plan.observe;
+  if (requested.observe !== undefined) {
+    if (!Array.isArray(observed) || observed.length !== requested.observe.length ||
+        !requested.observe.every(field => observed.includes(field))) return false;
+  } else if (!explicit && observed !== undefined) return false;
   return PLANNING_OPTIONS.every((key) => {
     if (key in requested) return key in plan && plan[key] === requested[key];
     if (explicit) return true;
@@ -120,8 +126,8 @@ function compatible(plan, requested, explicit) {
 }
 
 function validate(plan, origin) {
-  if (plan === null || typeof plan !== "object" || plan.zin !== PLAN_FORMAT) {
-    throw new PlanError(`${origin} is not a ${PLAN_FORMAT} file`);
+  if (plan === null || typeof plan !== "object" || ![PLAN_FORMAT, "plan/2"].includes(plan.zin)) {
+    throw new PlanError(`${origin} is not a ${PLAN_FORMAT} or plan/2 file`);
   }
   try {
     const params = new Map(plan.actions.map((action) => [action.name, action.params.length]));
@@ -143,6 +149,9 @@ function validate(plan, origin) {
       throw new PlanError("the plan is malformed: states and parents do not line up");
     }
     for (const test of plan.tests) {
+      if (test.from !== undefined && (plan.zin !== "plan/2" || !Number.isInteger(test.from) || test.from < 1 || test.from >= states)) {
+        throw new PlanError("the plan is malformed: invalid restore state");
+      }
       for (const [call, to] of test.steps) {
         if (!(call >= 0 && call < plan.calls.length && to >= -1 && to < states)) {
           throw new PlanError(`the plan is malformed: step [${call},${to}] is out of range`);
@@ -178,6 +187,20 @@ function loadPlan(spec, options = {}) {
   const path = toPath(spec);
   const requested = {};
   const args = ["plan", path];
+  if (options.restore !== undefined && typeof options.restore !== "boolean") {
+    throw new PlanError(`restore must be true or false, not ${JSON.stringify(options.restore)}`);
+  }
+  if (options.restore === true) {
+    requested.restore = true;
+    args.push("--restore");
+  }
+  if (options.observe !== undefined) {
+    if (!Array.isArray(options.observe) || options.observe.some(field => typeof field !== "string" || !field || field.includes(","))) {
+      throw new PlanError("observe must be an array of field names");
+    }
+    requested.observe = [...new Set(options.observe)];
+    args.push("--observe", requested.observe.join(","));
+  }
   for (const [name, key, flag] of OPTIONS) {
     const value = options[name];
     if (value === undefined || value === null) continue;
@@ -331,6 +354,9 @@ class Runner {
     this.observeInterval = options.observeInterval ?? OBSERVE_INTERVAL_MS;
     // Counts steps attempted and matched, and fields observed, for reporters.
     this.progress = options.progress;
+    this.location = options.location;
+    this.monitor = options.monitor;
+    this.onState = options.onState;
     this.params = new Map(
       plan.actions.map((action) => [action.name, action.params.map((param) => param.name)]),
     );
@@ -355,6 +381,13 @@ class Runner {
   /** One observation: `{ message, waitable }`; only a wrong value can still become right. */
   async mismatch(adapter, state, after, progress) {
     const observed = await adapter.observe();
+    const projection = this.plan.observe ?? [];
+    const has = observed instanceof Map
+      ? (field) => [...observed.keys()].some((key) => String(key) === field)
+      : (field) => observed !== null && typeof observed === "object" && Object.hasOwn(observed, field);
+    for (const field of projection) {
+      if (!has(field)) return { message: `observe() omitted the planned field '${field}'` };
+    }
     if (observed === null || observed === undefined) return null;
     if (typeof observed !== "object" || Array.isArray(observed) || observed instanceof Set) {
       const kind = Array.isArray(observed) ? "an array" : observed instanceof Set ? "a set" : typeof observed;
@@ -386,7 +419,9 @@ class Runner {
 
   /** Compares what the adapter observes with a model state, waiting up to `observeTimeout` for it to match. */
   async compare(adapter, state, after, progress) {
-    if (typeof adapter.observe !== "function") return null;
+    if (typeof adapter.observe !== "function") {
+      return this.plan.observe?.length ? "the plan requires an observe() function" : null;
+    }
     const deadline = Date.now() + this.observeTimeout;
     for (;;) {
       const found = await this.mismatch(adapter, state, after, progress);
@@ -415,14 +450,66 @@ class Runner {
   }
 
   /** The `[step number, message]` of the first divergence, if any. */
-  async run(adapter, steps, progress) {
-    let message = await this.compare(adapter, 0, "before any action", progress);
+  async run(adapter, steps, progress, from = 0) {
+    if (from !== 0) {
+      if (typeof adapter.restore !== "function") throw new PlanError("this plan needs adapter.restore(state)");
+      // Without an observation nothing confirms that restore() reached the state.
+      if (typeof adapter.observe !== "function") throw new PlanError("a test that starts from a restored state needs adapter.observe()");
+      await adapter.restore(structuredClone(this.plan.states[from]));
+      if (adapter.settle) await adapter.settle();
+    }
+    let message = await this.compare(adapter, from, from ? "after restoring state" : "before any action", progress);
     if (message) return [0, message];
-    let state = 0;
-    for (const [index, step] of steps.entries()) {
+    const monitor = this.monitor && await this.monitor();
+    try {
+      return await this.runSteps(adapter, steps, progress, from, monitor);
+    } finally {
+      if (monitor) await monitor.dispose();
+    }
+  }
+
+  async runSteps(adapter, steps, progress, state, monitor) {
+    const seen = new Set();
+    // Probes run on the test's own run, not again on the replays that explain a divergence.
+    const visit = async id => {
+      if (this.onState && !this.replaying && !seen.has(id)) {
+        seen.add(id);
+        await this.onState(structuredClone(this.plan.states[id]), id);
+      }
+    };
+    let message = await monitor?.allow([this.plan.states[state]]);
+    if (message) return [0, message];
+    await visit(state);
+    let replayUntil = 0;
+    for (let index = 0; index < steps.length; index++) {
+      const step = steps[index];
       const [callId, to] = step;
       const call = this.plan.calls[callId];
       if (progress) progress.attempted = index + 1;
+      if (monitor) {
+        const allowed = [this.plan.states[state]];
+        if (to >= 0) allowed.push(this.plan.states[to]);
+        message = await monitor.allow(allowed);
+        if (message) return [index + 1, message];
+      }
+      if (to < 0 && adapter.refusals && index >= replayUntil) {
+        let end = index + 1;
+        while (end < steps.length && steps[end][1] < 0) end++;
+        replayUntil = end;
+        const calls = steps.slice(index, end).map(([id]) => this.plan.calls[id]);
+        const refused = await adapter.refusals(calls);
+        if (refused === true) {
+          message = await this.step(calls.map(call => `reject ${call.text}`).join(", "), async () => {
+            if (adapter.settle) await adapter.settle();
+            return this.compare(adapter, state, "after checking refusals", progress);
+          }, this.location?.(calls[0].action));
+          if (progress) progress.attempted = end;
+          if (message) return [end, message];
+          if (progress) progress.matched = end;
+          index = end - 1;
+          continue;
+        }
+      }
       message = await this.step(this.text(step), async () => {
         const accepted = await this.perform(adapter, call);
         if (typeof adapter.settle === "function") await adapter.settle();
@@ -434,18 +521,20 @@ class Runner {
         return accepted
           ? `the implementation accepted ${call.text}, but the specification rejects it`
           : `the implementation rejected ${call.text}, but the specification allows it`;
-      });
+      }, this.location?.(call.action));
+      if (!message && monitor) message = await monitor.allow([this.plan.states[state]]);
       if (message) return [index + 1, message];
+      if (this.onState && to >= 0) await visit(state);
       if (progress) progress.matched = index + 1;
+    }
+    if (monitor) {
+      message = await monitor.allow([this.plan.states[state]]);
+      if (message) return [steps.length, message];
     }
     return null;
   }
 
-  shortest(steps, failed) {
-    let state = 0;
-    for (const [, to] of steps.slice(0, failed - 1)) {
-      if (to >= 0) state = to;
-    }
+  pathTo(state) {
     const path = [];
     while (this.plan.parents[state] !== null) {
       const [parent, call] = this.plan.parents[state];
@@ -453,8 +542,14 @@ class Runner {
       state = parent;
     }
     path.reverse();
-    path.push(steps[failed - 1]);
     return path;
+  }
+
+  shortest(steps, failed, state) {
+    for (const [, to] of steps.slice(0, failed - 1)) {
+      if (to >= 0) state = to;
+    }
+    return [...this.pathTo(state), steps[failed - 1]];
   }
 
   async withAdapter(factory, body) {
@@ -466,27 +561,55 @@ class Runner {
     }
   }
 
+  async replay(factory, steps) {
+    this.replaying = true;
+    try {
+      return await this.withAdapter(factory, (adapter) => this.run(adapter, steps));
+    } finally {
+      this.replaying = false;
+    }
+  }
+
   async check(test, factory) {
     const steps = test.steps;
     const progress = this.progress;
-    const found = await this.withAdapter(factory, (adapter) => this.run(adapter, steps, progress));
+    const found = await this.withAdapter(factory, (adapter) => this.run(adapter, steps, progress, test.from));
     if (found === null) return;
     const [failed, message] = found;
     const taken = steps.slice(0, failed);
     const digest = this.plan.fingerprint ?? "";
     const scenario =
       'scenario "Replay divergence"\n' +
-      (taken.map((step) => `  ${this.text(step, "expect refusal of")}`).join("\n") || "  expect true");
+      ([...this.pathTo(test.from ?? 0), ...taken].map((step) => `  ${this.text(step, "expect refusal of")}`).join("\n") || "  expect true");
     let report =
       `${this.plan.system}: implementation diverges from the specification ` +
       `in test "${test.name}" at step ${failed}\n${message}\nsteps taken:\n${this.listing(taken)}` +
       `\nspec fingerprint: ${digest}\n${scenario}`;
+    if (test.from) report += `\nstarted by restoring state ${test.from}: ${show(this.plan.states[test.from])}`;
+    if (test.from) {
+      // Tell a wrong restore() from a wrong implementation: reach the same
+      // start by actions from the initial state and replay what was taken.
+      const full = [...this.pathTo(test.from), ...taken];
+      let again;
+      try {
+        again = await this.replay(factory, full);
+      } catch (error) {
+        report += `\nthe replay from the initial state raised: ${error?.message ?? error}`;
+        throw new Divergence(report, digest, scenario);
+      }
+      report += again === null
+        ? "\nreplaying from the initial state without restore() does not diverge: suspect adapter.restore()"
+        : `\nreplaying from the initial state without restore() diverges too, at step ${again[0]}:\n${again[1]}`;
+      throw new Divergence(report, digest, scenario);
+    }
     if (failed > 0) {
-      const short = this.shortest(steps, failed);
+      const location = this.location?.(this.plan.calls[steps[failed - 1][0]].action);
+      if (location) report += `\nspecification: ${location.file}:${location.line}:${location.column}`;
+      const short = this.shortest(steps, failed, test.from ?? 0);
       if (short.length < taken.length) {
         let again;
         try {
-          again = await this.withAdapter(factory, (adapter) => this.run(adapter, short));
+          again = await this.replay(factory, short);
         } catch (error) {
           report += `\nthe shorter replay raised: ${error?.message ?? error}`;
           throw new Divergence(report, digest, scenario);

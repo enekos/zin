@@ -1,0 +1,24 @@
+system "Debounced autosave"
+
+state
+  draft: 0..2 initially 0
+  saved: 0..2 initially 0
+  remaining: 0..2 initially 0
+
+action edit
+  only when draft < 2
+  draft becomes draft + 1
+  remaining becomes 2
+
+action tick
+  remaining becomes if remaining is 0 then 0 else remaining - 1
+  saved becomes if remaining is 1 then draft else saved
+
+scenario "Editing resets the debounce"
+  edit
+  tick
+  edit
+  tick
+  expect saved is 0
+  tick
+  expect saved is 2

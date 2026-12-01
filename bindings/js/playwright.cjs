@@ -18,8 +18,15 @@
 //
 // `verify` registers one Playwright test per plan test; every step is a `test.step`.
 
-const { basename } = require("node:path");
+const { basename, dirname, resolve } = require("node:path");
+const { existsSync } = require("node:fs");
 const { fileURLToPath } = require("node:url");
+const { coverageModel, coverageRecord } = require("./coverage.cjs");
+const { dialogs, permissions, visibility, messages } = require("./events.cjs");
+const { monitor } = require("./monitor.cjs");
+const { hermetic } = require("./hermetic.cjs");
+const { Channel, socketFrames, eventStream, clock, navigation, connectivity, actors } = require("./channels.cjs");
+const { binding, button, response, role, oneOf, text, testId } = require("./bind.cjs");
 const { PlanError, Rejected, loadPlan, runTest } = require("./index.cjs");
 
 // How long an observation may take to match the specification: Playwright's own default for `expect`.
@@ -60,20 +67,65 @@ function playwrightTest(options) {
  */
 function verify(spec, factory, options = {}) {
   const test = playwrightTest(options);
-  const plan = loadPlan(spec, options);
+  const planFile = String(spec).endsWith(".json");
+  if (factory.fields && options.observe !== undefined && (options.observe.length !== factory.fields.length ||
+      !factory.fields.every(field => options.observe.includes(field)))) {
+    throw new PlanError("observe must match the fields the binding reads, or be left out");
+  }
+  const plan = loadPlan(spec, factory.fields && !planFile ? { ...options, observe: factory.fields } : options);
+  if (factory.fields && planFile && (!Array.isArray(plan.observe) || plan.observe.length !== factory.fields.length ||
+      !factory.fields.every(field => plan.observe.includes(field)))) {
+    throw new PlanError("the plan's observation must match the binding fields");
+  }
+  const path = spec instanceof URL || String(spec).startsWith("file:") ? fileURLToPath(spec) : String(spec);
+  // Locations are relative to the specification's directory, which a plan
+  // file only names when it sits next to its specification.
+  const base = !path.endsWith(".json")
+    ? dirname(path)
+    : path.endsWith(".plan.json") && existsSync(`${path.slice(0, -".plan.json".length)}.zin`)
+      ? dirname(path)
+      : null;
   const run = {
     observeTimeout: options.observeTimeout ?? OBSERVE_TIMEOUT_MS,
     observeInterval: options.observeInterval,
-    step: (text, body) => test.step(text, body),
+    location(action) {
+      const at = plan.action_locations?.[action];
+      return at && base !== null ? { ...at, file: resolve(base, at.file) } : undefined;
+    },
+    step: (text, body, location) => test.step(text, body, location && { location }),
   };
-  const path = spec instanceof URL ? fileURLToPath(spec) : String(spec);
-  test.describe(options.name ?? `${plan.system} conforms to ${basename(path)}`, () => {
+  const suite = options.name ?? `${plan.system} conforms to ${basename(path)}`;
+  const model = options.coverage && coverageModel(plan, suite);
+  test.describe(suite, () => {
+    if (options.hermetic) test.use({ serviceWorkers: "block" });
     for (const planTest of plan.tests) {
       test(
         planTest.name,
-        testBody(options.fixtures ?? ["page"], (fixtures, testInfo) =>
-          runTest(plan, planTest, () => factory(fixtures, testInfo), run),
-        ),
+        testBody(options.fixtures ?? ["page"], async (fixtures, testInfo) => {
+          const progress = model ? { attempted: 0, matched: 0, fields: new Set() } : undefined;
+          const guard = options.hermetic && await hermetic(fixtures.page, options.hermetic);
+          let failure;
+          try {
+            await runTest(plan, planTest, () => factory(fixtures, testInfo), {
+              ...run, progress,
+              onState: options.onState && ((state, id) => options.onState(state, fixtures.page, { id, testInfo })),
+              monitor: options.monitor && (() => monitor(fixtures.page, options.monitor, plan.fields)),
+            });
+          } catch (error) {
+            failure = error;
+            throw error;
+          } finally {
+            if (model) await testInfo.attach("zin-coverage", {
+              contentType: "application/json",
+              body: Buffer.from(JSON.stringify(coverageRecord(model, planTest, progress))),
+            });
+            // An ungated request is reported with a divergence, never instead of it.
+            if (guard) await guard.dispose().catch((ungated) => {
+              if (!failure) throw ungated;
+              if (failure instanceof Error) failure.message += `\n${ungated.message}`;
+            });
+          }
+        }),
       );
     }
   });
@@ -103,24 +155,19 @@ async function fill(locator, value, options) {
  * Holds every request to a URL until the test decides its outcome, which
  * turns "the server answers" into an action the plan can order like any other.
  */
-class Gate {
+class Gate extends Channel {
   constructor(target, url, options = {}) {
+    super(`request to ${url}`);
     this.target = target;
     this.url = url;
     this.timeout = options.timeout ?? REQUEST_TIMEOUT_MS;
-    this.held = [];
     this.arrived = 0;
     this.waiting = [];
     this.handler = (route) => {
-      this.held.push(route);
+      this.hold(route);
       this.arrived += 1;
       for (const wake of this.waiting.splice(0)) wake();
     };
-  }
-
-  /** How many requests are held. */
-  get pending() {
-    return this.held.length;
   }
 
   /** The held requests, oldest first. */
@@ -144,7 +191,10 @@ class Gate {
       let timer;
       await new Promise((resolve) => {
         this.waiting.push(resolve);
-        timer = setTimeout(resolve, left);
+        timer = setTimeout(() => {
+          this.waiting = this.waiting.filter(wake => wake !== resolve);
+          resolve();
+        }, left);
       });
       clearTimeout(timer);
     }
@@ -152,9 +202,7 @@ class Gate {
   }
 
   take(match) {
-    const index = match ? this.held.findIndex((route) => match(route.request())) : 0;
-    if (index < 0 || index >= this.held.length) throw new Rejected(`no request to ${this.url} is waiting`);
-    return this.held.splice(index, 1)[0];
+    return super.take(match && (route => match(route.request())));
   }
 
   /**
@@ -191,4 +239,5 @@ async function gate(target, url, options) {
   return held;
 }
 
-module.exports = { Rejected, Gate, verify, actionable, click, fill, gate };
+const bind = binding({ gate, click });
+module.exports = { dialogs, permissions, visibility, messages, Channel, socketFrames, eventStream, clock, navigation, connectivity, actors, bind, button, response, role, oneOf, text, testId, Rejected, Gate, verify, actionable, click, fill, gate, hermetic };

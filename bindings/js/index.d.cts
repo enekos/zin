@@ -2,9 +2,20 @@ export type Scalar = number | boolean | string;
 export type Observed = Record<string, Scalar | Record<string, Scalar> | Map<Scalar, Scalar>>;
 export type Awaitable<T> = T | Promise<T>;
 
+// A specification can narrow the parameter names and domains of each action.
+type Action = { invoke(args: Record<string, Scalar>): Awaitable<unknown> }["invoke"];
+
 export interface Adapter {
   /** One function per action; arguments arrive as an object keyed by parameter name. Return `false` or throw a rejection to refuse. */
-  actions: Record<string, (args: Record<string, Scalar>) => Awaitable<unknown>>;
+  actions: Record<string, Action>;
+  /**
+   * Put the implementation directly into `state`, for tests planned with
+   * `restore: true` that start there. `state` is the plan's JSON value: sets
+   * and lists are arrays, maps and records objects. Needs `observe`.
+   */
+  restore?: (state: Plan["states"][number]) => Awaitable<void>;
+  /** Return true only when all these actions would refuse without side effects. Otherwise replay them individually. */
+  refusals?: (calls: Plan["calls"]) => Awaitable<boolean>;
   /** Which thrown errors mean "the implementation refused this action". */
   rejects?: (error: unknown) => boolean;
   /**
@@ -20,15 +31,24 @@ export interface Adapter {
 
 export type Factory = () => Awaitable<Adapter>;
 
+/** A declaration in the specification: an absolute file, one-based line and column. */
+export interface SpecLocation {
+  file: string;
+  line: number;
+  column: number;
+}
+
 export interface PlanTest {
   name: string;
+  /** Only in plan/2: the state `adapter.restore` starts the test from. Absent means the initial state. */
+  from?: number;
   kind: "scenario" | "witness" | "tour" | "identify";
   /** `[call, to]`; `to` is -1 when the call must be rejected. */
   steps: [number, number][];
 }
 
 export interface Plan {
-  zin: "plan/1";
+  zin: "plan/1" | "plan/2";
   system: string;
   fingerprint: string;
   /** Included files by path relative to the specification, each with its FNV-1a 64 hash. */
@@ -43,6 +63,10 @@ export interface Plan {
   defaults: { cover: Cover; max_steps: number; step_budget: number; pair_limit: number | null };
   /** Present only in plans from `zin plan --observe`: the fields observe() is taken to return. */
   observe?: string[];
+  /** Present and true in plans from `zin plan --restore`. */
+  restore?: true;
+  /** Present in plans written by the CLI: each action's declaration, relative to the specification's directory. */
+  action_locations?: Record<string, SpecLocation>;
   fields: { name: string; type: unknown }[];
   actions: { name: string; params: { name: string; type: unknown }[] }[];
   states: Record<string, unknown>[];
@@ -69,6 +93,9 @@ export type Cover = "transitions" | "states" | "actions" | "scenarios" | "pairs"
  */
 export interface PlanOptions {
   cover?: Cover;
+  observe?: string[];
+  /** Start tours at the states they cover, via `adapter.restore` (`zin plan --restore`). */
+  restore?: boolean;
   /** A pre-derived plan file to use instead of running `zin plan`. */
   plan?: string | URL;
   /** Path of the `zin` binary; defaults to `$ZIN_BIN`, then `zin` on PATH. */
@@ -94,7 +121,13 @@ export interface RunOptions {
   /** Pause between two observations, in milliseconds (default 20). */
   observeInterval?: number;
   /** Wraps every step, for frameworks that report steps; must return what `body` returns. */
-  step?: <T>(text: string, body: () => Promise<T>) => Awaitable<T>;
+  step?: <T>(text: string, body: () => Promise<T>, location?: SpecLocation) => Awaitable<T>;
+  /** Where an action is declared, for frameworks that link steps to source. */
+  location?: (action: string) => SpecLocation | undefined;
+  /** Called once per canonical state a test reaches, on the test's own run but not on the replays that explain a divergence. */
+  onState?: (state: Plan["states"][number], id: number) => Awaitable<void>;
+  /** Starts a monitor for one run: `allow(states)` returns a failure message if a sample matched none of them. */
+  monitor?: () => Awaitable<{ allow(states: Plan["states"]): Awaitable<string | undefined>; dispose(): Awaitable<void> }>;
 }
 
 // `any`, so that a framework's own `describe` and `test` types fit whatever they expect a body to return.

@@ -1,0 +1,53 @@
+name: Publish zin-verify
+on:
+  # Publish only after the release workflow for the same tag has succeeded.
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag to publish to npm
+        required: true
+env:
+  TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+permissions:
+  contents: read
+jobs:
+  npm:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (vars.PUBLISH_NPM == 'true' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Validate release tag
+        shell: bash
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: Confirm the tag matches the npm package
+        working-directory: bindings/js
+        run: test "v$(node -p 'require("./package.json").version')" = "$TAG"
+      - name: Package contents
+        working-directory: bindings/js
+        run: npm pack --dry-run
+      - name: Publish
+        working-directory: bindings/js
+        shell: bash
+        run: |
+          channel=latest
+          [[ "$TAG" == *-* ]] && channel=next
+          npm publish --provenance --access public --tag "$channel"
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

@@ -236,3 +236,113 @@ The plan has roughly `states × calls` steps, so:
 - Appearance. Use screenshots or visual review for that; `observe` can read
   whatever a user could read, but it reads text and attributes.
 - Timing. The model orders events; it does not say how long they take.
+
+## Binding fields and controls
+
+`bind({ url, requests, actions, fields })` opens a page for each test, installs an
+optional HTTP gate before navigation, and disposes it afterwards. Buttons match an
+exact accessible name. `button("Save", { request: true })` waits for the request
+and `response(204)` answers it. Use a function `({ page, server }, args) => …`
+for any other action, including translating model symbols into input strings.
+Field readers such as `testId("draft", Number)` and `role("status")` also declare
+the projection for `zin plan --observe`. Consecutive refusals of these controls
+can share an enabledness check and observation. Custom actions replay individually.
+
+Generate your spec's TypeScript contract with `zin types editor.zin > editor.d.ts`.
+Use its `Adapter` with `satisfies` for a function adapter, or check a declarative
+map with `satisfies Binding<Actions, State>` from `zin-verify/playwright`.
+
+Use `hermetic: { seed: 1 }` to block service workers for the generated tests
+and fail a test on an ungated fetch, XHR, event stream or beacon from any page of
+the test's browser context, popups included; add `webSockets: true` to guard
+WebSockets too (off by default, since dev servers such as Vite keep an HMR socket). List endpoints that may
+reach the network in `allow` (URL prefixes, patterns or predicates). Every page
+gets a seeded `Math.random`, reduced motion and no CSS animations or transitions;
+`crypto` and `Date` are not controlled (use `clock()`), and code that waits for
+`animationend` or `transitionend` will wait forever. Install your routes in the
+adapter factory. An ungated request is appended to a divergence report rather
+than replacing it. `hermetic(pageOrContext, options)` guards contexts you create
+yourself. Use `coverage: true` and configure
+`zin-verify/playwright-reporter` as a Playwright reporter to count distinct
+attempted model operations, failures and observed fields. On shards use the
+blob reporter, collect the blobs and run
+`npx playwright merge-reports --reporter=zin-verify/playwright-reporter ./all-blob-reports`.
+
+## Environment actions
+
+| Source | Browser binding |
+| --- | --- |
+| HTTP | `gate(page, url)` holds requests for `fulfill`, `abort` or `continue`. |
+| WebSocket | Install `await socketFrames(page, url)` before connecting. Incoming frames wait for `release(predicate?)`. Supply a synchronous reply function to use a mock server. The route lives for the page's lifetime. |
+| SSE | Point an EventSource at `(await eventStream(page)).url`; passing the page lets the stream through a hermetic guard. After it opens, `hold(data, event?)` queues a native SSE event for current subscribers and `release(predicate?)` sends it. Dispose the stream in teardown. |
+| Time | Install `await clock(page)` before application timers are created. Bind model actions to `advance(milliseconds)`. The clock belongs to the browser context, so tabs of one context share it. |
+| History | `navigation(page)` offers `back`, `forward` and `reload`. Back and forward check the browser Navigation API (Chromium only) and refuse at history boundaries; the API sees only same-origin entries, so a move back to another origin is refused. |
+| Network | `connectivity(page).offline()` and `.online()` switch the browser context's connectivity. Redundant changes refuse. |
+| Actors | `await actors(browser, values, { hermetic })` isolates each actor in a context, guarded like the test's own when `hermetic` is set. Pass a context to model tabs sharing storage. Use `page(value)` and `dispose()`. |
+
+`Channel<T>` provides the common queue. `hold(value)` adds a delivery and
+`take(predicate?)` refuses when no matching item is waiting.
+The debounce, tabs and frames pilots replay the same scenarios against correct
+and deliberately faulty implementations in Chromium.
+
+## State probes and transient changes
+
+Pass `onState(state, page, { id, testInfo })` to inspect each canonical state
+on its first matched visit within a generated test. The editor attaches a
+screenshot and runs axe in this hook. A hook can also assert focus, layout or a
+performance budget. Each worker owns its page and its Playwright attachments.
+
+Pass a self-contained synchronous `monitor: () => ({ status: … })` to sample
+DOM fields at MutationObserver delivery boundaries. During an action either
+the pre-state or post-state may match. Between actions the current state must
+match. The reader runs in the document, is serialized (it cannot use test
+variables) and must return a plain object of at least one field, in the plan's
+JSON form. Each sampled field must match as strictly as `observe()`: complete
+maps and records, lists in order, sets in any order but each member once.
+After a navigation the monitor is installed again in the new document; the
+navigation itself is not sampled. Changes coalesced into one observer delivery
+produce one sample. `onState` does not run again on the replays that explain a
+divergence.
+
+A binding's `restore(state, { page, server })` puts the page directly into a
+plan state for plans derived with `restore: true`; each generated tour then
+starts at the state it covers. The state is the plan's JSON value. A divergence
+in such a test is replayed from the initial state to tell a wrong `restore`
+from a wrong application.
+
+`text(css, parse?)` reads text content from one matching element in the main
+document. A binding samples its CSS fields together in one browser command.
+Use `role`, `testId` or a function for Playwright locators. The replay-cost
+pilot runs both adapters against the same editor and projected plan, counting
+outgoing Playwright frame commands, including individual locator reads.
+Run `npm run test:cost` in `examples/pilots` with the built CLI on PATH or in `ZIN_BIN`.
+
+## Discover and check a binding
+
+From a project with `zin-verify`, `@playwright/test` and Chromium installed,
+run `zin init playwright editor.zin --url http://localhost:4173` to print a
+binding. It looks for exact accessible button names and visible state readers.
+Parameterized and unmatched actions get stubs. Review the mapping.
+
+Default-export a factory from a binding module, then run
+`zin doctor editor.zin --binding ./editor-binding.mjs`. Doctor replays the model
+in fresh Chromium pages and reports missing action implementations, controls that
+never matched in visited states, constant observations and divergences. Use the
+test application's absolute URL in that factory.
+
+`dialogs(page)` queues native dialogs. Schedule a dialog-opening action so it
+can return control to the runner, then accept or dismiss the pending dialog.
+While a dialog is open the page's script is blocked and any read of the page
+waits for the answer, so observe through
+`held.observe(read, (dialog) => ({ ...fields while the dialog is open }))`.
+`permissions(context, origin)` grants and revokes permissions in a dedicated
+context whose overrides it owns. `visibility(page, hidden)` simulates
+`document.hidden`, `visibilityState` and the visibility event in the current
+document. It does not simulate background timer throttling.
+
+Install `await messages(page, { windowMessages: true, broadcasts: ["changes"] })`
+before navigation to hold window messages and selected native BroadcastChannel
+messages. Window messages are held only when asked for, since libraries
+schedule work through `window.postMessage`. Inspect waiting payloads with `pending()` and choose the next delivery
+with `release(index)`. The queue belongs to the current document. Replayed
+messages are synthetic events and have `isTrusted === false`.
