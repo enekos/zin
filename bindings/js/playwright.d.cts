@@ -109,7 +109,8 @@ export type Binding<A, S> = {
   fields: { [K in keyof S]?: (scope: Scope) => Awaitable<S[K]> };
 };
 export function bind(config: {
-  restore?: { call(state: Observed, scope: Scope): Awaitable<void> }["call"];
+  /** Put the page into a plan state for tests planned with `restore: true`. */
+  restore?: { call(state: Plan["states"][number], scope: Scope): Awaitable<void> }["call"];
   url?: string;
   requests?: Parameters<typeof gate>[1];
   actions: Record<string, Button | ResponseAction | { call(scope: Scope, args: Record<string, Scalar>): Awaitable<unknown> }["call"]>;

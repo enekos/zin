@@ -304,6 +304,12 @@ navigation itself is not sampled. Changes coalesced into one observer delivery
 produce one sample. `onState` does not run again on the replays that explain a
 divergence.
 
+A binding's `restore(state, { page, server })` puts the page directly into a
+plan state for plans derived with `restore: true`; each generated tour then
+starts at the state it covers. The state is the plan's JSON value. A divergence
+in such a test is replayed from the initial state to tell a wrong `restore`
+from a wrong application.
+
 `text(css, parse?)` reads text content from one matching element in the main
 document. A binding samples its CSS fields together in one browser command.
 Use `role`, `testId` or a function for Playwright locators. The replay-cost
