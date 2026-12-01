@@ -108,7 +108,7 @@ function verify(spec, factory, options = {}) {
             await runTest(plan, planTest, () => factory(fixtures, testInfo), {
               ...run, progress,
               onState: options.onState && ((state, id) => options.onState(state, fixtures.page, { id, testInfo })),
-              monitor: options.monitor && (() => monitor(fixtures.page, options.monitor)),
+              monitor: options.monitor && (() => monitor(fixtures.page, options.monitor, plan.fields)),
             });
           } catch (error) {
             failure = error;

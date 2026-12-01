@@ -295,6 +295,11 @@ performance budget. Each worker owns its page and its Playwright attachments.
 Pass a self-contained synchronous `monitor: () => ({ status: … })` to sample
 DOM fields at MutationObserver delivery boundaries. During an action either
 the pre-state or post-state may match. Between actions the current state must
-match. The reader runs in the document and must return at least one field.
-Monitoring is scoped to that document. Changes coalesced into one observer
-delivery produce one sample.
+match. The reader runs in the document, is serialized (it cannot use test
+variables) and must return a plain object of at least one field, in the plan's
+JSON form. Each sampled field must match as strictly as `observe()`: complete
+maps and records, lists in order, sets in any order but each member once.
+After a navigation the monitor is installed again in the new document; the
+navigation itself is not sampled. Changes coalesced into one observer delivery
+produce one sample. `onState` does not run again on the replays that explain a
+divergence.

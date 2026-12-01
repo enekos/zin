@@ -124,6 +124,10 @@ export interface RunOptions {
   step?: <T>(text: string, body: () => Promise<T>, location?: SpecLocation) => Awaitable<T>;
   /** Where an action is declared, for frameworks that link steps to source. */
   location?: (action: string) => SpecLocation | undefined;
+  /** Called once per canonical state a test reaches, on the test's own run but not on the replays that explain a divergence. */
+  onState?: (state: Plan["states"][number], id: number) => Awaitable<void>;
+  /** Starts a monitor for one run: `allow(states)` returns a failure message if a sample matched none of them. */
+  monitor?: () => Awaitable<{ allow(states: Plan["states"]): Awaitable<string | undefined>; dispose(): Awaitable<void> }>;
 }
 
 // `any`, so that a framework's own `describe` and `test` types fit whatever they expect a body to return.

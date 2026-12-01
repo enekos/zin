@@ -470,8 +470,9 @@ class Runner {
 
   async runSteps(adapter, steps, progress, state, monitor) {
     const seen = new Set();
+    // Probes run on the test's own run, not again on the replays that explain a divergence.
     const visit = async id => {
-      if (this.onState && !seen.has(id)) {
+      if (this.onState && !this.replaying && !seen.has(id)) {
         seen.add(id);
         await this.onState(structuredClone(this.plan.states[id]), id);
       }
@@ -560,6 +561,15 @@ class Runner {
     }
   }
 
+  async replay(factory, steps) {
+    this.replaying = true;
+    try {
+      return await this.withAdapter(factory, (adapter) => this.run(adapter, steps));
+    } finally {
+      this.replaying = false;
+    }
+  }
+
   async check(test, factory) {
     const steps = test.steps;
     const progress = this.progress;
@@ -582,7 +592,7 @@ class Runner {
       const full = [...this.pathTo(test.from), ...taken];
       let again;
       try {
-        again = await this.withAdapter(factory, (adapter) => this.run(adapter, full));
+        again = await this.replay(factory, full);
       } catch (error) {
         report += `\nthe replay from the initial state raised: ${error?.message ?? error}`;
         throw new Divergence(report, digest, scenario);
@@ -599,7 +609,7 @@ class Runner {
       if (short.length < taken.length) {
         let again;
         try {
-          again = await this.withAdapter(factory, (adapter) => this.run(adapter, short));
+          again = await this.replay(factory, short);
         } catch (error) {
           report += `\nthe shorter replay raised: ${error?.message ?? error}`;
           throw new Divergence(report, digest, scenario);

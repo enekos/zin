@@ -39,10 +39,15 @@ export interface VerifyOptions<Fixtures> extends PlanOptions {
   test?: TestType<any, any>;
   /** Fixtures the factory receives; default `["page"]`. */
   fixtures?: (keyof Fixtures & string)[];
-  /** Run once per visited canonical state in a test, after its observation matches. */
-  onState?: (state: Observed, page: Page, info: { id: number; testInfo: TestInfo }) => Awaitable<void>;
-  /** Synchronous observation evaluated in the document at DOM mutation delivery boundaries. */
-  monitor?: () => Observed;
+  /** Run once per canonical state a test reaches, after the observation there matches (when the adapter observes). Not run again on divergence replays. */
+  onState?: (state: Plan["states"][number], page: Page, info: { id: number; testInfo: TestInfo }) => Awaitable<void>;
+  /**
+   * Synchronous reader evaluated in the document at DOM mutation delivery
+   * boundaries. It is serialized with `toString()`, so it cannot use
+   * variables from the test. Return a plain object of state fields, in the
+   * plan's JSON form (arrays for sets and lists, objects for maps and records).
+   */
+  monitor?: () => Record<string, unknown>;
   /** Attach operation coverage for zin-verify/playwright-reporter or a merged blob report. */
   coverage?: boolean;
   /** Fail a test on an ungated API request and seed `Math.random` on every page of the test's context. The suite blocks service workers. */
