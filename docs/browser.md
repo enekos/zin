@@ -274,11 +274,11 @@ blob reporter, collect the blobs and run
 | --- | --- |
 | HTTP | `gate(page, url)` holds requests for `fulfill`, `abort` or `continue`. |
 | WebSocket | Install `await socketFrames(page, url)` before connecting. Incoming frames wait for `release(predicate?)`. Supply a synchronous reply function to use a mock server. The route lives for the page's lifetime. |
-| SSE | Point an EventSource at `(await eventStream()).url`. After it opens, `hold(data, event?)` queues a native SSE event for current subscribers and `release(predicate?)` sends it. Dispose the stream in teardown. |
-| Time | Install `await clock(page)` before application timers are created. Bind model actions to `advance(milliseconds)`. |
-| History | `navigation(page)` offers `back`, `forward` and `reload`. Back and forward check the browser Navigation API and refuse at history boundaries. |
+| SSE | Point an EventSource at `(await eventStream(page)).url`; passing the page lets the stream through a hermetic guard. After it opens, `hold(data, event?)` queues a native SSE event for current subscribers and `release(predicate?)` sends it. Dispose the stream in teardown. |
+| Time | Install `await clock(page)` before application timers are created. Bind model actions to `advance(milliseconds)`. The clock belongs to the browser context, so tabs of one context share it. |
+| History | `navigation(page)` offers `back`, `forward` and `reload`. Back and forward check the browser Navigation API (Chromium only) and refuse at history boundaries; the API sees only same-origin entries, so a move back to another origin is refused. |
 | Network | `connectivity(page).offline()` and `.online()` switch the browser context's connectivity. Redundant changes refuse. |
-| Actors | `await actors(browser, values)` isolates each actor in a context. Pass a context to model tabs sharing storage. Use `page(value)` and `dispose()`. |
+| Actors | `await actors(browser, values, { hermetic })` isolates each actor in a context, guarded like the test's own when `hermetic` is set. Pass a context to model tabs sharing storage. Use `page(value)` and `dispose()`. |
 
 `Channel<T>` provides the common queue. `hold(value)` adds a delivery and
 `take(predicate?)` refuses when no matching item is waiting.

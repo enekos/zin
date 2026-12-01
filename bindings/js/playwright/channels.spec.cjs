@@ -1,5 +1,5 @@
 const { expect, test } = require("@playwright/test");
-const { eventStream, navigation, connectivity, Rejected } = require("zin-verify/playwright");
+const { actors, eventStream, hermetic, navigation, connectivity, Rejected } = require("zin-verify/playwright");
 
 test("native SSE events wait for release and keep their event name and lines", async ({ page }) => {
   const stream = await eventStream();
@@ -36,4 +36,39 @@ test("history and connectivity actions refuse at the boundary", async ({ page })
   await net.offline();
   await expect(net.offline()).rejects.toThrow(Rejected);
   await net.online();
+});
+
+test("an event stream passes a hermetic guard and refuses to release into a dropped connection", async ({ page }) => {
+  const guard = await hermetic(page);
+  const stream = await eventStream(page);
+  try {
+    const origin = new URL("/", stream.url).href;
+    await page.route(origin, route => route.fulfill({ contentType: "text/html", body: "<title>SSE</title>" }));
+    await page.goto(origin);
+    await page.evaluate(url => new Promise(resolve => {
+      window.source = new EventSource(url);
+      window.source.onmessage = event => window.last = event.data;
+      window.source.onopen = () => resolve();
+    }), stream.url);
+    stream.hold("kept");
+    stream.release();
+    await expect.poll(() => page.evaluate(() => window.last)).toBe("kept");
+    stream.hold("lost");
+    await page.evaluate(() => window.source.close());
+    await expect.poll(() => stream.connected).toBe(0);
+    expect(() => stream.release()).toThrow(/has disconnected/);
+    expect(stream.pending).toBe(1);
+  } finally {
+    await stream.dispose();
+  }
+  await guard.dispose();
+});
+
+test("hermetic actors report an ungated request from their own contexts", async ({ browser }) => {
+  const group = await actors(browser, ["ann", "ben"], { hermetic: true });
+  const ann = group.page("ann");
+  await ann.route("https://app.test/", route => route.fulfill({ contentType: "text/html", body: "ok" }));
+  await ann.goto("https://app.test/");
+  await ann.evaluate(() => fetch("https://api.test/whoami").catch(() => null));
+  await expect(group.dispose()).rejects.toThrow("ungated API request: GET https://api.test/whoami");
 });

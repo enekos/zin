@@ -1,6 +1,7 @@
 const { createServer } = require("node:http");
 const { once } = require("node:events");
 const { Rejected } = require("./index.cjs");
+const { hermetic } = require("./hermetic.cjs");
 
 /** FIFO by default. A predicate lets a later delivery overtake an earlier one. */
 class Channel {
@@ -37,8 +38,12 @@ async function socketFrames(page, url, reply) {
   };
 }
 
-/** Native EventSource endpoint for a test. Enqueue one event for its current subscribers. */
-async function eventStream() {
+/**
+ * Native EventSource endpoint for a test. Enqueue one event for its current
+ * subscribers. Pass the page or context that connects so the stream passes a
+ * hermetic guard.
+ */
+async function eventStream(target) {
   const clients = new Set();
   const channel = new Channel("SSE event");
   const server = createServer((request, stream) => {
@@ -50,20 +55,32 @@ async function eventStream() {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  const url = `http://127.0.0.1:${server.address().port}/events`;
+  const through = (route) => route.continue();
+  if (target) await target.route(url, through);
   return {
-    url: `http://127.0.0.1:${server.address().port}/events`,
+    url,
     get pending() { return channel.pending; },
+    /** EventSource connections currently open. */
+    get connected() { return clients.size; },
     hold(data, event = "message") {
       if (clients.size === 0) throw new Rejected("no EventSource is connected");
       if (/[\r\n]/.test(event)) throw new TypeError("SSE event names must occupy one line");
       channel.hold({ data, event, targets: [...clients] });
     },
     release(match) {
-      const { data, event, targets } = channel.take(match && (frame => match(frame.data)));
+      const index = channel.held.findIndex(match ? (frame => match(frame.data)) : () => true);
+      if (index < 0) throw new Rejected(`no ${channel.name} is waiting`);
+      const { data, event, targets } = channel.held[index];
+      // A subscriber that reconnected since the hold is a new one: the event would reach nobody.
+      const live = targets.filter(client => clients.has(client));
+      if (live.length === 0) throw new Rejected("every EventSource that the event was held for has disconnected");
+      channel.held.splice(index, 1);
       const lines = data.split(/\r\n|\r|\n/).map(line => `data: ${line}\n`).join("");
-      for (const target of targets) if (clients.has(target)) target.write(`event: ${event}\n${lines}\n`);
+      for (const client of live) client.write(`event: ${event}\n${lines}\n`);
     },
     async dispose() {
+      if (target) await target.unroute(url, through).catch(() => {});
       for (const client of clients) client.end();
       const closed = once(server, "close");
       server.close();
@@ -73,6 +90,7 @@ async function eventStream() {
   };
 }
 
+/** Playwright's clock belongs to the browser context: every page of `page`'s context shares it. */
 async function clock(page, time = new Date("2020-01-01T00:00:00Z")) {
   // Start just before the requested instant so pauseAt never jumps backwards.
   await page.clock.install({ time: new Date(+time - 60000) });
@@ -83,7 +101,7 @@ async function clock(page, time = new Date("2020-01-01T00:00:00Z")) {
 function navigation(page) {
   async function move(back) {
     const available = await page.evaluate(back => {
-      if (!window.navigation) throw new Error("history actions require the Navigation API");
+      if (!window.navigation) throw new Error("history actions require the Navigation API (Chromium)");
       return back ? navigation.canGoBack : navigation.canGoForward;
     }, back);
     if (!available) throw new Rejected("no history entry in that direction");
@@ -101,17 +119,30 @@ function connectivity(page) {
   return { offline: () => change(false), online: () => change(true) };
 }
 
-/** Give each finite actor a fresh browser context. Pass a context for same-session tabs. */
-async function actors(target, values) {
+/**
+ * Give each finite actor a fresh browser context. Pass a context for
+ * same-session tabs. With `hermetic`, each fresh context is guarded as the
+ * generated tests guard theirs, and `dispose()` reports an ungated request.
+ */
+async function actors(target, values, options = {}) {
   const pages = new Map();
   const owned = [];
-  const dispose = async () => { await Promise.all(owned.splice(0).map(item => item.close())); };
+  const guards = [];
+  const dispose = async () => {
+    const checks = await Promise.allSettled(guards.splice(0).map(guard => guard.dispose()));
+    await Promise.all(owned.splice(0).map(item => item.close()));
+    const failed = checks.find(check => check.status === "rejected");
+    if (failed) throw failed.reason;
+  };
   try {
     for (const actor of values) {
       if (pages.has(actor)) throw new Error(`duplicate actor ${actor}`);
       if (typeof target.newContext === "function") {
-        const context = await target.newContext();
+        const context = await target.newContext(options.hermetic ? { serviceWorkers: "block" } : undefined);
         owned.push(context);
+        if (options.hermetic) {
+          guards.push(await hermetic(context, options.hermetic === true ? {} : options.hermetic));
+        }
         pages.set(actor, await context.newPage());
       } else {
         const page = await target.newPage();
@@ -120,7 +151,7 @@ async function actors(target, values) {
       }
     }
   } catch (error) {
-    await dispose();
+    await dispose().catch(() => {});
     throw error;
   }
   return { page(actor) {

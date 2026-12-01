@@ -1,28 +1,22 @@
 system "Two tabs editing one revision"
 
-types
-  interchangeable user is one of alice, bob
+interchangeable type user is one of alice, bob
 
 state
-  revision is an integer from 0 to 2
-  seen is a map from user to an integer from 0 to 2
+  revision: 0..2 initially 0
+  seen: map from user to 0..2 initially map {each: 0}
 
-initially
-  revision is 0
-  seen of every user is 0
+action refresh(u: user)
+  seen[u] becomes revision
 
-action refresh(u is a user)
-  seen of u becomes revision
-
-action save(u is a user)
-  requires revision is less than 2
-  requires seen of u is revision
+action save(u: user)
+  only when revision < 2 and seen[u] is revision
   revision becomes revision + 1
-  seen of u becomes revision + 1
+  seen[u] becomes revision + 1
 
 scenario "An old tab must refresh before saving"
   save(alice)
-  reject save(bob)
+  expect refusal of save(bob)
   refresh(bob)
   save(bob)
   expect revision is 2

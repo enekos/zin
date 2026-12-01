@@ -1,17 +1,12 @@
 system "Debounced autosave"
 
 state
-  draft is an integer from 0 to 2
-  saved is an integer from 0 to 2
-  remaining is an integer from 0 to 2
-
-initially
-  draft is 0
-  saved is 0
-  remaining is 0
+  draft: 0..2 initially 0
+  saved: 0..2 initially 0
+  remaining: 0..2 initially 0
 
 action edit
-  requires draft is less than 2
+  only when draft < 2
   draft becomes draft + 1
   remaining becomes 2
 

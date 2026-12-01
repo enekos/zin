@@ -28,7 +28,7 @@ jobs:
       - run: cargo build
       - name: Check and audit the examples
         run: |
-          "$ZIN_BIN" check examples/*.zin
+          "$ZIN_BIN" check examples/*.zin examples/pilots/*.zin
           for spec in examples/*.zin; do "$ZIN_BIN" audit "$spec"; done
       - uses: actions/setup-python@v5
         with:

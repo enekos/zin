@@ -64,7 +64,7 @@ export function fill(locator: Locator, value: string | number, options?: Paramet
 type Response = NonNullable<Parameters<Route["fulfill"]>[0]>;
 type Match = (request: Request) => boolean;
 
-export class Gate {
+export class Gate extends Channel<Route> {
   readonly pending: number;
   readonly requests: Request[];
   request<T>(action: () => Awaitable<T>): Promise<T>;
@@ -114,16 +114,20 @@ export function socketFrames(page: Page, url: Parameters<Page["routeWebSocket"]>
     readonly pending: number;
     release(match?: (data: string | Buffer) => boolean): void;
   }>;
-export function eventStream(): Promise<{
+/** Pass the page or context that connects so the stream passes a hermetic guard. */
+export function eventStream(target?: Page | BrowserContext): Promise<{
   readonly url: string;
   readonly pending: number;
+  /** EventSource connections currently open. */
+  readonly connected: number;
   hold(data: string, event?: string): void;
   release(match?: (data: string) => boolean): void;
   dispose(): Promise<void>;
 }>;
+/** The clock is the browser context's: every page of that context shares it. */
 export function clock(page: Page, time?: Date): Promise<{ advance(milliseconds: number): Promise<void> }>;
 export function navigation(page: Page): { back(): Promise<void>; forward(): Promise<void>; reload(): ReturnType<Page["reload"]> };
 export function connectivity(page: Page): { offline(): Promise<void>; online(): Promise<void> };
-export function actors<A extends string>(target: Browser | BrowserContext, values: Iterable<A>): Promise<{
+export function actors<A extends string>(target: Browser | BrowserContext, values: Iterable<A>, options?: { hermetic?: boolean | HermeticOptions }): Promise<{
   page(actor: A): Page; dispose(): Promise<void>;
 }>;
