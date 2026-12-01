@@ -112,7 +112,7 @@ const fresh = (plan, spec) => currentFingerprint(spec, plan.sources) === plan.fi
 function compatible(plan, requested, explicit) {
   if ((plan.component ?? null) !== (requested.component ?? null)) return false;
   const defaults = plan.defaults !== null && typeof plan.defaults === "object" ? plan.defaults : {};
-  if ((requested.restore !== undefined || !explicit) && (plan.zin === "plan/2") !== !!requested.restore) return false;
+  if ((requested.restore !== undefined || !explicit) && (plan.restore === true) !== !!requested.restore) return false;
   const observed = plan.observe;
   if (requested.observe !== undefined) {
     if (!Array.isArray(observed) || observed.length !== requested.observe.length ||
@@ -127,7 +127,7 @@ function compatible(plan, requested, explicit) {
 
 function validate(plan, origin) {
   if (plan === null || typeof plan !== "object" || ![PLAN_FORMAT, "plan/2"].includes(plan.zin)) {
-    throw new PlanError(`${origin} is not a ${PLAN_FORMAT} file`);
+    throw new PlanError(`${origin} is not a ${PLAN_FORMAT} or plan/2 file`);
   }
   try {
     const params = new Map(plan.actions.map((action) => [action.name, action.params.length]));
@@ -149,7 +149,7 @@ function validate(plan, origin) {
       throw new PlanError("the plan is malformed: states and parents do not line up");
     }
     for (const test of plan.tests) {
-      if (test.from !== undefined && (plan.zin !== "plan/2" || !Number.isInteger(test.from) || test.from < 0 || test.from >= states)) {
+      if (test.from !== undefined && (plan.zin !== "plan/2" || !Number.isInteger(test.from) || test.from < 1 || test.from >= states)) {
         throw new PlanError("the plan is malformed: invalid restore state");
       }
       for (const [call, to] of test.steps) {
@@ -187,9 +187,12 @@ function loadPlan(spec, options = {}) {
   const path = toPath(spec);
   const requested = {};
   const args = ["plan", path];
-  if (options.restore !== undefined) {
-    requested.restore = options.restore;
-    if (options.restore) args.push("--restore");
+  if (options.restore !== undefined && typeof options.restore !== "boolean") {
+    throw new PlanError(`restore must be true or false, not ${JSON.stringify(options.restore)}`);
+  }
+  if (options.restore === true) {
+    requested.restore = true;
+    args.push("--restore");
   }
   if (options.observe !== undefined) {
     if (!Array.isArray(options.observe) || options.observe.some(field => typeof field !== "string" || !field || field.includes(","))) {
@@ -377,10 +380,11 @@ class Runner {
   async mismatch(adapter, state, after, progress) {
     const observed = await adapter.observe();
     const projection = this.plan.observe ?? [];
+    const has = observed instanceof Map
+      ? (field) => [...observed.keys()].some((key) => String(key) === field)
+      : (field) => observed !== null && typeof observed === "object" && Object.hasOwn(observed, field);
     for (const field of projection) {
-      if (!Object.hasOwn(observed ?? {}, field)) {
-        return { message: `observe() omitted the planned field '${field}'` };
-      }
+      if (!has(field)) return { message: `observe() omitted the planned field '${field}'` };
     }
     if (observed === null || observed === undefined) return null;
     if (typeof observed !== "object" || Array.isArray(observed) || observed instanceof Set) {
@@ -447,6 +451,8 @@ class Runner {
   async run(adapter, steps, progress, from = 0) {
     if (from !== 0) {
       if (typeof adapter.restore !== "function") throw new PlanError("this plan needs adapter.restore(state)");
+      // Without an observation nothing confirms that restore() reached the state.
+      if (typeof adapter.observe !== "function") throw new PlanError("a test that starts from a restored state needs adapter.observe()");
       await adapter.restore(structuredClone(this.plan.states[from]));
       if (adapter.settle) await adapter.settle();
     }
@@ -538,6 +544,22 @@ class Runner {
       `in test "${test.name}" at step ${failed}\n${message}\nsteps taken:\n${this.listing(taken)}` +
       `\nspec fingerprint: ${digest}\n${scenario}`;
     if (test.from) report += `\nstarted by restoring state ${test.from}: ${show(this.plan.states[test.from])}`;
+    if (test.from) {
+      // Tell a wrong restore() from a wrong implementation: reach the same
+      // start by actions from the initial state and replay what was taken.
+      const full = [...this.pathTo(test.from), ...taken];
+      let again;
+      try {
+        again = await this.withAdapter(factory, (adapter) => this.run(adapter, full));
+      } catch (error) {
+        report += `\nthe replay from the initial state raised: ${error?.message ?? error}`;
+        throw new Divergence(report, digest, scenario);
+      }
+      report += again === null
+        ? "\nreplaying from the initial state without restore() does not diverge: suspect adapter.restore()"
+        : `\nreplaying from the initial state without restore() diverges too, at step ${again[0]}:\n${again[1]}`;
+      throw new Divergence(report, digest, scenario);
+    }
     if (failed > 0) {
       const location = this.location?.(this.plan.calls[steps[failed - 1][0]].action);
       if (location) report += `\nspecification: ${location.file}:${location.line}:${location.column}`;

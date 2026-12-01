@@ -31,7 +31,9 @@ usage:
                                         derive the conformance test plan (JSON);
                                         --component NAME tests one block of a composition;
                                         --observe a,b adds tests that confirm each state
-                                        reached when observe() returns only those fields
+                                        reached when observe() returns only those fields;
+                                        --restore starts tours at the states they cover,
+                                        for runners whose adapter has restore() (plan/2)
   zin observe <spec> [--fields a,b] [--component NAME]
                                         which states a test run can tell apart when observe()
                                         returns those fields (none: accepted/rejected only)

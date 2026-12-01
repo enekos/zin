@@ -8,8 +8,12 @@ type Action = { invoke(args: Record<string, Scalar>): Awaitable<unknown> }["invo
 export interface Adapter {
   /** One function per action; arguments arrive as an object keyed by parameter name. Return `false` or throw a rejection to refuse. */
   actions: Record<string, Action>;
-  /** Put the implementation directly into `state`, for tests planned with `restore: true` that start there. */
-  restore?: (state: Observed) => Awaitable<void>;
+  /**
+   * Put the implementation directly into `state`, for tests planned with
+   * `restore: true` that start there. `state` is the plan's JSON value: sets
+   * and lists are arrays, maps and records objects. Needs `observe`.
+   */
+  restore?: (state: Plan["states"][number]) => Awaitable<void>;
   /** Return true only when all these actions would refuse without side effects. Otherwise replay them individually. */
   refusals?: (calls: Plan["calls"]) => Awaitable<boolean>;
   /** Which thrown errors mean "the implementation refused this action". */
@@ -36,6 +40,7 @@ export interface SpecLocation {
 
 export interface PlanTest {
   name: string;
+  /** Only in plan/2: the state `adapter.restore` starts the test from. Absent means the initial state. */
   from?: number;
   kind: "scenario" | "witness" | "tour" | "identify";
   /** `[call, to]`; `to` is -1 when the call must be rejected. */
@@ -58,6 +63,8 @@ export interface Plan {
   defaults: { cover: Cover; max_steps: number; step_budget: number; pair_limit: number | null };
   /** Present only in plans from `zin plan --observe`: the fields observe() is taken to return. */
   observe?: string[];
+  /** Present and true in plans from `zin plan --restore`. */
+  restore?: true;
   /** Present in plans written by the CLI: each action's declaration, relative to the specification's directory. */
   action_locations?: Record<string, SpecLocation>;
   fields: { name: string; type: unknown }[];
@@ -87,6 +94,7 @@ export type Cover = "transitions" | "states" | "actions" | "scenarios" | "pairs"
 export interface PlanOptions {
   cover?: Cover;
   observe?: string[];
+  /** Start tours at the states they cover, via `adapter.restore` (`zin plan --restore`). */
   restore?: boolean;
   /** A pre-derived plan file to use instead of running `zin plan`. */
   plan?: string | URL;

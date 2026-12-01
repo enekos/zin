@@ -373,3 +373,55 @@ test("restore seeds the requested model state and compares it before any action"
   })), /after restoring state, balance/);
   assert.deepEqual(restored, plan.states[item.from]);
 });
+
+test("restored tests pass with a faithful restore() and blame a wrong one", async () => {
+  const plan = loadPlan(ACCOUNT, { restore: true });
+  assert.equal(plan.zin, "plan/2");
+  assert.equal(plan.restore, true);
+  const restored = plan.tests.filter((item) => item.from > 0);
+  assert.ok(restored.length > 0);
+  const restoring = (faithful) => () => {
+    let account = new Account();
+    return {
+      actions: {
+        deposit: ({ amount }) => account.deposit(amount),
+        withdraw: ({ amount }) => account.withdraw(amount),
+        close: () => account.close(),
+        reopen: () => account.reopen(),
+      },
+      rejects: (error) => error instanceof RangeError,
+      restore(state) {
+        account = new Account();
+        if (faithful) Object.assign(account, state);
+      },
+      observe: () => ({ balance: account.balance, status: account.status }),
+    };
+  };
+  for (const item of restored) await runTest(plan, item, restoring(true));
+  await assert.rejects(
+    runTest(plan, restored.find((item) => plan.states[item.from].balance !== 0), restoring(false)),
+    diverges(/after restoring state[\s\S]*suspect adapter\.restore\(\)/),
+  );
+  await assert.rejects(
+    runTest(plan, restored[0], () => ({ ...restoring(true)(), observe: undefined })),
+    /needs adapter\.observe\(\)/,
+  );
+});
+
+test("restore options are checked and a plan without restored tests stays plan/1", () => {
+  assert.throws(() => loadPlan(ACCOUNT, { restore: "false" }), /restore must be true or false/);
+  const scenarios = loadPlan(ACCOUNT, { restore: true, cover: "scenarios" });
+  assert.equal(scenarios.zin, "plan/1");
+  assert.equal(scenarios.restore, true);
+  assert.ok(scenarios.tests.every((item) => item.from === undefined));
+  assert.equal(loadPlan(ACCOUNT).restore, undefined);
+});
+
+test("a planned field observed through a Map counts as observed", async () => {
+  const plan = loadPlan(ACCOUNT, { observe: ["balance"] });
+  const viaMap = () => {
+    const base = adapter()();
+    return { ...base, observe: () => new Map([["balance", base.observe().balance]]) };
+  };
+  await runTest(plan, plan.tests[0], viaMap);
+});

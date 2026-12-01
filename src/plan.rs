@@ -835,7 +835,12 @@ impl Plan {
         let mut plan = Json::object([
             (
                 "zin",
-                Json::str(if self.restore { "plan/2" } else { PLAN_FORMAT }),
+                // Only a test that starts elsewhere needs a runner that can restore.
+                Json::str(if self.tests.iter().any(|test| test.from != 0) {
+                    "plan/2"
+                } else {
+                    PLAN_FORMAT
+                }),
             ),
             ("system", Json::str(model.name.clone())),
             ("fingerprint", Json::str(model.fingerprint.clone())),
@@ -956,6 +961,13 @@ impl Plan {
         if let (Json::Object(entries), Some(identification)) = (&mut plan, &self.identification) {
             let fields = identification.fields.iter().map(Json::str).collect();
             entries.push(("observe".to_string(), Json::Array(fields)));
+        }
+        // Recorded so runners can tell a --restore plan from one without it
+        // even when no test happens to start elsewhere.
+        if self.restore
+            && let Json::Object(entries) = &mut plan
+        {
+            entries.push(("restore".to_string(), Json::Bool(true)));
         }
         plan
     }
