@@ -1,5 +1,7 @@
 /**
- * Tree-sitter grammar for the Zin 0.7 specification language.
+ * Tree-sitter grammar for the Zin 0.7 specification language, with the agent
+ * additions: actors, restricted and step properties, known violations,
+ * `or more` counters and actor fairness.
  *
  * Zin is indentation-structured and line-oriented. This grammar is written for
  * highlighting, outlines and editing, so it parses one logical line at a time
@@ -55,6 +57,9 @@ module.exports = grammar({
 
   conflicts: ($) => [
     [$.enum_type],
+    // `agent and harness` opens an actor list or a condition; the words after
+    // it decide.
+    [$.name_list, $._name],
   ],
 
   rules: {
@@ -75,6 +80,9 @@ module.exports = grammar({
         $.initializer,
         $.define_declaration,
         $.property,
+        $.restricted_property,
+        $.step_property,
+        $.known_violation,
         $.whenever_property,
         $.stop_property,
         $.share_declaration,
@@ -82,6 +90,7 @@ module.exports = grammar({
         $.handler_declaration,
         $.action_declaration,
         $.fairness,
+        $.actor_fairness,
         $.guard,
         $.assignment,
         $.transition,
@@ -124,8 +133,12 @@ module.exports = grammar({
         field("name", $._name),
         ":",
         field("type", $._type),
+        optional($.or_more),
         optional(seq("initially", field("value", $._expression))),
       ),
+
+    // `steps: 0..3 or more`: the top bounds the check only.
+    or_more: () => seq("or", "more"),
 
     // An initializer on its own line beneath a long field declaration.
     initializer: ($) => seq("initially", field("value", $._expression)),
@@ -150,6 +163,37 @@ module.exports = grammar({
         optional(field("condition", $._expression)),
       ),
 
+    // `agent and harness alone can never cause P`, `human alone can reach P`,
+    // `from any state operator alone can reach P`.
+    restricted_property: ($) =>
+      seq(
+        optional(seq("from", "any", "state")),
+        field("actors", $.name_list),
+        "alone",
+        field("kind", choice(seq("can", "reach"), seq("can", "never", "cause"))),
+        optional(field("condition", $._expression)),
+      ),
+
+    // `never take run, auto_run when P` and `agent can never act when P`.
+    step_property: ($) =>
+      seq(
+        choice(
+          seq("never", "take", field("actions", $.name_list)),
+          seq(field("actors", $.name_list), "can", "never", "act"),
+        ),
+        optional(seq("when", field("condition", $._expression))),
+      ),
+
+    name_list: ($) => prec.right(seq($.identifier, repeat(seq(choice(",", "and"), $.identifier)))),
+
+    known_violation: ($) =>
+      seq(
+        "known",
+        "violation",
+        ":",
+        choice($.property, $.restricted_property, $.step_property, $.whenever_property),
+      ),
+
     whenever_property: ($) =>
       seq("whenever", field("premise", $._expression)),
 
@@ -163,6 +207,7 @@ module.exports = grammar({
         "share",
         field("name", $.identifier),
         optional(field("parameters", $.parameter_list)),
+        optional($.actor),
         "between",
         field("participant", $.identifier),
         repeat(seq(choice(",", "and"), field("participant", $.identifier))),
@@ -186,7 +231,11 @@ module.exports = grammar({
         "action",
         field("name", $.identifier),
         optional(field("parameters", $.parameter_list)),
+        optional($.actor),
       ),
+
+    // `by agent`: who takes the action.
+    actor: ($) => seq("by", field("name", $.identifier)),
 
     parameter_list: ($) => delimited("(", $.parameter, ")"),
 
@@ -205,6 +254,20 @@ module.exports = grammar({
           seq("it", "stays", "enabled"),
           seq("enabled", "infinitely", "often"),
         ),
+      ),
+
+    // `assume human eventually acts if they can act all along`.
+    actor_fairness: ($) =>
+      seq(
+        "assume",
+        field("actor", $.identifier),
+        "eventually",
+        "acts",
+        "if",
+        "they",
+        "can",
+        "act",
+        choice(seq("all", "along"), seq("infinitely", "often")),
       ),
 
     guard: ($) => seq("only", "when", field("condition", $._expression)),

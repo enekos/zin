@@ -1,0 +1,77 @@
+================================================================================
+Actors, step properties and known violations
+================================================================================
+
+state
+  steps: 0..3 or more initially 0
+action propose(r: Risk) by agent
+share delegate by agent between Parent and Child
+assume human eventually acts if they can act all along
+agent and harness alone can never cause ran and egress
+from any state operator alone can reach agent is stopped
+never take run, auto_run when agent is stopped
+agent can never act when stopping
+known violation: never lost
+never ran and agent is stopped
+
+---
+
+(source_file
+  (state_section)
+  (field_declaration
+    (identifier)
+    (range_type
+      (number)
+      (number))
+    (or_more)
+    (number))
+  (action_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (named_type
+          (identifier))))
+    (actor
+      (identifier)))
+  (share_declaration
+    (identifier)
+    (actor
+      (identifier))
+    (identifier)
+    (identifier))
+  (actor_fairness
+    (identifier))
+  (restricted_property
+    (name_list
+      (identifier)
+      (identifier))
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (restricted_property
+    (name_list
+      (identifier))
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (step_property
+    (name_list
+      (identifier)
+      (identifier))
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (step_property
+    (name_list
+      (identifier))
+    (identifier))
+  (known_violation
+    (property
+      (identifier)))
+  (property
+    (binary_expression
+      (identifier)
+      (binary_expression
+        (identifier)
+        (identifier)))))

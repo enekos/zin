@@ -170,6 +170,33 @@
 
 (fairness) @keyword
 
+(actor_fairness) @keyword
+
+(actor_fairness
+  actor: (identifier) @type)
+
+(actor
+  "by" @keyword
+  name: (identifier) @type)
+
+(name_list
+  (identifier) @type)
+
+(step_property
+  actions: (name_list
+    (identifier) @function))
+
+(or_more) @type.builtin
+
+[
+  "alone"
+  "cause"
+  "take"
+  "act"
+  "known"
+  "violation"
+] @keyword
+
 [
   "include"
   "system"

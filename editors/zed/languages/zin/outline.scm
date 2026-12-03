@@ -34,3 +34,7 @@
   "scenario" @context
   name: (string
     (string_content) @name)) @item
+
+(known_violation
+  "known" @context
+  "violation" @context) @item

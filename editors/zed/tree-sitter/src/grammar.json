@@ -86,6 +86,18 @@
         },
         {
           "type": "SYMBOL",
+          "name": "restricted_property"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "step_property"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "known_violation"
+        },
+        {
+          "type": "SYMBOL",
           "name": "whenever_property"
         },
         {
@@ -111,6 +123,10 @@
         {
           "type": "SYMBOL",
           "name": "fairness"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "actor_fairness"
         },
         {
           "type": "SYMBOL",
@@ -324,6 +340,18 @@
           "type": "CHOICE",
           "members": [
             {
+              "type": "SYMBOL",
+              "name": "or_more"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
               "type": "SEQ",
               "members": [
                 {
@@ -344,6 +372,19 @@
               "type": "BLANK"
             }
           ]
+        }
+      ]
+    },
+    "or_more": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "or"
+        },
+        {
+          "type": "STRING",
+          "value": "more"
         }
       ]
     },
@@ -482,6 +523,260 @@
         }
       ]
     },
+    "restricted_property": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "from"
+                },
+                {
+                  "type": "STRING",
+                  "value": "any"
+                },
+                {
+                  "type": "STRING",
+                  "value": "state"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "FIELD",
+          "name": "actors",
+          "content": {
+            "type": "SYMBOL",
+            "name": "name_list"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "alone"
+        },
+        {
+          "type": "FIELD",
+          "name": "kind",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": "can"
+                  },
+                  {
+                    "type": "STRING",
+                    "value": "reach"
+                  }
+                ]
+              },
+              {
+                "type": "SEQ",
+                "members": [
+                  {
+                    "type": "STRING",
+                    "value": "can"
+                  },
+                  {
+                    "type": "STRING",
+                    "value": "never"
+                  },
+                  {
+                    "type": "STRING",
+                    "value": "cause"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "condition",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_expression"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "step_property": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "never"
+                },
+                {
+                  "type": "STRING",
+                  "value": "take"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "actions",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "name_list"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "FIELD",
+                  "name": "actors",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "name_list"
+                  }
+                },
+                {
+                  "type": "STRING",
+                  "value": "can"
+                },
+                {
+                  "type": "STRING",
+                  "value": "never"
+                },
+                {
+                  "type": "STRING",
+                  "value": "act"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "when"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "condition",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_expression"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "name_list": {
+      "type": "PREC_RIGHT",
+      "value": 0,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "SYMBOL",
+            "name": "identifier"
+          },
+          {
+            "type": "REPEAT",
+            "content": {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": ","
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "and"
+                    }
+                  ]
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "identifier"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "known_violation": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "known"
+        },
+        {
+          "type": "STRING",
+          "value": "violation"
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "property"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "restricted_property"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "step_property"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "whenever_property"
+            }
+          ]
+        }
+      ]
+    },
     "whenever_property": {
       "type": "SEQ",
       "members": [
@@ -553,6 +848,18 @@
                 "type": "SYMBOL",
                 "name": "parameter_list"
               }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "actor"
             },
             {
               "type": "BLANK"
@@ -745,6 +1052,35 @@
               "type": "BLANK"
             }
           ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "actor"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "actor": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "by"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
         }
       ]
     },
@@ -890,6 +1226,78 @@
                   "type": "STRING",
                   "value": "enabled"
                 },
+                {
+                  "type": "STRING",
+                  "value": "infinitely"
+                },
+                {
+                  "type": "STRING",
+                  "value": "often"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "actor_fairness": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "assume"
+        },
+        {
+          "type": "FIELD",
+          "name": "actor",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "eventually"
+        },
+        {
+          "type": "STRING",
+          "value": "acts"
+        },
+        {
+          "type": "STRING",
+          "value": "if"
+        },
+        {
+          "type": "STRING",
+          "value": "they"
+        },
+        {
+          "type": "STRING",
+          "value": "can"
+        },
+        {
+          "type": "STRING",
+          "value": "act"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "all"
+                },
+                {
+                  "type": "STRING",
+                  "value": "along"
+                }
+              ]
+            },
+            {
+              "type": "SEQ",
+              "members": [
                 {
                   "type": "STRING",
                   "value": "infinitely"
@@ -2943,6 +3351,10 @@
   "conflicts": [
     [
       "enum_type"
+    ],
+    [
+      "name_list",
+      "_name"
     ]
   ],
   "precedences": [],
