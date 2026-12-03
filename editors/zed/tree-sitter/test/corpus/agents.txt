@@ -1,0 +1,52 @@
+================================================================================
+Actors and actor-restricted properties
+================================================================================
+
+action propose(r: Risk) by agent
+share delegate by agent between Parent and Child
+agent and harness alone can never cause ran and egress
+from any state operator alone can reach agent is stopped
+human alone can reach settled
+never ran and agent is stopped
+
+---
+
+(source_file
+  (action_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (named_type
+          (identifier))))
+    (actor
+      (identifier)))
+  (share_declaration
+    (identifier)
+    (actor
+      (identifier))
+    (identifier)
+    (identifier))
+  (restricted_property
+    (name_list
+      (identifier)
+      (identifier))
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (restricted_property
+    (name_list
+      (identifier))
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (restricted_property
+    (name_list
+      (identifier))
+    (identifier))
+  (property
+    (binary_expression
+      (identifier)
+      (binary_expression
+        (identifier)
+        (identifier)))))

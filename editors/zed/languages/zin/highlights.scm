@@ -170,6 +170,18 @@
 
 (fairness) @keyword
 
+(actor
+  "by" @keyword
+  name: (identifier) @type)
+
+(name_list
+  (identifier) @type)
+
+[
+  "alone"
+  "cause"
+] @keyword
+
 [
   "include"
   "system"
