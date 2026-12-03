@@ -291,6 +291,8 @@ fn parse_block_line(spec: &mut Spec, section: &Section, line: &Line) -> Result<(
             condition: parse_condition(content, line.at(content))?,
             line: line.number,
             actors: actors.clone(),
+            actions: Vec::new(),
+            known: false,
         }),
         &Section::Action(index) => {
             let action = spec
@@ -492,6 +494,25 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
 
 fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Section>> {
     let content = line.content.as_str();
+    let Some(claim) = after_keyword(content, "known violation:") else {
+        return parse_property(spec, line, content);
+    };
+    let count = spec.properties.len();
+    let section = parse_property(spec, line, claim)?
+        .ok_or_else(|| Error::at(line.number, "expected a property after 'known violation:'"))?;
+    match spec.properties.get_mut(count..) {
+        Some([property, ..]) if !matches!(section, Section::Properties(..)) => {
+            property.known = true;
+            Ok(Some(section))
+        }
+        _ => Err(Error::at(
+            line.number,
+            "'known violation:' takes one property on its line, not a block",
+        )),
+    }
+}
+
+fn parse_property(spec: &mut Spec, line: &Line, content: &str) -> Result<Option<Section>> {
     if let Some(rest) = after_keyword(content, "whenever") {
         let premise = parse_condition(rest, line.at(rest))?;
         let index = spec.properties.len();
@@ -501,8 +522,14 @@ fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Sec
             condition: premise,
             line: line.number,
             actors: Vec::new(),
+            actions: Vec::new(),
+            known: false,
         });
         return Ok(Some(Section::Response(index)));
+    }
+    if let Some(property) = action_property(content, line)? {
+        spec.properties.push(property);
+        return Ok(Some(Section::None));
     }
     let (kind, source) = if let Some(rest) = after_keyword(content, "from any state can reach") {
         (PropertyKind::AlwaysPossible, rest)
@@ -539,8 +566,72 @@ fn push_property(
         condition: parse_condition(source, line.at(source))?,
         line: line.number,
         actors,
+        actions: Vec::new(),
+        known: false,
     });
     Ok(Section::None)
+}
+
+/// `never take <actions> when P` and `<actors> can never act when P`, where
+/// the lists join names by `and` or commas and `when P` is optional.
+fn action_property(content: &str, line: &Line) -> Result<Option<Property>> {
+    let (subject, condition, by_actor) = if let Some(rest) = after_keyword(content, "never take") {
+        match split_at_word(rest, "when") {
+            Some((actions, condition)) => (actions, Some(condition), false),
+            None => (rest, None, false),
+        }
+    } else if let Some((actors, claim)) = split_at_word(content, "can")
+        && let Some(rest) = after_keyword(claim, "never act")
+    {
+        match after_keyword(rest, "when") {
+            Some(condition) => (actors, Some(condition), true),
+            None if rest.is_empty() => (actors, None, true),
+            None => return Ok(None),
+        }
+    } else {
+        return Ok(None);
+    };
+    let names = name_list(subject, line, if by_actor { "actor" } else { "action" })?;
+    let condition = match condition {
+        Some(source) => parse_condition(source, line.at(source))?,
+        None => parse_condition("true", line.at(content))?,
+    };
+    let (actors, actions) = if by_actor {
+        (names, Vec::new())
+    } else {
+        (Vec::new(), names)
+    };
+    Ok(Some(Property {
+        kind: PropertyKind::Take,
+        premise: None,
+        condition,
+        line: line.number,
+        actors,
+        actions,
+        known: false,
+    }))
+}
+
+/// Names joined by `and` or commas, none repeated or reserved.
+fn name_list(source: &str, line: &Line, what: &str) -> Result<Vec<String>> {
+    let mut tokens = Tokens::new(source, line.at(source))?;
+    let mut names = Vec::new();
+    loop {
+        let (name, span) = tokens.take_word()?;
+        if is_reserved_word(&name) || names.contains(&name) {
+            return Err(
+                Error::at(line.number, format!("invalid or repeated {what} {name}")).spanned(span),
+            );
+        }
+        names.push(name);
+        if tokens.peek().is_none() {
+            break;
+        }
+        if !tokens.eat(&Token::Comma) {
+            tokens.expect_word("and")?;
+        }
+    }
+    Ok(names)
 }
 
 /// `<actors> alone can reach`, `<actors> alone can never cause` and
@@ -569,23 +660,7 @@ fn restricted_property<'a>(
     } else {
         return Ok(None);
     };
-    let mut tokens = Tokens::new(subject, line.at(subject))?;
-    let mut actors = Vec::new();
-    loop {
-        let (actor, span) = tokens.take_word()?;
-        if is_reserved_word(&actor) || actors.contains(&actor) {
-            return Err(
-                Error::at(line.number, format!("invalid or repeated actor {actor}")).spanned(span),
-            );
-        }
-        actors.push(actor);
-        if tokens.peek().is_none() {
-            break;
-        }
-        if !tokens.eat(&Token::Comma) {
-            tokens.expect_word("and")?;
-        }
-    }
+    let actors = name_list(subject, line, "actor")?;
     if anywhere && kind == PropertyKind::Cause {
         return Err(Error::at(
             line.number,

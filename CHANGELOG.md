@@ -8,6 +8,13 @@
   - `A alone can reach P`, `from any state A alone can reach P` and
     `A alone can never cause P`: whenever P starts to hold, someone other than
     A has acted since it last held. Unknown actors are `actor.unknown`.
+  - Step properties: `never take X, Y when P` and `A can never act when P`
+    rule out actions, or an actor's actions, in the states where P holds, with
+    no ghost field to record the last step.
+  - `known violation: <property>` records a finding: the check passes while
+    the property fails, prints the shortest run that shows it (also
+    `known_violations` in `check/1` JSON and a section in `zin report`), and
+    fails once the property holds.
   - `zin-verify/guard` runs the monitor in WebAssembly beside live code:
     enforce or shadow mode, `wrap` for tool registries, `tools(actor)` to mask
     what the model is offered, `classify` for argument abstraction.

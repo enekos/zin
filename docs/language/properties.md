@@ -20,6 +20,9 @@ A property on a heading can also introduce a block. Each indented condition then
 | `A alone can reach P` | Some execution from the initial state that takes only A's actions reaches P. |
 | `from any state A alone can reach P` | Every reachable state has a route to P through A's actions alone. |
 | `A alone can never cause P` | Whenever P starts to hold, someone other than A has acted since P last held, or since the start. |
+| `never take X, Y when P` | No reachable state where P holds takes a step of action X or Y. Without `when P`, no reachable state does. |
+| `A can never act when P` | No reachable state where P holds takes a step of an action of A's. |
+| `known violation: <property>` | The property fails, as recorded. The check reports how, and fails once the property holds. |
 
 ## Actors
 
@@ -55,6 +58,42 @@ person acted. Without `approved becomes false`, the first approval would license
 and the check fails with the run `draft, approve, send, draft, send`. A condition that stays true does
 not start to hold again, so it is not caused again. `zin plan` records each action's actor, and
 `zin trace` checks the `actor` an event names against the specification.
+
+## Steps
+
+`never take` and `can never act` are about steps rather than states: they rule out taking an action
+where a condition holds. They say directly what a state property would need a ghost field for, such
+as `ran` set by every action so that `never ran and agent is stopped` can see the last step.
+
+```zin
+never take run when risk is high and via is bulk
+never take run, auto_run when agent is stopped
+agent can never act when agent is stopped
+```
+
+The condition is read in the state the step leaves from. A failure shows the shortest run that ends
+with a step it rules out.
+
+## Known violations
+
+A finding is a property that fails. Record it as one, so the check keeps proving it fails, prints
+the shortest run that shows how, and fails the moment a fix makes it hold:
+
+```zin
+# Approve-all sends a message after the model read untrusted text.
+known violation: never take approve_all when tainted and pending[egress] > 0
+```
+
+```text
+ok Agent harness: 235 states, 1612 transitions, 8 properties, 4 known violations, 5 scenarios
+  known violation: never take approve_all when tainted and pending[egress] > 0 fails: the last step is one it rules out
+    run: send, read(untrusted), propose(egress, false), approve_all
+  ...
+```
+
+A known violation is not assumed anywhere else: exploration does not stop at it, and `--inductive`
+leaves it out. `known violation:` takes one property on its line; a `whenever` keeps its indented
+`must reach`.
 
 ## Fairness
 

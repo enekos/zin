@@ -259,11 +259,25 @@ pub(crate) struct CompiledProperty {
     pub condition: CompiledCondition,
     pub text: String,
     pub line: usize,
-    /// For `<actors> alone`, which actions (by index) those actors take.
+    /// Which actions (by index) the property considers: those the actors of
+    /// `<actors> alone` take, or the actions `never take` names.
     pub restriction: Option<Box<[bool]>>,
+    /// Expected to fail: `known violation:`.
+    pub known: bool,
 }
 
 impl CompiledProperty {
+    /// For a proven `always` or `never`, the value every reachable state
+    /// gives the condition.
+    pub(crate) fn invariant(&self) -> Option<bool> {
+        match self.kind {
+            _ if self.known => None,
+            PropertyKind::Always => Some(true),
+            PropertyKind::Never => Some(false),
+            _ => None,
+        }
+    }
+
     /// Whether the property considers a step by `action`.
     pub(crate) fn admits(&self, action: usize) -> bool {
         self.restriction
@@ -1723,6 +1737,7 @@ impl<'a> Compiler<'a> {
                 text: property.display(),
                 line: property.line,
                 restriction: None,
+                known: property.known,
             });
         }
         let terminal = match &spec.terminal {
@@ -4414,8 +4429,27 @@ pub(crate) fn named_values(model: &Model, call: u32) -> BTreeMap<String, Value> 
         .unwrap_or_default()
 }
 
-/// The actions an `<actors> alone` property admits, or `None` for every action.
+/// The actions a property considers, or `None` for every action.
 fn restriction(property: &Property, actions: &[ActionInfo]) -> Result<Option<Box<[bool]>>> {
+    if !property.actions.is_empty() {
+        let names: Vec<&str> = actions.iter().map(|action| action.name.as_str()).collect();
+        if let Some(unknown) = property
+            .actions
+            .iter()
+            .find(|name| !names.contains(&name.as_str()))
+        {
+            return Err(
+                Error::at(property.line, format!("unknown action {unknown}"))
+                    .suggest_closest(unknown, names.iter().copied()),
+            );
+        }
+        return Ok(Some(
+            actions
+                .iter()
+                .map(|action| property.actions.contains(&action.name))
+                .collect(),
+        ));
+    }
     if property.actors.is_empty() {
         return Ok(None);
     }

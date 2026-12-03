@@ -14,6 +14,18 @@ pub struct PropertyResult {
     pub witness: Option<u32>,
 }
 
+/// A `known violation:` property, and how it fails.
+#[derive(Debug, Clone)]
+pub struct KnownViolation {
+    /// The property as written, `known violation:` included.
+    pub text: String,
+    pub line: usize,
+    /// Why it fails, such as `fails: the last step takes it`.
+    pub reason: String,
+    /// The shortest run that shows it, when there is one.
+    pub trace: Option<Trace>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ScenarioEvent {
     Call { call: u32, to: u32 },
@@ -67,6 +79,8 @@ pub struct Verification {
     /// Whether symmetry reduction shrank the graph.
     pub reduced: bool,
     pub properties: Vec<PropertyResult>,
+    /// The `known violation:` properties, each of which fails as expected.
+    pub known: Vec<KnownViolation>,
     pub scenarios: Vec<ScenarioRun>,
     pub notes: Vec<String>,
     /// Reads that fault when a value is absent and that nothing guards; each
@@ -78,8 +92,16 @@ pub struct Verification {
 impl Verification {
     #[must_use]
     pub fn summary(&self) -> String {
+        let known = if self.known.is_empty() {
+            String::new()
+        } else {
+            format!(
+                ", {}",
+                crate::counted(self.known.len(), "known violation", "known violations")
+            )
+        };
         format!(
-            "{}: {}{}, {}, {}, {}",
+            "{}: {}{}, {}, {}{known}, {}",
             self.model.name,
             crate::counted(self.graph.state_count(), "state", "states"),
             if self.reduced { " up to symmetry" } else { "" },
@@ -182,6 +204,7 @@ fn verify_once(spec: &Spec, options: Options) -> Result<Verification> {
         reduced: graph.reduced(),
         graph,
         properties: checked.results,
+        known: checked.known,
         scenarios,
         notes,
         unguarded,

@@ -28,8 +28,8 @@ mod typescript;
 pub use ast::{Spec, Value};
 pub use audit::{Audit, Distinction, Mutant, MutantFate, audit};
 pub use check::{
-    Options, PropertyResult, ScenarioEvent, ScenarioRun, UnguardedRead, Verification, verify,
-    verify_with,
+    KnownViolation, Options, PropertyResult, ScenarioEvent, ScenarioRun, UnguardedRead,
+    Verification, verify, verify_with,
 };
 pub use component::verify_component;
 pub use explain::{Explanation, explanation, explanations};

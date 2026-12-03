@@ -25,6 +25,13 @@ pub fn render_markdown(verification: &Verification) -> String {
         }
         out.push('\n');
     }
+    if !verification.known.is_empty() {
+        let _ = writeln!(out, "## Known violations\n");
+        for known in &verification.known {
+            let _ = writeln!(out, "- `{}` {}", known.text, known.reason);
+        }
+        out.push('\n');
+    }
     if let Some(terminal) = &model.terminal {
         let _ = writeln!(
             out,
