@@ -46,7 +46,7 @@ __all__ = [
     "run_test",
     "verify",
 ]
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 PLAN_FORMAT = "plan/1"
 # How many of the latest steps a report lists before eliding earlier ones.

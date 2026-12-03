@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 — 2026-12-03
 
 - Agents: actors, actor-restricted properties and a runtime guard.
   - `action draft by agent` names who takes an action; plans record it and
@@ -26,6 +26,7 @@
     memory; `value_json` is public.
   - `examples/agents/`: tool approvals with a kill switch and the lethal
     trifecta, and a subagent handoff.
+  - The Zed grammar parses all of the above.
 - One-line installer: `curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh`
   picks the right release archive, verifies it against `SHA256SUMS` and
   installs to `~/.local/bin` (`--version`, `--to`). Releases add static musl

@@ -284,7 +284,7 @@ curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh
 installs the latest `zin` binary to `~/.local/bin`: a static binary on Linux
 (x86_64, arm64) and a native one on macOS (Apple silicon, Intel), checked
 against the release's `SHA256SUMS`. Pin a version or choose the directory with
-`sh -s -- --version v0.7.0 --to /usr/local/bin` (or `ZIN_VERSION`,
+`sh -s -- --version v0.8.0 --to /usr/local/bin` (or `ZIN_VERSION`,
 `ZIN_INSTALL_DIR`). Each release also attaches its own `install.sh`, and the
 archives can be downloaded by hand from the
 [releases page](https://github.com/enekos/zin/releases).
