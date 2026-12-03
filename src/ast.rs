@@ -25,6 +25,19 @@ pub struct Spec {
     pub terminal: Option<Condition>,
     pub actions: Vec<Action>,
     pub scenarios: Vec<Scenario>,
+    /// `assume <actor> eventually acts ...`: fairness promised by an actor
+    /// as a whole rather than by each call.
+    pub actor_fairness: Vec<ActorFairness>,
+}
+
+/// `assume human eventually acts if they can act all along` (weak) or
+/// `... if they can act infinitely often` (strong): when the actor keeps
+/// being able to take one of its calls, it takes one of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActorFairness {
+    pub actor: String,
+    pub fairness: Fairness,
+    pub line: usize,
 }
 
 impl Spec {
@@ -47,6 +60,7 @@ impl Spec {
             terminal: None,
             actions: Vec::new(),
             scenarios: Vec::new(),
+            actor_fairness: Vec::new(),
         }
     }
 
