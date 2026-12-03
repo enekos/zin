@@ -201,8 +201,8 @@ pub enum PropertyKind {
     /// `<actors> alone can never cause`: whenever the condition starts to
     /// hold, someone other than the actors has acted since it last held.
     Cause,
-    /// `never take <actions> when P` and `<actors> can never act when P`: no
-    /// reachable state where P holds takes one of those steps.
+    /// `never take <actions> when P`: no reachable state where P holds takes
+    /// one of those steps.
     Take,
 }
 
@@ -228,9 +228,9 @@ pub struct Property {
     pub premise: Option<Condition>,
     pub condition: Condition,
     pub line: usize,
-    /// `<actors> alone ...` and `<actors> can never act`: the property
-    /// considers only the steps of these actors' actions. Empty means every
-    /// action, unless [`Self::actions`] names some.
+    /// `<actors> alone ...`: the property considers only the steps of these
+    /// actors' actions. Empty means every action, unless [`Self::actions`]
+    /// names some.
     pub actors: Vec<String>,
     /// `never take <actions>`: the property considers only these actions.
     pub actions: Vec<String>,
@@ -258,13 +258,9 @@ impl Property {
             );
         }
         if self.kind == PropertyKind::Take {
-            let subject = if self.actions.is_empty() {
-                format!("{} can never act", self.actors.join(" and "))
-            } else {
-                format!("never take {}", self.actions.join(", "))
-            };
+            let subject = format!("never take {}", self.actions.join(", "));
             return match self.condition.source.as_str() {
-                "true" => subject,
+                "" => subject,
                 condition => format!("{subject} when {condition}"),
             };
         }

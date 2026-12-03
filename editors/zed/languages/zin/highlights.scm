@@ -177,9 +177,16 @@
 (name_list
   (identifier) @type)
 
+(step_property
+  actions: (name_list
+    (identifier) @function))
+
 [
   "alone"
   "cause"
+  "take"
+  "known"
+  "violation"
 ] @keyword
 
 [

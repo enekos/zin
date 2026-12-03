@@ -1,6 +1,6 @@
 use crate::ast::{Fairness, PropertyKind};
 use crate::check::{KnownViolation, PropertyResult};
-use crate::explore::{Edge, Graph};
+use crate::explore::{Counterexample, Edge, Graph};
 use crate::model::{CompiledCondition, CompiledProperty, Model, at, index32};
 use crate::{Error, ErrorKind, Result};
 use std::collections::{HashMap, VecDeque};
@@ -42,95 +42,134 @@ pub(crate) fn check_properties(model: &Model, graph: &Graph) -> Result<Checked> 
     };
     let mut predecessors = None;
     for property in &model.properties {
-        let outcome = check_property(model, graph, property, &mut predecessors);
-        if property.known {
-            match outcome {
-                Ok(_) => {
-                    return Err(Error::of(
-                        ErrorKind::Violation,
-                        Some(property.line),
-                        format!(
-                            "'{}' holds now: drop 'known violation:' to keep it proven",
-                            property.text
-                        ),
-                    ));
-                }
-                Err(error) if error.kind == ErrorKind::Violation => {
-                    let reason = error
-                        .message
-                        .strip_prefix(&format!("'{}' ", property.text))
-                        .unwrap_or(&error.message)
-                        .to_string();
-                    checked.known.push(KnownViolation {
-                        text: property.text.clone(),
-                        line: property.line,
-                        reason,
-                        trace: error.trace,
-                    });
-                }
-                Err(error) => return Err(error),
+        match (
+            check_property(model, graph, property, &mut predecessors)?,
+            property.known,
+        ) {
+            (Verdict::Holds { witness, note }, false) => {
+                checked.notes.extend(note);
+                checked.results.push(PropertyResult {
+                    text: property.text.clone(),
+                    kind: property.kind,
+                    line: property.line,
+                    witness,
+                });
             }
-            continue;
+            (Verdict::Holds { .. }, true) => {
+                return Err(Error::of(
+                    ErrorKind::Violation,
+                    Some(property.line),
+                    format!(
+                        "'{}' holds now: drop 'known violation:' to keep it proven",
+                        property.text
+                    ),
+                ));
+            }
+            (Verdict::Fails(failure), false) => return Err(failure.into_error(property)),
+            // A run on symmetry representatives that does not replay as a
+            // real one is reported as an error, so the check is repeated on
+            // the full state space, as for any other counterexample.
+            (Verdict::Fails(failure), true)
+                if failure
+                    .counterexample
+                    .as_ref()
+                    .is_some_and(|run| !run.lifted) =>
+            {
+                return Err(failure.into_error(property));
+            }
+            (Verdict::Fails(failure), true) => checked.known.push(KnownViolation {
+                text: property.text.clone(),
+                line: property.line,
+                reason: failure.reason,
+                trace: failure.counterexample.map(|run| run.trace),
+            }),
         }
-        let (witness, note) = outcome?;
-        checked.notes.extend(note);
-        checked.results.push(PropertyResult {
-            text: property.text.clone(),
-            kind: property.kind,
-            line: property.line,
-            witness,
-        });
     }
     Ok(checked)
 }
 
-fn fails(property: &CompiledProperty, reason: &str) -> Error {
-    Error::of(
-        ErrorKind::Violation,
-        Some(property.line),
-        format!("'{}' fails: {reason}", property.text),
-    )
+enum Verdict {
+    /// The witness state of a `can reach`, and a note to print.
+    Holds {
+        witness: Option<u32>,
+        note: Option<String>,
+    },
+    Fails(Failure),
 }
 
-/// The property's witness state for `can reach`, and a note; a violation is
-/// an error with a counterexample.
+/// Why a property fails, and the run that shows it when there is one.
+struct Failure {
+    reason: String,
+    counterexample: Option<Counterexample>,
+}
+
+impl Failure {
+    fn verdict(reason: impl Into<String>, counterexample: Option<Counterexample>) -> Verdict {
+        Verdict::Fails(Self {
+            reason: reason.into(),
+            counterexample,
+        })
+    }
+
+    fn into_error(self, property: &CompiledProperty) -> Error {
+        let error = Error::of(
+            ErrorKind::Violation,
+            Some(property.line),
+            format!("'{}' fails: {}", property.text, self.reason),
+        );
+        match self.counterexample {
+            Some(run) => error.with_counterexample(run),
+            None => error,
+        }
+    }
+}
+
+const HOLDS: Verdict = Verdict::Holds {
+    witness: None,
+    note: None,
+};
+
+/// Whether the property holds; an error only for a fault while checking.
 fn check_property(
     model: &Model,
     graph: &Graph,
     property: &CompiledProperty,
     predecessors: &mut Option<Vec<Vec<u32>>>,
-) -> Result<(Option<u32>, Option<String>)> {
+) -> Result<Verdict> {
     match property.kind {
-        PropertyKind::Always | PropertyKind::Never if property.invariant().is_some() => {
-            Ok((None, None))
-        }
+        PropertyKind::Always | PropertyKind::Never if property.invariant().is_some() => Ok(HOLDS),
         PropertyKind::Always | PropertyKind::Never => {
             let wanted = property.kind == PropertyKind::Always;
             let holds = evaluate(model, graph, &property.condition)?;
-            match holds.iter().position(|holds| *holds != wanted) {
-                Some(state) => Err(fails(property, "a reachable state breaks it")
-                    .with_counterexample(graph.trace_to(model, index32(state)))),
-                None => Ok((None, None)),
-            }
+            Ok(match holds.iter().position(|holds| *holds != wanted) {
+                Some(state) => Failure::verdict(
+                    "a reachable state breaks it",
+                    Some(graph.trace_to(model, index32(state))),
+                ),
+                None => HOLDS,
+            })
         }
         PropertyKind::Sometimes => {
             let holds = evaluate(model, graph, &property.condition)?;
             let reachable = forward(graph, |call| admits(model, property, call));
-            let first = (0..holds.len())
-                .find(|&state| holds[state] && reachable[state])
-                .ok_or_else(|| {
-                    let by = if property.restriction.is_some() {
-                        " along their steps alone"
-                    } else {
-                        ""
-                    };
-                    fails(property, &format!("no reachable state satisfies it{by}"))
-                })?;
-            Ok((Some(index32(first)), None))
+            let by = if property.restriction.is_some() {
+                " along their steps alone"
+            } else {
+                ""
+            };
+            Ok(
+                match (0..holds.len()).find(|&state| holds[state] && reachable[state]) {
+                    Some(first) => Verdict::Holds {
+                        witness: Some(index32(first)),
+                        note: None,
+                    },
+                    None => Failure::verdict(format!("no reachable state satisfies it{by}"), None),
+                },
+            )
         }
         PropertyKind::Eventually | PropertyKind::LeadsTo => {
             let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
-            Ok((None, liveness(model, graph, property, predecessors)?))
+            liveness(model, graph, property, predecessors)
         }
         PropertyKind::AlwaysPossible => {
             let goal = evaluate(model, graph, &property.condition)?;
@@ -141,33 +180,33 @@ fn check_property(
                 let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
                 backward(&goal, predecessors, |_| true)
             };
-            match can_reach.iter().position(|reachable| !reachable) {
-                Some(stuck) => Err(fails(
-                    property,
+            Ok(match can_reach.iter().position(|reachable| !reachable) {
+                Some(stuck) => Failure::verdict(
                     "after this execution it can never happen again",
-                )
-                .with_counterexample(graph.trace_to(model, index32(stuck)))),
-                None => Ok((None, None)),
-            }
+                    Some(graph.trace_to(model, index32(stuck))),
+                ),
+                None => HOLDS,
+            })
         }
         PropertyKind::Cause => {
             let holds = evaluate(model, graph, &property.condition)?;
-            match caused(model, graph, property, &holds) {
-                Some(path) => Err(fails(
-                    property,
+            Ok(match caused(model, graph, property, &holds) {
+                Some(path) => Failure::verdict(
                     "the last step causes it with no one else acting since it last held",
-                )
-                .with_counterexample(graph.trace(model, &path, None))),
-                None => Ok((None, None)),
-            }
+                    Some(graph.trace(model, &path, None)),
+                ),
+                None => HOLDS,
+            })
         }
         PropertyKind::Take => {
             let holds = evaluate(model, graph, &property.condition)?;
-            match taken(model, graph, property, &holds) {
-                Some(path) => Err(fails(property, "the last step is one it rules out")
-                    .with_counterexample(graph.trace(model, &path, None))),
-                None => Ok((None, None)),
-            }
+            Ok(match taken(model, graph, property, &holds) {
+                Some(path) => Failure::verdict(
+                    "the last step is one it rules out",
+                    Some(graph.trace(model, &path, None)),
+                ),
+                None => HOLDS,
+            })
         }
     }
 }
@@ -306,7 +345,7 @@ fn liveness(
     graph: &Graph,
     property: &CompiledProperty,
     predecessors: &[Vec<u32>],
-) -> Result<Option<String>> {
+) -> Result<Verdict> {
     let goal = evaluate(model, graph, &property.condition)?;
     let region: Vec<bool> = goal.iter().map(|goal| !goal).collect();
     let starts: Vec<bool> = match &property.premise {
@@ -314,10 +353,13 @@ fn liveness(
         None => (0..graph.states.len()).map(|state| state == 0).collect(),
     };
     if !starts.iter().any(|start| *start) {
-        return Ok(Some(format!(
-            "'{}' holds vacuously: its 'whenever' condition is never true",
-            property.text
-        )));
+        return Ok(Verdict::Holds {
+            witness: None,
+            note: Some(format!(
+                "'{}' holds vacuously: its 'whenever' condition is never true",
+                property.text
+            )),
+        });
     }
 
     let fair = fair_calls(model);
@@ -340,7 +382,7 @@ fn liveness(
     let Some(start) = (0..graph.states.len())
         .find(|state| flag(&starts, index32(*state)) && flag(&can_fail, index32(*state)))
     else {
-        return Ok(None);
+        return Ok(HOLDS);
     };
 
     let start = index32(start);
@@ -355,28 +397,18 @@ fn liveness(
     let end = to_doom.last().map_or(start, |edge| edge.to);
     path.extend(to_doom);
     if graph.out(end).is_empty() {
-        return Err(Error::of(
-            ErrorKind::Violation,
-            Some(property.line),
-            format!(
-                "'{}' fails: the system can stop before it happens",
-                property.text
-            ),
-        )
-        .with_counterexample(graph.trace(model, &path, None)));
+        return Ok(Failure::verdict(
+            "the system can stop before it happens",
+            Some(graph.trace(model, &path, None)),
+        ));
     }
     let component = component_of.get(at(end)).copied().unwrap_or(UNVISITED);
     let loop_from = path.len();
     path.extend(fair_cycle(graph, &fair, &component_of, component, end));
-    Err(Error::of(
-        ErrorKind::Violation,
-        Some(property.line),
-        format!(
-            "'{}' fails: the system can run forever without it happening",
-            property.text
-        ),
-    )
-    .with_counterexample(graph.trace(model, &path, Some(loop_from))))
+    Ok(Failure::verdict(
+        "the system can run forever without it happening",
+        Some(graph.trace(model, &path, Some(loop_from))),
+    ))
 }
 
 fn fair_calls(model: &Model) -> Vec<Fairness> {

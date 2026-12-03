@@ -1,6 +1,6 @@
 /**
- * Tree-sitter grammar for the Zin 0.7 specification language, with actors
- * and actor-restricted properties.
+ * Tree-sitter grammar for the Zin 0.7 specification language, with actors,
+ * actor-restricted and step properties, and known violations.
  *
  * Zin is indentation-structured and line-oriented. This grammar is written for
  * highlighting, outlines and editing, so it parses one logical line at a time
@@ -80,6 +80,8 @@ module.exports = grammar({
         $.define_declaration,
         $.property,
         $.restricted_property,
+        $.step_property,
+        $.known_violation,
         $.whenever_property,
         $.stop_property,
         $.share_declaration,
@@ -164,6 +166,23 @@ module.exports = grammar({
         "alone",
         field("kind", choice(seq("can", "reach"), seq("can", "never", "cause"))),
         optional(field("condition", $._expression)),
+      ),
+
+    // `never take run, auto_run when P`.
+    step_property: ($) =>
+      seq(
+        "never",
+        "take",
+        field("actions", $.name_list),
+        optional(seq("when", field("condition", $._expression))),
+      ),
+
+    known_violation: ($) =>
+      seq(
+        "known",
+        "violation",
+        ":",
+        choice($.property, $.restricted_property, $.step_property, $.whenever_property),
       ),
 
     name_list: ($) => prec.right(seq($.identifier, repeat(seq(choice(",", "and"), $.identifier)))),

@@ -36,7 +36,7 @@ never take run when risk is high and via is bulk
 
 # A stopped agent runs nothing, and does nothing.
 never take run, auto_run when agent is stopped
-agent can never act when agent is stopped
+never take read, propose, finish when agent is stopped
 
 # Data leaves only with consent given after the context was tainted.
 never take run when egress and tainted and not consent_tainted

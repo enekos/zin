@@ -21,7 +21,6 @@ A property on a heading can also introduce a block. Each indented condition then
 | `from any state A alone can reach P` | Every reachable state has a route to P through A's actions alone. |
 | `A alone can never cause P` | Whenever P starts to hold, someone other than A has acted since P last held, or since the start. |
 | `never take X, Y when P` | No reachable state where P holds takes a step of action X or Y. Without `when P`, no reachable state does. |
-| `A can never act when P` | No reachable state where P holds takes a step of an action of A's. |
 | `known violation: <property>` | The property fails, as recorded. The check reports how, and fails once the property holds. |
 
 ## Actors
@@ -61,14 +60,14 @@ not start to hold again, so it is not caused again. `zin plan` records each acti
 
 ## Steps
 
-`never take` and `can never act` are about steps rather than states: they rule out taking an action
+`never take` is about steps rather than states: it rules out taking an action
 where a condition holds. They say directly what a state property would need a ghost field for, such
 as `ran` set by every action so that `never ran and agent is stopped` can see the last step.
 
 ```zin
 never take run when risk is high and via is bulk
 never take run, auto_run when agent is stopped
-agent can never act when agent is stopped
+never take read, propose, finish when agent is stopped
 ```
 
 The condition is read in the state the step leaves from. A failure shows the shortest run that ends

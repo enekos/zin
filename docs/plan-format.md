@@ -173,7 +173,7 @@ Written by `zin check --format json`.
    "properties": [{"property": "eventually ...", "line": 22,
      "span": {"file": "job.zin", "line": 22, "column": 1, "end_column": 41}}],
    "known_violations": [{"property": "known violation: never take run when tainted",
-     "reason": "fails: the last step is one it rules out", "line": 24, "span": {...},
+     "reason": "the last step is one it rules out", "line": 24, "span": {...},
      "run": ["read", "propose", "run"], "loop_from": null}],
    "scenarios": ["Third time lucky"], "notes": [], "unguarded_reads": []},
   {"file": "stuck.zin", "ok": false, "error": {

@@ -572,41 +572,31 @@ fn push_property(
     Ok(Section::None)
 }
 
-/// `never take <actions> when P` and `<actors> can never act when P`, where
-/// the lists join names by `and` or commas and `when P` is optional.
+/// `never take <actions> when P`, where the actions are joined by `and` or
+/// commas and `when P` is optional.
 fn action_property(content: &str, line: &Line) -> Result<Option<Property>> {
-    let (subject, condition, by_actor) = if let Some(rest) = after_keyword(content, "never take") {
-        match split_at_word(rest, "when") {
-            Some((actions, condition)) => (actions, Some(condition), false),
-            None => (rest, None, false),
-        }
-    } else if let Some((actors, claim)) = split_at_word(content, "can")
-        && let Some(rest) = after_keyword(claim, "never act")
-    {
-        match after_keyword(rest, "when") {
-            Some(condition) => (actors, Some(condition), true),
-            None if rest.is_empty() => (actors, None, true),
-            None => return Ok(None),
-        }
-    } else {
+    let Some(rest) = after_keyword(content, "never take") else {
         return Ok(None);
     };
-    let names = name_list(subject, line, if by_actor { "actor" } else { "action" })?;
+    let (actions, condition) = match split_at_word(rest, "when") {
+        Some((actions, condition)) => (actions, Some(condition)),
+        None => (rest, None),
+    };
+    let actions = name_list(actions, line, "action")?;
     let condition = match condition {
         Some(source) => parse_condition(source, line.at(source))?,
-        None => parse_condition("true", line.at(content))?,
-    };
-    let (actors, actions) = if by_actor {
-        (names, Vec::new())
-    } else {
-        (Vec::new(), names)
+        // Every state: a condition that always holds, with no text to show.
+        None => Condition {
+            source: String::new(),
+            ..parse_condition("true", line.at(content))?
+        },
     };
     Ok(Some(Property {
         kind: PropertyKind::Take,
         premise: None,
         condition,
         line: line.number,
-        actors,
+        actors: Vec::new(),
         actions,
         known: false,
     }))

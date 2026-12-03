@@ -20,7 +20,7 @@ pub struct KnownViolation {
     /// The property as written, `known violation:` included.
     pub text: String,
     pub line: usize,
-    /// Why it fails, such as `fails: the last step takes it`.
+    /// Why it fails, such as `the last step is one it rules out`.
     pub reason: String,
     /// The shortest run that shows it, when there is one.
     pub trace: Option<Trace>,

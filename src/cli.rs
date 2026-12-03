@@ -235,7 +235,7 @@ fn check_json(path: &str, spec: Option<&Spec>, result: &Result<Checked>) -> Json
 fn known_text(verification: &Verification) -> String {
     let mut text = String::new();
     for known in &verification.known {
-        let _ = writeln!(text, "  {} {}", known.text, known.reason);
+        let _ = writeln!(text, "  {} fails: {}", known.text, known.reason);
         if let Some(trace) = &known.trace {
             let _ = writeln!(text, "    run: {}", run_text(trace));
         }

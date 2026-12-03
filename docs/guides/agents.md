@@ -68,7 +68,7 @@ Rules about what may happen at a step are clearest as steps:
 ```zin
 # Bulk approval never runs a high-risk call, and a stopped agent does nothing.
 never take run when risk is high and via is bulk
-agent can never act when agent is stopped
+never take read, propose, finish when agent is stopped
 ```
 
 ## Record what you find

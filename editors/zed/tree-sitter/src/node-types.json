@@ -2007,6 +2007,33 @@
     }
   },
   {
+    "type": "known_violation",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "property",
+          "named": true
+        },
+        {
+          "type": "restricted_property",
+          "named": true
+        },
+        {
+          "type": "step_property",
+          "named": true
+        },
+        {
+          "type": "whenever_property",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "list_literal",
     "named": true,
     "fields": {},
@@ -3868,6 +3895,10 @@
           "named": true
         },
         {
+          "type": "known_violation",
+          "named": true
+        },
+        {
           "type": "property",
           "named": true
         },
@@ -3885,6 +3916,10 @@
         },
         {
           "type": "state_section",
+          "named": true
+        },
+        {
+          "type": "step_property",
           "named": true
         },
         {
@@ -3914,6 +3949,108 @@
     "type": "state_section",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "step_property",
+    "named": true,
+    "fields": {
+      "actions": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "name_list",
+            "named": true
+          }
+        ]
+      },
+      "condition": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list_literal",
+            "named": true
+          },
+          {
+            "type": "map_literal",
+            "named": true
+          },
+          {
+            "type": "matches_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "membership_expression",
+            "named": true
+          },
+          {
+            "type": "nothing",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "or_else_expression",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "quantified_expression",
+            "named": true
+          },
+          {
+            "type": "record_literal",
+            "named": true
+          },
+          {
+            "type": "set_literal",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "subscript_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      }
+    }
   },
   {
     "type": "stop_property",
@@ -4950,6 +5087,10 @@
     "named": false
   },
   {
+    "type": "known",
+    "named": false
+  },
+  {
     "type": "list",
     "named": false
   },
@@ -5078,6 +5219,10 @@
     "named": false
   },
   {
+    "type": "take",
+    "named": false
+  },
+  {
     "type": "then",
     "named": false
   },
@@ -5091,6 +5236,10 @@
   },
   {
     "type": "type",
+    "named": false
+  },
+  {
+    "type": "violation",
     "named": false
   },
   {

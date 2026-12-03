@@ -63,16 +63,15 @@ fn never_take_without_a_condition_rules_out_the_action() {
 }
 
 #[test]
-fn an_actor_can_never_act_where_a_condition_holds() {
-    check(&outbox("agent can never act when approved")).unwrap();
-    let error = check(&outbox("agent and human can never act when pending")).unwrap_err();
-    assert_eq!(calls(error.trace.as_ref()), ["draft", "read"]);
+fn when_true_is_kept_as_written() {
+    let spec = parse(&outbox("never take send when true")).unwrap();
+    assert_eq!(spec.properties[0].display(), "never take send when true");
 }
 
 #[test]
 fn action_properties_display_as_written() {
     let spec = parse(&outbox(
-        "never take approve, send when tainted\nagent and human can never act\nknown violation: never take send",
+        "never take approve, send when tainted\nknown violation: never take send",
     ))
     .unwrap();
     let texts: Vec<_> = spec.properties.iter().map(|p| p.display()).collect();
@@ -80,13 +79,11 @@ fn action_properties_display_as_written() {
         texts,
         [
             "never take approve, send when tainted",
-            "agent and human can never act",
             "known violation: never take send",
         ]
     );
     assert!(spec.properties.iter().all(|p| p.kind == PropertyKind::Take));
     assert_eq!(spec.properties[0].actions, ["approve", "send"]);
-    assert_eq!(spec.properties[1].actors, ["agent", "human"]);
 }
 
 #[test]
@@ -98,8 +95,6 @@ fn unknown_actions_and_actors_are_rejected() {
         "{}",
         error.report()
     );
-    let error = check(&outbox("operator can never act")).unwrap_err();
-    assert!(error.message.contains("by operator"), "{}", error.message);
     let error = check(&outbox("never take send, send")).unwrap_err();
     assert!(
         error.message.contains("repeated action send"),
@@ -131,23 +126,20 @@ always sent or not sent",
         [
             (
                 "known violation: never take send when tainted",
-                "fails: the last step is one it rules out"
+                "the last step is one it rules out"
             ),
-            (
-                "known violation: never sent",
-                "fails: a reachable state breaks it"
-            ),
+            ("known violation: never sent", "a reachable state breaks it"),
             (
                 "known violation: agent alone can never cause pending",
-                "fails: the last step causes it with no one else acting since it last held"
+                "the last step causes it with no one else acting since it last held"
             ),
             (
                 "known violation: from any state human alone can reach sent",
-                "fails: after this execution it can never happen again"
+                "after this execution it can never happen again"
             ),
             (
                 "known violation: whenever pending must reach sent",
-                "fails: the system can run forever without it happening"
+                "the system can run forever without it happening"
             ),
         ]
     );
