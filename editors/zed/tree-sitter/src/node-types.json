@@ -23,6 +23,32 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "actor",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "actor",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -2589,6 +2615,21 @@
     }
   },
   {
+    "type": "name_list",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "identifier",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "named_argument",
     "named": true,
     "fields": {
@@ -3437,6 +3478,130 @@
     }
   },
   {
+    "type": "restricted_property",
+    "named": true,
+    "fields": {
+      "actors": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "name_list",
+            "named": true
+          }
+        ]
+      },
+      "condition": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list_literal",
+            "named": true
+          },
+          {
+            "type": "map_literal",
+            "named": true
+          },
+          {
+            "type": "matches_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "membership_expression",
+            "named": true
+          },
+          {
+            "type": "nothing",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "or_else_expression",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "quantified_expression",
+            "named": true
+          },
+          {
+            "type": "record_literal",
+            "named": true
+          },
+          {
+            "type": "set_literal",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "subscript_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      },
+      "kind": {
+        "multiple": true,
+        "required": true,
+        "types": [
+          {
+            "type": "can",
+            "named": false
+          },
+          {
+            "type": "cause",
+            "named": false
+          },
+          {
+            "type": "never",
+            "named": false
+          },
+          {
+            "type": "reach",
+            "named": false
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "scenario_declaration",
     "named": true,
     "fields": {
@@ -3625,6 +3790,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "actor",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -3694,6 +3869,10 @@
         },
         {
           "type": "property",
+          "named": true
+        },
+        {
+          "type": "restricted_property",
           "named": true
         },
         {
@@ -4618,6 +4797,10 @@
     "named": false
   },
   {
+    "type": "alone",
+    "named": false
+  },
+  {
     "type": "always",
     "named": false
   },
@@ -4654,11 +4837,19 @@
     "named": true
   },
   {
+    "type": "by",
+    "named": false
+  },
+  {
     "type": "call",
     "named": false
   },
   {
     "type": "can",
+    "named": false
+  },
+  {
+    "type": "cause",
     "named": false
   },
   {

@@ -1,5 +1,6 @@
 /**
- * Tree-sitter grammar for the Zin 0.7 specification language.
+ * Tree-sitter grammar for the Zin 0.7 specification language, with actors
+ * and actor-restricted properties.
  *
  * Zin is indentation-structured and line-oriented. This grammar is written for
  * highlighting, outlines and editing, so it parses one logical line at a time
@@ -55,6 +56,9 @@ module.exports = grammar({
 
   conflicts: ($) => [
     [$.enum_type],
+    // `agent and harness` opens an actor list or a condition; the words after
+    // it decide.
+    [$.name_list, $._name],
   ],
 
   rules: {
@@ -75,6 +79,7 @@ module.exports = grammar({
         $.initializer,
         $.define_declaration,
         $.property,
+        $.restricted_property,
         $.whenever_property,
         $.stop_property,
         $.share_declaration,
@@ -150,6 +155,19 @@ module.exports = grammar({
         optional(field("condition", $._expression)),
       ),
 
+    // `agent and harness alone can never cause P`, `human alone can reach P`,
+    // `from any state operator alone can reach P`.
+    restricted_property: ($) =>
+      seq(
+        optional(seq("from", "any", "state")),
+        field("actors", $.name_list),
+        "alone",
+        field("kind", choice(seq("can", "reach"), seq("can", "never", "cause"))),
+        optional(field("condition", $._expression)),
+      ),
+
+    name_list: ($) => prec.right(seq($.identifier, repeat(seq(choice(",", "and"), $.identifier)))),
+
     whenever_property: ($) =>
       seq("whenever", field("premise", $._expression)),
 
@@ -163,6 +181,7 @@ module.exports = grammar({
         "share",
         field("name", $.identifier),
         optional(field("parameters", $.parameter_list)),
+        optional($.actor),
         "between",
         field("participant", $.identifier),
         repeat(seq(choice(",", "and"), field("participant", $.identifier))),
@@ -186,7 +205,11 @@ module.exports = grammar({
         "action",
         field("name", $.identifier),
         optional(field("parameters", $.parameter_list)),
+        optional($.actor),
       ),
+
+    // `by agent`: who takes the action.
+    actor: ($) => seq("by", field("name", $.identifier)),
 
     parameter_list: ($) => delimited("(", $.parameter, ")"),
 
