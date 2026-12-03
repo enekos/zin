@@ -126,6 +126,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "actor_fairness"
+        },
+        {
+          "type": "SYMBOL",
           "name": "guard"
         },
         {
@@ -1130,6 +1134,74 @@
         {
           "type": "STRING",
           "value": "runs"
+        },
+        {
+          "type": "STRING",
+          "value": "if"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "it"
+                },
+                {
+                  "type": "STRING",
+                  "value": "stays"
+                },
+                {
+                  "type": "STRING",
+                  "value": "enabled"
+                }
+              ]
+            },
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "enabled"
+                },
+                {
+                  "type": "STRING",
+                  "value": "infinitely"
+                },
+                {
+                  "type": "STRING",
+                  "value": "often"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "actor_fairness": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "assume"
+        },
+        {
+          "type": "FIELD",
+          "name": "actor",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "eventually"
+        },
+        {
+          "type": "STRING",
+          "value": "acts"
         },
         {
           "type": "STRING",

@@ -1,7 +1,7 @@
 use crate::ast::{
-    Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    Field, Method, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Span, Spec,
-    TypeDecl, TypeExpr, UnaryOperator, Value, is_reserved_word,
+    Action, ActionCall, ActorFairness, Assignment, BinaryOperator, CallArguments, Condition, Expr,
+    Fairness, Field, Method, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Span,
+    Spec, TypeDecl, TypeExpr, UnaryOperator, Value, is_reserved_word,
 };
 use crate::{Error, Result};
 use std::collections::BTreeMap;
@@ -449,6 +449,10 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
     if let Some(section) = parse_property_declaration(spec, line)? {
         return Ok(section);
     }
+    if let Some(promise) = after_keyword(content, "assume") {
+        spec.actor_fairness.push(actor_fairness(promise, line)?);
+        return Ok(Section::None);
+    }
     if let Some(source) = after_keyword(content, "may stop only when") {
         if spec.terminal.is_some() {
             return Err(Error::at(line.number, "duplicate stopping condition"));
@@ -600,6 +604,35 @@ fn action_property(content: &str, line: &Line) -> Result<Option<Property>> {
         actions,
         known: false,
     }))
+}
+
+/// `<actor> eventually acts if it stays enabled` or `... if enabled
+/// infinitely often`, after `assume`: the per-call wording, by actor.
+fn actor_fairness(promise: &str, line: &Line) -> Result<ActorFairness> {
+    let unknown = || {
+        Error::at(
+            line.number,
+            "unknown fairness assumption: write 'assume <actor> eventually acts if it stays enabled' or '... if enabled infinitely often'",
+        )
+    };
+    let (actor, claim) = split_at_word(promise, "eventually").ok_or_else(unknown)?;
+    let words: Vec<&str> = claim.split_whitespace().collect();
+    let fairness = match words.join(" ").as_str() {
+        "acts if it stays enabled" => Fairness::Weak,
+        "acts if enabled infinitely often" => Fairness::Strong,
+        _ => return Err(unknown()),
+    };
+    let mut tokens = Tokens::new(actor, line.at(actor))?;
+    let (actor, span) = tokens.take_word()?;
+    tokens.finish()?;
+    if is_reserved_word(&actor) {
+        return Err(Error::at(line.number, format!("{actor} cannot name an actor")).spanned(span));
+    }
+    Ok(ActorFairness {
+        actor,
+        fairness,
+        line: line.number,
+    })
 }
 
 /// Names joined by `and` or commas, none repeated or reserved.

@@ -8,6 +8,10 @@
   - `A alone can reach P`, `from any state A alone can reach P` and
     `A alone can never cause P`: whenever P starts to hold, someone other than
     A has acted since it last held. Unknown actors are `actor.unknown`.
+  - Actor fairness: `assume human eventually acts if it stays enabled` (or
+    `... if enabled infinitely often`) promises that the actor takes one of
+    its enabled actions, not any particular one. Fairness is checked over
+    groups of calls; a fair action is the one-call case.
   - Step properties: `never take X, Y when P` rules out actions in the states
     where P holds, with no ghost field to record the last step.
   - `known violation: <property>` records a finding: the check passes while

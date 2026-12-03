@@ -71,6 +71,19 @@ never take run when risk is high and via is bulk
 never take read, propose, finish when agent is stopped
 ```
 
+## Promise what each actor does, not which action
+
+Liveness needs fairness: without it, a person may never answer and a model may never return. Promise
+it per actor:
+
+```zin
+assume human eventually acts if it stays enabled
+assume agent eventually acts if it stays enabled
+```
+
+The person answers with approve or deny, and the model returns some decision; neither is pinned to
+one action, so the check covers every answer they could give.
+
 ## Record what you find
 
 Writing the specification of a harness that already runs usually finds holes. Keep each as a

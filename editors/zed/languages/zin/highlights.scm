@@ -170,6 +170,11 @@
 
 (fairness) @keyword
 
+(actor_fairness) @keyword
+
+(actor_fairness
+  actor: (identifier) @type)
+
 (actor
   "by" @keyword
   name: (identifier) @type)

@@ -362,7 +362,7 @@ fn liveness(
         });
     }
 
-    let fair = fair_calls(model);
+    let fair = promises(model);
     let component_of = fair_components(graph, &fair, &region);
     let mut doomed: Vec<bool> = component_of
         .iter()
@@ -411,21 +411,50 @@ fn liveness(
     ))
 }
 
-fn fair_calls(model: &Model) -> Vec<Fairness> {
-    model
-        .calls
-        .iter()
-        .map(|call| {
-            model
-                .actions
-                .get(call.action)
-                .map_or(Fairness::Unfair, |action| action.fairness)
-        })
-        .collect()
+/// A fairness assumption: when one of `calls` stays enabled (weak), or is
+/// enabled again and again (strong), one of them is eventually taken. A fair
+/// action makes one promise per call; `assume <actor> eventually acts` makes
+/// one for all of the actor's calls.
+#[derive(Debug, Clone)]
+pub(crate) struct Promise {
+    kind: Fairness,
+    /// Sorted.
+    calls: Vec<u32>,
 }
 
-fn fairness(fair: &[Fairness], call: u32) -> Fairness {
-    fair.get(at(call)).copied().unwrap_or(Fairness::Unfair)
+impl Promise {
+    fn covers(&self, call: u32) -> bool {
+        self.calls.binary_search(&call).is_ok()
+    }
+
+    fn enabled_at(&self, graph: &Graph, state: u32) -> bool {
+        graph.out(state).iter().any(|edge| self.covers(edge.call))
+    }
+}
+
+fn promises(model: &Model) -> Vec<Promise> {
+    let action = |call: u32| model.calls.get(at(call)).map(|call| call.action);
+    let calls = 0..index32(model.calls.len());
+    let mut promises: Vec<Promise> = calls
+        .clone()
+        .filter_map(|call| {
+            let kind = action(call)
+                .and_then(|action| model.actions.get(action))
+                .map_or(Fairness::Unfair, |action| action.fairness);
+            (kind != Fairness::Unfair).then(|| Promise {
+                kind,
+                calls: vec![call],
+            })
+        })
+        .collect();
+    for (kind, actions) in &model.actor_fairness {
+        let calls = calls
+            .clone()
+            .filter(|call| action(*call).is_some_and(|action| actions.get(action) == Some(&true)))
+            .collect();
+        promises.push(Promise { kind: *kind, calls });
+    }
+    promises
 }
 
 /// The states of `region` that lie on a fair cycle inside it, grouped into
@@ -439,7 +468,7 @@ fn fairness(fair: &[Fairness], call: u32) -> Fairness {
 /// removed and the rest is decomposed again (Emerson and Lei). Each round
 /// removes at least one state, and a component's set of enabled strongly fair
 /// calls shrinks on every round it survives, so this terminates quickly.
-fn fair_components(graph: &Graph, fair: &[Fairness], region: &[bool]) -> Vec<u32> {
+fn fair_components(graph: &Graph, fair: &[Promise], region: &[bool]) -> Vec<u32> {
     let mut alive = region.to_vec();
     loop {
         let component_of = components(graph, &alive);
@@ -451,34 +480,33 @@ fn fair_components(graph: &Graph, fair: &[Fairness], region: &[bool]) -> Vec<u32
         }
         let mut changed = false;
         for (component, states) in &members {
-            let usage = usage(graph, fair, &component_of, *component, states);
-            let weak_starved = usage.enabled.iter().any(|(call, enabled)| {
-                fairness(fair, *call) == Fairness::Weak
-                    && *enabled == states.len()
-                    && !usage.taken.contains_key(call)
-            });
-            let removed: Vec<u32> = if usage.internal_edges == 0 || weak_starved {
-                states.clone()
-            } else {
-                let starved: Vec<u32> = usage
-                    .enabled
-                    .keys()
-                    .filter(|call| {
-                        fairness(fair, **call) == Fairness::Strong
-                            && !usage.taken.contains_key(call)
-                    })
-                    .copied()
-                    .collect();
-                states
-                    .iter()
-                    .filter(|state| {
-                        starved
-                            .iter()
-                            .any(|call| graph.target(**state, *call).is_some())
-                    })
-                    .copied()
-                    .collect()
+            let usage = &usage(graph, fair, &component_of, *component, states);
+            let starved = |kind: Fairness, everywhere: bool| {
+                fair.iter().enumerate().filter(move |(index, promise)| {
+                    let enabled = usage.enabled.get(*index).copied().unwrap_or(0);
+                    promise.kind == kind
+                        && enabled > 0
+                        && (!everywhere || enabled == states.len())
+                        && usage.taken.get(*index).is_some_and(Option::is_none)
+                })
             };
+            let removed: Vec<u32> =
+                if usage.internal_edges == 0 || starved(Fairness::Weak, true).next().is_some() {
+                    states.clone()
+                } else {
+                    let strong: Vec<&Promise> = starved(Fairness::Strong, false)
+                        .map(|(_, promise)| promise)
+                        .collect();
+                    states
+                        .iter()
+                        .filter(|state| {
+                            strong
+                                .iter()
+                                .any(|promise| promise.enabled_at(graph, **state))
+                        })
+                        .copied()
+                        .collect()
+                };
             for state in removed {
                 if let Some(mark) = alive.get_mut(at(state)) {
                     *mark = false;
@@ -569,37 +597,44 @@ fn components(graph: &Graph, region: &[bool]) -> Vec<u32> {
 
 struct Usage {
     internal_edges: usize,
-    enabled: HashMap<u32, usize>,
-    taken: HashMap<u32, Edge>,
-    taken_from: HashMap<u32, u32>,
+    /// Per promise: in how many of the component's states it is enabled.
+    enabled: Vec<usize>,
+    /// Per promise: an internal edge that keeps it, and the state it leaves.
+    taken: Vec<Option<(u32, Edge)>>,
 }
 
 fn usage(
     graph: &Graph,
-    fair: &[Fairness],
+    fair: &[Promise],
     component_of: &[u32],
     component: u32,
     states: &[u32],
 ) -> Usage {
     let mut usage = Usage {
         internal_edges: 0,
-        enabled: HashMap::new(),
-        taken: HashMap::new(),
-        taken_from: HashMap::new(),
+        enabled: vec![0; fair.len()],
+        taken: vec![None; fair.len()],
     };
+    let mut enabled = vec![false; fair.len()];
     for state in states {
+        enabled.fill(false);
         for edge in graph.out(*state) {
             let internal = component_of.get(at(edge.to)).copied() == Some(component);
-            if internal {
-                usage.internal_edges += 1;
-            }
-            if fairness(fair, edge.call) != Fairness::Unfair {
-                *usage.enabled.entry(edge.call).or_default() += 1;
-                if internal && !usage.taken.contains_key(&edge.call) {
-                    usage.taken.insert(edge.call, *edge);
-                    usage.taken_from.insert(edge.call, *state);
+            usage.internal_edges += usize::from(internal);
+            for (index, promise) in fair.iter().enumerate() {
+                if !promise.covers(edge.call) {
+                    continue;
+                }
+                if let Some(mark) = enabled.get_mut(index) {
+                    *mark = true;
+                }
+                if internal && let Some(slot @ None) = usage.taken.get_mut(index) {
+                    *slot = Some((*state, *edge));
                 }
             }
+        }
+        for (count, enabled) in usage.enabled.iter_mut().zip(&enabled) {
+            *count += usize::from(*enabled);
         }
     }
     usage
@@ -652,7 +687,7 @@ fn route(
 
 fn fair_cycle(
     graph: &Graph,
-    fair: &[Fairness],
+    fair: &[Promise],
     component_of: &[u32],
     component: u32,
     entry: u32,
@@ -667,25 +702,24 @@ fn fair_cycle(
     let inside = |state: u32| component_of.get(at(state)).copied() == Some(component);
     let mut cycle: Vec<Edge> = Vec::new();
     let mut current = entry;
-    let mut calls: Vec<u32> = usage.enabled.keys().copied().collect();
-    calls.sort_unstable();
-    for call in calls {
-        let disabled_at = |state: u32| graph.target(state, call).is_none();
-        let strong = fairness(fair, call) == Fairness::Strong;
-        let satisfied = cycle.iter().any(|edge| edge.call == call)
+    for (index, promise) in fair.iter().enumerate() {
+        let enabled = usage.enabled.get(index).copied().unwrap_or(0);
+        if enabled == 0 {
+            continue;
+        }
+        let disabled_at = |state: u32| !promise.enabled_at(graph, state);
+        let strong = promise.kind == Fairness::Strong;
+        let satisfied = cycle.iter().any(|edge| promise.covers(edge.call))
             || !strong && (disabled_at(entry) || cycle.iter().any(|edge| disabled_at(edge.to)));
         if satisfied {
             continue;
         }
-        let everywhere = usage.enabled.get(&call).copied() == Some(states.len());
-        if everywhere || strong {
-            let (Some(edge), Some(from)) = (usage.taken.get(&call), usage.taken_from.get(&call))
-            else {
+        if enabled == states.len() || strong {
+            let Some((from, edge)) = usage.taken.get(index).copied().flatten() else {
                 continue;
             };
-            let from = *from;
             cycle.extend(route(graph, current, inside, |state| state == from, false));
-            cycle.push(*edge);
+            cycle.push(edge);
             current = edge.to;
         } else {
             let leg = route(graph, current, inside, disabled_at, false);
@@ -744,7 +778,18 @@ mod tests {
     /// Whether some run stays in exactly `subset` forever while respecting
     /// fairness: the subset is strongly connected through its own edges, and
     /// the run may take every one of those edges infinitely often.
-    fn fair_subset(graph: &Graph, fair: &[Fairness], subset: &[bool]) -> bool {
+    /// Whether a run around `edges`, visiting `states`, keeps `promise`.
+    fn kept(graph: &Graph, promise: &Promise, edges: &[Edge], states: &[u32]) -> bool {
+        let taken = edges.iter().any(|edge| promise.covers(edge.call));
+        let enabled = |state: &u32| promise.enabled_at(graph, *state);
+        match promise.kind {
+            Fairness::Unfair => true,
+            Fairness::Weak => taken || !states.iter().all(enabled),
+            Fairness::Strong => taken || !states.iter().any(enabled),
+        }
+    }
+
+    fn fair_subset(graph: &Graph, fair: &[Promise], subset: &[bool]) -> bool {
         let members: Vec<u32> = (0..subset.len())
             .filter(|state| subset[*state])
             .map(index32)
@@ -783,15 +828,8 @@ mod tests {
         if !reach(*first, true) || !reach(*first, false) {
             return false;
         }
-        (0..index32(fair.len())).all(|call| {
-            let taken = internal.iter().any(|edge| edge.call == call);
-            let enabled = |state: &u32| graph.target(*state, call).is_some();
-            match fair[at(call)] {
-                Fairness::Unfair => true,
-                Fairness::Weak => taken || !members.iter().all(enabled),
-                Fairness::Strong => taken || !members.iter().any(enabled),
-            }
-        })
+        fair.iter()
+            .all(|promise| kept(graph, promise, &internal, &members))
     }
 
     #[test]
@@ -801,13 +839,33 @@ mod tests {
             let states = usize::try_from(rng.below(7) + 1).unwrap();
             let calls = u32::try_from(rng.below(4) + 1).unwrap();
             let graph = random_graph(&mut rng, states, calls);
-            let fair: Vec<Fairness> = (0..calls)
-                .map(|_| match rng.below(3) {
-                    0 => Fairness::Unfair,
-                    1 => Fairness::Weak,
-                    _ => Fairness::Strong,
-                })
-                .collect();
+            // One promise per fair call, as fair actions make, then up to
+            // two over random groups of calls, as fair actors make.
+            let kind = |rng: &mut Rng| {
+                if rng.below(2) == 0 {
+                    Fairness::Weak
+                } else {
+                    Fairness::Strong
+                }
+            };
+            let mut fair = Vec::new();
+            for call in 0..calls {
+                if rng.below(3) != 0 {
+                    fair.push(Promise {
+                        kind: kind(&mut rng),
+                        calls: vec![call],
+                    });
+                }
+            }
+            for _ in 0..rng.below(3) {
+                let calls: Vec<u32> = (0..calls).filter(|_| rng.below(2) == 0).collect();
+                if !calls.is_empty() {
+                    fair.push(Promise {
+                        kind: kind(&mut rng),
+                        calls,
+                    });
+                }
+            }
             let region: Vec<bool> = (0..states).map(|_| rng.below(4) != 0).collect();
 
             let mut expected = vec![false; states];
@@ -847,15 +905,11 @@ mod tests {
                     on_cycle[at(current)] = true;
                 }
                 let visited: Vec<u32> = (0..states).filter(|s| on_cycle[*s]).map(index32).collect();
-                for call in 0..calls {
-                    let taken = cycle.iter().any(|edge| edge.call == call);
-                    let enabled = |state: &u32| graph.target(*state, call).is_some();
-                    let ok = match fair[at(call)] {
-                        Fairness::Unfair => true,
-                        Fairness::Weak => taken || !visited.iter().all(enabled),
-                        Fairness::Strong => taken || !visited.iter().any(enabled),
-                    };
-                    assert!(ok, "cycle {cycle:?} starves call {call}, fairness {fair:?}");
+                for promise in &fair {
+                    assert!(
+                        kept(&graph, promise, &cycle, &visited),
+                        "cycle {cycle:?} starves {promise:?}"
+                    );
                 }
             }
         }
