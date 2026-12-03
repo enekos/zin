@@ -198,9 +198,12 @@ pub enum PropertyKind {
     Eventually,
     LeadsTo,
     AlwaysPossible,
-    /// `<actors> alone can never cause`: no step by the actors turns the
-    /// condition from false to true.
+    /// `<actors> alone can never cause`: whenever the condition starts to
+    /// hold, someone other than the actors has acted since it last held.
     Cause,
+    /// `never take <actions> when P` and `<actors> can never act when P`: no
+    /// reachable state where P holds takes one of those steps.
+    Take,
 }
 
 impl PropertyKind {
@@ -214,6 +217,7 @@ impl PropertyKind {
             Self::LeadsTo => "whenever",
             Self::AlwaysPossible => "from any state can reach",
             Self::Cause => "can never cause",
+            Self::Take => "never take",
         }
     }
 }
@@ -224,19 +228,45 @@ pub struct Property {
     pub premise: Option<Condition>,
     pub condition: Condition,
     pub line: usize,
-    /// `<actors> alone ...`: the property considers only the steps of these
-    /// actors' actions. Empty means every action.
+    /// `<actors> alone ...` and `<actors> can never act`: the property
+    /// considers only the steps of these actors' actions. Empty means every
+    /// action, unless [`Self::actions`] names some.
     pub actors: Vec<String>,
+    /// `never take <actions>`: the property considers only these actions.
+    pub actions: Vec<String>,
+    /// `known violation:`: the property is expected to fail. The check
+    /// reports how it fails, and fails itself once the property holds.
+    pub known: bool,
 }
 
 impl Property {
     #[must_use]
     pub fn display(&self) -> String {
+        let text = self.claim();
+        if self.known {
+            format!("known violation: {text}")
+        } else {
+            text
+        }
+    }
+
+    fn claim(&self) -> String {
         if let Some(premise) = &self.premise {
             return format!(
                 "whenever {} must reach {}",
                 premise.source, self.condition.source
             );
+        }
+        if self.kind == PropertyKind::Take {
+            let subject = if self.actions.is_empty() {
+                format!("{} can never act", self.actors.join(" and "))
+            } else {
+                format!("never take {}", self.actions.join(", "))
+            };
+            return match self.condition.source.as_str() {
+                "true" => subject,
+                condition => format!("{subject} when {condition}"),
+            };
         }
         if self.actors.is_empty() {
             return format!("{} {}", self.kind.keyword(), self.condition.source);

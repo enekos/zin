@@ -2,7 +2,6 @@
 //! invariant: every call from any well-typed state that satisfies them,
 //! reachable or not, leads to a state that satisfies them again.
 
-use crate::ast::PropertyKind;
 use crate::check::Verification;
 use crate::explore::MAX_TRANSITIONS;
 use crate::model::{Fault, FieldType, Model, index32};
@@ -64,7 +63,7 @@ pub fn check_induction(verification: &Verification) -> Result<Induction> {
     let properties = model
         .properties
         .iter()
-        .filter(|property| matches!(property.kind, PropertyKind::Always | PropertyKind::Never))
+        .filter(|property| property.invariant().is_some())
         .count();
     let domain = model.fields.iter().try_fold(1_usize, |total, field| {
         count(&field.kind).and_then(|count| total.checked_mul(count))
@@ -178,10 +177,8 @@ fn place(state: &mut [i64], offset: usize, value: Option<&Vec<i64>>) {
 /// Whether every `always` and `never` property holds; `None` on a fault.
 fn satisfies(model: &Model, state: &[i64], locals: &mut [i64]) -> Option<bool> {
     for property in &model.properties {
-        let wanted = match property.kind {
-            PropertyKind::Always => true,
-            PropertyKind::Never => false,
-            _ => continue,
+        let Some(wanted) = property.invariant() else {
+            continue;
         };
         if model.holds(&property.condition, state, locals).ok()? != wanted {
             return Some(false);
@@ -193,10 +190,8 @@ fn satisfies(model: &Model, state: &[i64], locals: &mut [i64]) -> Option<bool> {
 /// The first property `state` breaks, or the fault evaluating one raises.
 fn violation(model: &Model, state: &[i64], locals: &mut [i64]) -> Option<Broken> {
     for property in &model.properties {
-        let wanted = match property.kind {
-            PropertyKind::Always => true,
-            PropertyKind::Never => false,
-            _ => continue,
+        let Some(wanted) = property.invariant() else {
+            continue;
         };
         match model.holds(&property.condition, state, locals) {
             Ok(holds) if holds == wanted => {}

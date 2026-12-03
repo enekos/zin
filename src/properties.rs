@@ -1,5 +1,5 @@
 use crate::ast::{Fairness, PropertyKind};
-use crate::check::PropertyResult;
+use crate::check::{KnownViolation, PropertyResult};
 use crate::explore::{Edge, Graph};
 use crate::model::{CompiledCondition, CompiledProperty, Model, at, index32};
 use crate::{Error, ErrorKind, Result};
@@ -9,6 +9,7 @@ const UNVISITED: u32 = u32::MAX;
 
 pub(crate) struct Checked {
     pub results: Vec<PropertyResult>,
+    pub known: Vec<KnownViolation>,
     pub notes: Vec<String>,
 }
 
@@ -31,86 +32,165 @@ pub(crate) fn evaluate(
     Ok(result)
 }
 
+/// Checks every property the exploration has not. A `known violation:`
+/// property must fail: its failure is recorded, and its holding is an error.
 pub(crate) fn check_properties(model: &Model, graph: &Graph) -> Result<Checked> {
-    let mut results = Vec::new();
-    let mut notes = Vec::new();
-    let mut predecessors: Option<Vec<Vec<u32>>> = None;
+    let mut checked = Checked {
+        results: Vec::new(),
+        known: Vec::new(),
+        notes: Vec::new(),
+    };
+    let mut predecessors = None;
     for property in &model.properties {
-        let mut witness = None;
-        match property.kind {
-            PropertyKind::Always | PropertyKind::Never => {}
-            PropertyKind::Sometimes => {
-                let holds = evaluate(model, graph, &property.condition)?;
-                let reachable = forward(graph, |call| admits(model, property, call));
-                let first = (0..holds.len())
-                    .find(|&state| holds[state] && reachable[state])
-                    .ok_or_else(|| {
-                        let by = if property.restriction.is_some() {
-                            " along their steps alone"
-                        } else {
-                            ""
-                        };
-                        Error::of(
-                            ErrorKind::Violation,
-                            Some(property.line),
-                            format!(
-                                "'{}' fails: no reachable state satisfies it{by}",
-                                property.text
-                            ),
-                        )
-                    })?;
-                witness = Some(index32(first));
-            }
-            PropertyKind::Eventually | PropertyKind::LeadsTo => {
-                let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
-                if let Some(note) = liveness(model, graph, property, predecessors)? {
-                    notes.push(note);
-                }
-            }
-            PropertyKind::AlwaysPossible => {
-                let goal = evaluate(model, graph, &property.condition)?;
-                let can_reach = if property.restriction.is_some() {
-                    let through = graph.predecessors_through(|call| admits(model, property, call));
-                    backward(&goal, &through, |_| true)
-                } else {
-                    let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
-                    backward(&goal, predecessors, |_| true)
-                };
-                if let Some(stuck) = can_reach.iter().position(|reachable| !reachable) {
+        let outcome = check_property(model, graph, property, &mut predecessors);
+        if property.known {
+            match outcome {
+                Ok(_) => {
                     return Err(Error::of(
                         ErrorKind::Violation,
                         Some(property.line),
                         format!(
-                            "'{}' fails: after this execution it can never happen again",
+                            "'{}' holds now: drop 'known violation:' to keep it proven",
                             property.text
                         ),
-                    )
-                    .with_counterexample(graph.trace_to(model, index32(stuck))));
+                    ));
                 }
-            }
-            PropertyKind::Cause => {
-                let holds = evaluate(model, graph, &property.condition)?;
-                if let Some(path) = caused(model, graph, property, &holds) {
-                    return Err(Error::of(
-                        ErrorKind::Violation,
-                        Some(property.line),
-                        format!(
-                            "'{}' fails: the last step causes it with no one else acting since it last held",
-                            property.text
-                        ),
-                    )
-                    .with_counterexample(graph.trace(model, &path, None)));
+                Err(error) if error.kind == ErrorKind::Violation => {
+                    let reason = error
+                        .message
+                        .strip_prefix(&format!("'{}' ", property.text))
+                        .unwrap_or(&error.message)
+                        .to_string();
+                    checked.known.push(KnownViolation {
+                        text: property.text.clone(),
+                        line: property.line,
+                        reason,
+                        trace: error.trace,
+                    });
                 }
+                Err(error) => return Err(error),
             }
+            continue;
         }
-        results.push(PropertyResult {
+        let (witness, note) = outcome?;
+        checked.notes.extend(note);
+        checked.results.push(PropertyResult {
             text: property.text.clone(),
             kind: property.kind,
             line: property.line,
             witness,
         });
     }
-    Ok(Checked { results, notes })
+    Ok(checked)
+}
+
+fn fails(property: &CompiledProperty, reason: &str) -> Error {
+    Error::of(
+        ErrorKind::Violation,
+        Some(property.line),
+        format!("'{}' fails: {reason}", property.text),
+    )
+}
+
+/// The property's witness state for `can reach`, and a note; a violation is
+/// an error with a counterexample.
+fn check_property(
+    model: &Model,
+    graph: &Graph,
+    property: &CompiledProperty,
+    predecessors: &mut Option<Vec<Vec<u32>>>,
+) -> Result<(Option<u32>, Option<String>)> {
+    match property.kind {
+        PropertyKind::Always | PropertyKind::Never if property.invariant().is_some() => {
+            Ok((None, None))
+        }
+        PropertyKind::Always | PropertyKind::Never => {
+            let wanted = property.kind == PropertyKind::Always;
+            let holds = evaluate(model, graph, &property.condition)?;
+            match holds.iter().position(|holds| *holds != wanted) {
+                Some(state) => Err(fails(property, "a reachable state breaks it")
+                    .with_counterexample(graph.trace_to(model, index32(state)))),
+                None => Ok((None, None)),
+            }
+        }
+        PropertyKind::Sometimes => {
+            let holds = evaluate(model, graph, &property.condition)?;
+            let reachable = forward(graph, |call| admits(model, property, call));
+            let first = (0..holds.len())
+                .find(|&state| holds[state] && reachable[state])
+                .ok_or_else(|| {
+                    let by = if property.restriction.is_some() {
+                        " along their steps alone"
+                    } else {
+                        ""
+                    };
+                    fails(property, &format!("no reachable state satisfies it{by}"))
+                })?;
+            Ok((Some(index32(first)), None))
+        }
+        PropertyKind::Eventually | PropertyKind::LeadsTo => {
+            let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
+            Ok((None, liveness(model, graph, property, predecessors)?))
+        }
+        PropertyKind::AlwaysPossible => {
+            let goal = evaluate(model, graph, &property.condition)?;
+            let can_reach = if property.restriction.is_some() {
+                let through = graph.predecessors_through(|call| admits(model, property, call));
+                backward(&goal, &through, |_| true)
+            } else {
+                let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
+                backward(&goal, predecessors, |_| true)
+            };
+            match can_reach.iter().position(|reachable| !reachable) {
+                Some(stuck) => Err(fails(
+                    property,
+                    "after this execution it can never happen again",
+                )
+                .with_counterexample(graph.trace_to(model, index32(stuck)))),
+                None => Ok((None, None)),
+            }
+        }
+        PropertyKind::Cause => {
+            let holds = evaluate(model, graph, &property.condition)?;
+            match caused(model, graph, property, &holds) {
+                Some(path) => Err(fails(
+                    property,
+                    "the last step causes it with no one else acting since it last held",
+                )
+                .with_counterexample(graph.trace(model, &path, None))),
+                None => Ok((None, None)),
+            }
+        }
+        PropertyKind::Take => {
+            let holds = evaluate(model, graph, &property.condition)?;
+            match taken(model, graph, property, &holds) {
+                Some(path) => Err(fails(property, "the last step is one it rules out")
+                    .with_counterexample(graph.trace(model, &path, None))),
+                None => Ok((None, None)),
+            }
+        }
+    }
+}
+
+/// The shortest run whose last step is one the property forbids: an admitted
+/// call from a state where the condition holds. States are numbered in
+/// breadth-first order, so the first such state has the shortest path.
+fn taken(
+    model: &Model,
+    graph: &Graph,
+    property: &CompiledProperty,
+    holds: &[bool],
+) -> Option<Vec<Edge>> {
+    (0..graph.states.len()).find_map(|state| {
+        let state = index32(state);
+        let edge = graph
+            .out(state)
+            .iter()
+            .find(|edge| flag(holds, state) && admits(model, property, edge.call))?;
+        let mut path = graph.path_to(state);
+        path.push(*edge);
+        Some(path)
+    })
 }
 
 fn admits(model: &Model, property: &CompiledProperty, call: u32) -> bool {

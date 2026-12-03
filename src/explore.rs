@@ -1,4 +1,3 @@
-use crate::ast::PropertyKind;
 use crate::model::{Fault, Model, at, index32};
 use crate::symmetry::Symmetry;
 use crate::{Error, ErrorKind, Result, Trace, TraceStep};
@@ -219,10 +218,8 @@ impl Explorer<'_> {
     fn check_safety(&mut self, state: u32) -> Result<()> {
         let model = self.model;
         for property in &model.properties {
-            let wanted = match property.kind {
-                PropertyKind::Always => true,
-                PropertyKind::Never => false,
-                _ => continue,
+            let Some(wanted) = property.invariant() else {
+                continue;
             };
             let values = self.graph.states.get(at(state)).map_or(&[][..], |s| s);
             let holds = model
