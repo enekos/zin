@@ -41,10 +41,7 @@ fn without_a_promise_the_person_may_never_answer() {
 #[test]
 fn a_person_who_eventually_acts_answers_one_way_or_the_other() {
     // Neither approve nor deny alone is promised; the person as a whole is.
-    let spec = parse(&review(
-        "assume human eventually acts if they can act all along",
-    ))
-    .unwrap();
+    let spec = parse(&review("assume human eventually acts if it stays enabled")).unwrap();
     assert_eq!(spec.actor_fairness[0].actor, "human");
     assert_eq!(spec.actor_fairness[0].fairness, Fairness::Weak);
     verify(&spec).unwrap();
@@ -52,13 +49,9 @@ fn a_person_who_eventually_acts_answers_one_way_or_the_other() {
 
 #[test]
 fn a_promise_about_another_actor_does_not_help() {
-    let error = verify(
-        &parse(&review(
-            "assume agent eventually acts if they can act all along",
-        ))
-        .unwrap(),
-    )
-    .unwrap_err();
+    let error =
+        verify(&parse(&review("assume agent eventually acts if it stays enabled")).unwrap())
+            .unwrap_err();
     assert_eq!(error.kind, ErrorKind::Violation);
 }
 
@@ -77,11 +70,11 @@ action answer by human
   only when pending and not busy
   pending becomes false
 must reach not pending
-assume agent eventually acts if they can act all along
+assume agent eventually acts if it stays enabled
 "#;
-    let weak = format!("{source}assume human eventually acts if they can act all along\n");
+    let weak = format!("{source}assume human eventually acts if it stays enabled\n");
     assert!(verify(&parse(&weak).unwrap()).is_err());
-    let strong = format!("{source}assume human eventually acts if they can act infinitely often\n");
+    let strong = format!("{source}assume human eventually acts if enabled infinitely often\n");
     verify(&parse(&strong).unwrap()).unwrap();
 }
 
@@ -95,7 +88,7 @@ fn malformed_and_unknown_promises_are_rejected() {
     );
     let error = verify(
         &parse(&review(
-            "assume operator eventually acts if they can act all along",
+            "assume operator eventually acts if it stays enabled",
         ))
         .unwrap(),
     )

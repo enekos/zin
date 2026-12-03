@@ -52,6 +52,22 @@
     }
   },
   {
+    "type": "actor_fairness",
+    "named": true,
+    "fields": {
+      "actor": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "argument_list",
     "named": true,
     "fields": {},
@@ -3843,6 +3859,10 @@
           "named": true
         },
         {
+          "type": "actor_fairness",
+          "named": true
+        },
+        {
           "type": "assignment",
           "named": true
         },
@@ -4931,6 +4951,10 @@
   },
   {
     "type": "action",
+    "named": false
+  },
+  {
+    "type": "acts",
     "named": false
   },
   {

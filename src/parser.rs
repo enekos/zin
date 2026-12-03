@@ -606,20 +606,20 @@ fn action_property(content: &str, line: &Line) -> Result<Option<Property>> {
     }))
 }
 
-/// `<actor> eventually acts if they can act all along` or `... infinitely
-/// often`, after `assume`.
+/// `<actor> eventually acts if it stays enabled` or `... if enabled
+/// infinitely often`, after `assume`: the per-call wording, by actor.
 fn actor_fairness(promise: &str, line: &Line) -> Result<ActorFairness> {
     let unknown = || {
         Error::at(
             line.number,
-            "unknown fairness assumption: write 'assume <actor> eventually acts if they can act all along' or '... if they can act infinitely often'",
+            "unknown fairness assumption: write 'assume <actor> eventually acts if it stays enabled' or '... if enabled infinitely often'",
         )
     };
     let (actor, claim) = split_at_word(promise, "eventually").ok_or_else(unknown)?;
     let words: Vec<&str> = claim.split_whitespace().collect();
     let fairness = match words.join(" ").as_str() {
-        "acts if they can act all along" => Fairness::Weak,
-        "acts if they can act infinitely often" => Fairness::Strong,
+        "acts if it stays enabled" => Fairness::Weak,
+        "acts if enabled infinitely often" => Fairness::Strong,
         _ => return Err(unknown()),
     };
     let mut tokens = Tokens::new(actor, line.at(actor))?;

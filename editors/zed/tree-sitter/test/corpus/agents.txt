@@ -9,6 +9,8 @@ from any state operator alone can reach agent is stopped
 human alone can reach settled
 never take run, auto_run when agent is stopped
 never take send
+assume human eventually acts if it stays enabled
+assume agent eventually acts if enabled infinitely often
 known violation: never lost
 known violation: whenever pending
 never ran and agent is stopped
@@ -58,6 +60,10 @@ never ran and agent is stopped
   (step_property
     (name_list
       (identifier)))
+  (actor_fairness
+    (identifier))
+  (actor_fairness
+    (identifier))
   (known_violation
     (property
       (identifier)))

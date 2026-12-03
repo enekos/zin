@@ -1,6 +1,6 @@
 /**
  * Tree-sitter grammar for the Zin 0.7 specification language, with actors,
- * actor-restricted and step properties, and known violations.
+ * actor-restricted and step properties, known violations and actor fairness.
  *
  * Zin is indentation-structured and line-oriented. This grammar is written for
  * highlighting, outlines and editing, so it parses one logical line at a time
@@ -89,6 +89,7 @@ module.exports = grammar({
         $.handler_declaration,
         $.action_declaration,
         $.fairness,
+        $.actor_fairness,
         $.guard,
         $.assignment,
         $.transition,
@@ -247,6 +248,18 @@ module.exports = grammar({
           seq("it", "stays", "enabled"),
           seq("enabled", "infinitely", "often"),
         ),
+      ),
+
+    // `assume human eventually acts if it stays enabled`: the per-call
+    // promise, made by an actor as a whole.
+    actor_fairness: ($) =>
+      seq(
+        "assume",
+        field("actor", $.identifier),
+        "eventually",
+        "acts",
+        "if",
+        choice(seq("it", "stays", "enabled"), seq("enabled", "infinitely", "often")),
       ),
 
     guard: ($) => seq("only", "when", field("condition", $._expression)),

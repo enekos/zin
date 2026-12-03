@@ -30,8 +30,8 @@ pub struct Spec {
     pub actor_fairness: Vec<ActorFairness>,
 }
 
-/// `assume human eventually acts if they can act all along` (weak) or
-/// `... if they can act infinitely often` (strong): when the actor keeps
+/// `assume human eventually acts if it stays enabled` (weak) or
+/// `... if enabled infinitely often` (strong): when the actor keeps
 /// being able to take one of its calls, it takes one of them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActorFairness {
