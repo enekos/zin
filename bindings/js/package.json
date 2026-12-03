@@ -92,6 +92,8 @@
     "recorder.d.cts",
     "guard.js",
     "guard.cjs",
+    "guard-plan.cjs",
+    "guard-errors.cjs",
     "guard.d.ts",
     "guard.d.cts",
     "zin_guard.wasm",

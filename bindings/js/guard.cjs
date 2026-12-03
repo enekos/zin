@@ -13,25 +13,8 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { fileURLToPath } = require("node:url");
-
-/** A call the specification refuses, thrown before the call runs. */
-class GuardRefusal extends Error {
-  constructor(action, args, reason) {
-    super(reason);
-    this.name = "GuardRefusal";
-    this.action = action;
-    this.args = args;
-  }
-}
-
-/** A request the monitor could not answer: an unknown action, a bad argument. */
-class GuardError extends Error {
-  constructor(kind, message) {
-    super(message);
-    this.name = "GuardError";
-    this.kind = kind;
-  }
-}
+const { GuardError, GuardRefusal } = require("./guard-errors.cjs");
+const { PlanMachine } = require("./guard-plan.cjs");
 
 const WASM = "zin_guard.wasm";
 
@@ -115,6 +98,34 @@ function openRequest(spec) {
   return { op: "open", ...sources(file) };
 }
 
+/** The WebAssembly monitor of one specification. */
+class WasmMachine {
+  constructor(spec, wasm) {
+    this.engine = engine(wasm);
+    this.opened = this.engine.call(openRequest(spec));
+  }
+
+  request(body) {
+    return this.engine.call({ ...body, monitor: this.opened.monitor });
+  }
+}
+
+const isPlanFile = (spec) =>
+  (typeof spec === "string" || spec instanceof URL) && String(spec instanceof URL ? spec.pathname : spec).endsWith(".json");
+
+/** The machine a guard asks: a plan's step table, or the WebAssembly monitor. */
+function machine(spec, options) {
+  const plan = isPlanFile(spec) ? spec : spec?.plan;
+  if (plan === undefined) return new WasmMachine(spec, options.wasm);
+  if (typeof plan === "object" && !(plan instanceof URL)) return new PlanMachine(plan);
+  const { loadPlan } = require("./index.cjs");
+  try {
+    return new PlanMachine(loadPlan(plan instanceof URL ? fileURLToPath(plan) : String(plan)));
+  } catch (error) {
+    throw error instanceof GuardError ? error : new GuardError("usage", error.message);
+  }
+}
+
 const thenable = (value) => value !== null && typeof value?.then === "function";
 
 class Guard {
@@ -128,9 +139,8 @@ class Guard {
     this.onDivergence =
       options.onDivergence ?? ((divergence) => console.warn(`zin guard (${this.mode}): ${divergence.message}`));
     this.unmodeled = options.unmodeled ?? (this.mode === "enforce" ? "refuse" : "pass");
-    this.engine = engine(options.wasm);
-    const opened = this.engine.call(openRequest(spec));
-    this.id = opened.monitor;
+    this.machine = machine(spec, options);
+    const opened = this.machine.opened;
     this.system = opened.system;
     this.actions = new Map(opened.actions.map((action) => [action.name, action]));
   }
@@ -238,7 +248,7 @@ class Guard {
   }
 
   request(body) {
-    return this.engine.call({ ...body, monitor: this.id });
+    return this.machine.request(body);
   }
 
   unmodeledVerdict(action) {
@@ -255,7 +265,9 @@ class Guard {
 
 /**
  * Opens a guard on a specification: a path or file URL (includes are read
- * too), `{ source }`, or `{ entry, files }`.
+ * too), `{ source }`, or `{ entry, files }`. A `.json` path or `{ plan }` (a
+ * path or the parsed plan) guards from a conformance plan derived with
+ * `--cover transitions` instead, with no WebAssembly.
  *
  * Options: `mode` ("enforce" | "shadow"), `classify(action, args)` mapping
  * live arguments onto the specification's finite ones, `rejects(error)`,

@@ -129,3 +129,38 @@ test("an 'or more' counter keeps counting past the top the check explored", () =
   for (let i = 0; i < 5; i += 1) tools.step();
   assert.equal(g.state.steps, 5);
 });
+
+// The plan-backed guard answers exactly as the WebAssembly monitor does.
+test("a guard from a plan agrees with the specification's monitor, call by call", () => {
+  if (!process.env.ZIN_BIN) return; // deriving the plan needs the zin binary
+  const fromSpec = guard(APPROVALS, { onDivergence: () => {} });
+  const fromPlan = guard({ plan: APPROVALS }, { onDivergence: () => {} });
+  assert.equal(fromPlan.system, fromSpec.system);
+  assert.deepEqual([...fromPlan.actions.keys()], [...fromSpec.actions.keys()]);
+  let seed = 7;
+  const random = (bound) => {
+    seed = (seed * 1103515245 + 12345) % 2 ** 31;
+    return seed % bound;
+  };
+  const values = { r: ["low", "high"], out: [true, false], source: ["trusted", "untrusted"] };
+  for (let step = 0; step < 400; step += 1) {
+    for (const actor of [undefined, "agent", "human", "harness", "operator"]) {
+      assert.deepEqual(fromPlan.allowed(actor), fromSpec.allowed(actor), `step ${step}, ${actor}`);
+    }
+    assert.deepEqual(fromPlan.state, fromSpec.state);
+    const action = [...fromSpec.actions.values()][random(fromSpec.actions.size)];
+    const args = Object.fromEntries(action.params.map((param) => [param, values[param][random(2)]]));
+    assert.deepEqual(fromPlan.allows(action.name, args), fromSpec.allows(action.name, args));
+    const accepted = random(5) !== 0 ? fromSpec.allows(action.name, args).allowed : random(2) === 0;
+    assert.deepEqual(fromPlan.record(action.name, args, accepted), fromSpec.record(action.name, args, accepted));
+    if (random(40) === 0) {
+      fromSpec.reset();
+      fromPlan.reset();
+    }
+  }
+});
+
+test("a guard from a plan needs one that covers transitions", () => {
+  const plan = { zin: "plan/1", cover: "states", system: "S", actions: [], calls: [], states: [{}], tests: [], fields: [] };
+  assert.throws(() => guard({ plan }), (error) => error instanceof GuardError && /covers transitions/.test(error.message));
+});

@@ -31,7 +31,18 @@ export interface GuardOptions {
   wasm?: Uint8Array | ArrayBuffer | string | URL;
 }
 
-export type GuardSpec = string | URL | { source: string } | { entry: string; files: Record<string, string> };
+/**
+ * A specification file or URL, its text, or its files; or, with no
+ * WebAssembly, a conformance plan covering transitions: `{ plan }` holds the
+ * parsed plan or a path to a plan or a specification, and a `.json` path is a
+ * plan.
+ */
+export type GuardSpec =
+  | string
+  | URL
+  | { source: string }
+  | { entry: string; files: Record<string, string> }
+  | { plan: string | URL | object };
 
 export declare class GuardRefusal extends Error {
   action: string;

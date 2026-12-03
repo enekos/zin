@@ -15,6 +15,10 @@
     the property fails, prints the shortest run that shows it (also
     `known_violations` in `check/1` JSON and a section in `zin report`), and
     fails once the property holds.
+  - Actor fairness: `assume human eventually acts if they can act all along`
+    (or `... infinitely often`) promises that the actor takes one of its
+    enabled actions, not any particular one. Fairness checking now works over
+    groups of calls; per-call fairness is the one-call case.
   - `or more` after a counter's type (`steps: 0..3 or more`, `map from Tool
     to 0..1 or more`) bounds it for the check only. The check stops following
     a run past the top, with a note, and does not report a deadlock or a
@@ -22,7 +26,9 @@
     field), and the monitor, `zin trace` and the guard keep counting.
   - `zin-verify/guard` runs the monitor in WebAssembly beside live code:
     enforce or shadow mode, `wrap` for tool registries, `tools(actor)` to mask
-    what the model is offered, `classify` for argument abstraction.
+    what the model is offered, `classify` for argument abstraction. A guard
+    can also run off a transitions plan (`guard({ plan })` or a `.json`
+    path) with no WebAssembly, answering exactly as the monitor does.
   - Rust: `Monitor` (`allows`, `record`, `allowed`, `confirm`) now backs
     `zin trace`; `parse_sources` loads a specification and its includes from
     memory; `value_json` is public.

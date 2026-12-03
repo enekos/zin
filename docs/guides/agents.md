@@ -71,6 +71,19 @@ never take run when risk is high and via is bulk
 agent can never act when agent is stopped
 ```
 
+## Promise what each actor does, not which action
+
+Liveness needs fairness: without it, a person may never answer and a model may never return. Promise
+it per actor:
+
+```zin
+assume human eventually acts if they can act all along
+assume agent eventually acts if they can act all along
+```
+
+The person answers with approve or deny, and the model returns some decision; neither is pinned to
+one action, so the check covers every answer they could give.
+
 ## Bound the check, not the agent
 
 Budgets in a specification keep the check finite; the live harness may have none, or a larger one.
@@ -140,6 +153,20 @@ const offered = policy.tools("agent"); // the tools the model may use this turn
 The module is built from `bindings/wasm` (`bindings/wasm/build.sh`) and ships in the npm package. In
 a browser, pass the bytes as `{ wasm }` and the specification as `{ source }` or
 `{ entry, files }`.
+
+### Without WebAssembly
+
+A conformance plan derived to cover transitions (the default) records what every call does in every
+state the check explored, so it can stand in for the specification:
+
+```js
+const policy = guard({ plan: new URL("./approvals.plan.json", import.meta.url) });
+```
+
+`{ plan }` takes the parsed plan, a path to one, or a specification path, which is planned with the
+`zin` binary. A `.json` path works directly. The answers are the monitor's, call for call, but a plan
+has nothing to say past the top of an `or more` range, where the check stopped: the guard throws
+there. Use the specification for counters that outgrow the check.
 
 ## Check recorded runs
 
