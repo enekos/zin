@@ -94,10 +94,15 @@ impl Graph {
     }
 
     pub(crate) fn predecessors(&self) -> Vec<Vec<u32>> {
+        self.predecessors_through(|_| true)
+    }
+
+    /// Each state's predecessors along the edges whose call `admits`.
+    pub(crate) fn predecessors_through(&self, admits: impl Fn(u32) -> bool) -> Vec<Vec<u32>> {
         let mut predecessors = vec![Vec::new(); self.states.len()];
         for from in 0..self.states.len() {
             let from = index32(from);
-            for edge in self.out(from) {
+            for edge in self.out(from).iter().filter(|edge| admits(edge.call)) {
                 if let Some(list) = predecessors.get_mut(at(edge.to)) {
                     list.push(from);
                 }

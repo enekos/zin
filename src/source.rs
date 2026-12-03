@@ -235,6 +235,9 @@ fn relative_path(parent: &Path, name: &str) -> Result<PathBuf> {
 #[derive(Default)]
 struct Loader {
     base: PathBuf,
+    /// Files by path relative to the entry's directory, read instead of the
+    /// file system when present.
+    memory: Option<BTreeMap<PathBuf, String>>,
     active: HashSet<PathBuf>,
     loaded: BTreeMap<PathBuf, String>,
     bytes: usize,
@@ -256,11 +259,21 @@ impl Loader {
         let (Some(parent), Some(name)) = (child.parent(), child.file_name()) else {
             return Vec::new();
         };
-        let Ok(entries) = std::fs::read_dir(self.base.join(parent)) else {
-            return Vec::new();
+        let names: Vec<String> = match &self.memory {
+            Some(files) => files
+                .keys()
+                .filter(|path| path.parent() == Some(parent))
+                .filter_map(|path| Some(path.file_name()?.to_str()?.to_owned()))
+                .collect(),
+            None => match std::fs::read_dir(self.base.join(parent)) {
+                Ok(entries) => entries
+                    .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+                    .collect(),
+                Err(_) => return Vec::new(),
+            },
         };
-        let names: Vec<String> = entries
-            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+        let names: Vec<String> = names
+            .into_iter()
             .filter(|file| Path::new(file).extension().is_some_and(|e| e == "zin"))
             .take(MAX_FILES)
             .collect();
@@ -301,15 +314,25 @@ impl Loader {
         let io = |e: std::io::Error| Error::usage(format!("cannot read {name}: {e}"));
         let mut text = String::new();
         let remaining = MAX_SPEC_BYTES.saturating_sub(self.bytes);
-        std::fs::File::open(&path)
-            .map_err(io)?
-            .take(
-                u64::try_from(remaining)
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(1),
-            )
-            .read_to_string(&mut text)
-            .map_err(io)?;
+        match &self.memory {
+            Some(files) => {
+                text = files
+                    .get(&relative)
+                    .cloned()
+                    .ok_or_else(|| io(std::io::Error::from(std::io::ErrorKind::NotFound)))?
+            }
+            None => {
+                std::fs::File::open(&path)
+                    .map_err(io)?
+                    .take(
+                        u64::try_from(remaining)
+                            .unwrap_or(u64::MAX)
+                            .saturating_add(1),
+                    )
+                    .read_to_string(&mut text)
+                    .map_err(io)?;
+            }
+        }
         self.bytes = self.bytes.saturating_add(text.len());
         if self.bytes > MAX_SPEC_BYTES {
             return Err(Error::usage(format!(
@@ -405,10 +428,37 @@ pub fn parse_file(path: impl AsRef<Path>) -> Result<Spec> {
         path.file_name()
             .ok_or_else(|| Error::usage(format!("{} is not a file", path.display())))?,
     );
-    let mut loader = Loader {
-        base: path.parent().unwrap_or(Path::new("")).to_owned(),
-        ..Loader::default()
-    };
+    load(
+        Loader {
+            base: path.parent().unwrap_or(Path::new("")).to_owned(),
+            ..Loader::default()
+        },
+        entry,
+    )
+}
+
+/// As [`parse_file`], with the files given by path relative to the entry's
+/// directory instead of read from disk: for a process with no file system,
+/// such as WebAssembly.
+///
+/// # Errors
+///
+/// As [`parse_file`]; a missing file is an unreadable one.
+pub fn parse_sources(entry: &str, files: &BTreeMap<String, String>) -> Result<Spec> {
+    let memory = files
+        .iter()
+        .map(|(path, text)| (PathBuf::from(path), text.clone()))
+        .collect();
+    load(
+        Loader {
+            memory: Some(memory),
+            ..Loader::default()
+        },
+        PathBuf::from(entry),
+    )
+}
+
+fn load(mut loader: Loader, entry: PathBuf) -> Result<Spec> {
     loader.file(entry.clone())?;
     let map = Arc::new(loader.map);
     let mut spec = parse_unlocated(&loader.flat).map_err(|e| map.locate(e))?;

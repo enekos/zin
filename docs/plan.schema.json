@@ -70,6 +70,7 @@
         "required": ["name", "params"],
         "properties": {
           "name": { "type": "string" },
+          "actor": { "type": "string", "description": "Who takes the action, from 'by <actor>'; absent when the specification does not say." },
           "params": {
             "type": "array",
             "items": {

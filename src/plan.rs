@@ -894,7 +894,7 @@ impl Plan {
                         .actions
                         .iter()
                         .map(|action| {
-                            Json::object([
+                            let mut entries = vec![
                                 ("name", Json::str(action.name.clone())),
                                 (
                                     "params",
@@ -911,7 +911,16 @@ impl Plan {
                                             .collect(),
                                     ),
                                 ),
-                            ])
+                            ];
+                            if let Some(actor) = &action.actor {
+                                entries.push(("actor", Json::str(actor.clone())));
+                            }
+                            Json::Object(
+                                entries
+                                    .into_iter()
+                                    .map(|(key, value)| (key.to_string(), value))
+                                    .collect(),
+                            )
                         })
                         .collect(),
                 ),
@@ -1013,7 +1022,9 @@ fn check_safe_integers(model: &Model) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn value_json(value: &Value) -> Json {
+/// A value as JSON, the way plans and traces write it.
+#[must_use]
+pub fn value_json(value: &Value) -> Json {
     match value {
         Value::Integer(raw) => Json::Int(*raw),
         Value::Boolean(flag) => Json::Bool(*flag),

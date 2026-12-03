@@ -21,5 +21,6 @@ example.
 | [`component.foreign_field`](component.foreign_field.md) | An action or initializer accesses another component’s state. |
 | [`component.type_conflict`](component.type_conflict.md) | Components declare the same type name with different definitions. |
 | [`component.parameter_conflict`](component.parameter_conflict.md) | A handler binds a parameter outside its shared signature. |
+| [`actor.unknown`](actor.unknown.md) | A property names an actor that takes no action. |
 
 New codes may be added; a code is never reused for a different meaning.

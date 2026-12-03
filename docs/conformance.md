@@ -363,6 +363,7 @@ object per line:
 - `args`: by name, or positional as an array; may be omitted for none.
 - `outcome`: `accepted` (default) or `rejected`.
 - `state`: optional, any subset of fields, compared after the event.
+- `actor`: optional, who took the action; it must match the action's `by`.
 - `{"reset":true}`: a new run starts from the initial state.
 
 The log must be a **linearized** history of one instance of the system: the

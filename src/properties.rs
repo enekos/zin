@@ -41,13 +41,24 @@ pub(crate) fn check_properties(model: &Model, graph: &Graph) -> Result<Checked> 
             PropertyKind::Always | PropertyKind::Never => {}
             PropertyKind::Sometimes => {
                 let holds = evaluate(model, graph, &property.condition)?;
-                let first = holds.iter().position(|holds| *holds).ok_or_else(|| {
-                    Error::of(
-                        ErrorKind::Violation,
-                        Some(property.line),
-                        format!("'{}' fails: no reachable state satisfies it", property.text),
-                    )
-                })?;
+                let reachable = forward(graph, |call| admits(model, property, call));
+                let first = (0..holds.len())
+                    .find(|&state| holds[state] && reachable[state])
+                    .ok_or_else(|| {
+                        let by = if property.restriction.is_some() {
+                            " along their steps alone"
+                        } else {
+                            ""
+                        };
+                        Error::of(
+                            ErrorKind::Violation,
+                            Some(property.line),
+                            format!(
+                                "'{}' fails: no reachable state satisfies it{by}",
+                                property.text
+                            ),
+                        )
+                    })?;
                 witness = Some(index32(first));
             }
             PropertyKind::Eventually | PropertyKind::LeadsTo => {
@@ -57,9 +68,14 @@ pub(crate) fn check_properties(model: &Model, graph: &Graph) -> Result<Checked> 
                 }
             }
             PropertyKind::AlwaysPossible => {
-                let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
                 let goal = evaluate(model, graph, &property.condition)?;
-                let can_reach = backward(&goal, predecessors, |_| true);
+                let can_reach = if property.restriction.is_some() {
+                    let through = graph.predecessors_through(|call| admits(model, property, call));
+                    backward(&goal, &through, |_| true)
+                } else {
+                    let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
+                    backward(&goal, predecessors, |_| true)
+                };
                 if let Some(stuck) = can_reach.iter().position(|reachable| !reachable) {
                     return Err(Error::of(
                         ErrorKind::Violation,
@@ -72,6 +88,20 @@ pub(crate) fn check_properties(model: &Model, graph: &Graph) -> Result<Checked> 
                     .with_counterexample(graph.trace_to(model, index32(stuck))));
                 }
             }
+            PropertyKind::Cause => {
+                let holds = evaluate(model, graph, &property.condition)?;
+                if let Some(path) = caused(model, graph, property, &holds) {
+                    return Err(Error::of(
+                        ErrorKind::Violation,
+                        Some(property.line),
+                        format!(
+                            "'{}' fails: the last step causes it with no one else acting since it last held",
+                            property.text
+                        ),
+                    )
+                    .with_counterexample(graph.trace(model, &path, None)));
+                }
+            }
         }
         results.push(PropertyResult {
             text: property.text.clone(),
@@ -81,6 +111,81 @@ pub(crate) fn check_properties(model: &Model, graph: &Graph) -> Result<Checked> 
         });
     }
     Ok(Checked { results, notes })
+}
+
+fn admits(model: &Model, property: &CompiledProperty, call: u32) -> bool {
+    model
+        .calls
+        .get(at(call))
+        .is_some_and(|call| property.admits(call.action))
+}
+
+/// The states reachable from the initial state along edges whose call `admits`.
+fn forward(graph: &Graph, admits: impl Fn(u32) -> bool) -> Vec<bool> {
+    let mut reached = vec![false; graph.states.len()];
+    let mut queue = VecDeque::new();
+    if let Some(initial) = reached.first_mut() {
+        *initial = true;
+        queue.push_back(0_u32);
+    }
+    while let Some(state) = queue.pop_front() {
+        for edge in graph.out(state).iter().filter(|edge| admits(edge.call)) {
+            if let Some(mark) = reached.get_mut(at(edge.to))
+                && !*mark
+            {
+                *mark = true;
+                queue.push_back(edge.to);
+            }
+        }
+    }
+    reached
+}
+
+/// The shortest run in which the condition starts to hold although only the
+/// property's actors have acted since it last held, or since the start.
+///
+/// Breadth-first search over pairs of a state and whether anyone else has
+/// acted since the condition last held. A step by someone else sets the bit;
+/// a step out of a state where the condition holds clears it, because that
+/// occurrence used up whatever the others did.
+fn caused(
+    model: &Model,
+    graph: &Graph,
+    property: &CompiledProperty,
+    holds: &[bool],
+) -> Option<Vec<Edge>> {
+    let node = |state: u32, others: bool| at(state) * 2 + usize::from(others);
+    let mut parent: Vec<Option<(usize, Edge)>> = vec![None; graph.states.len() * 2];
+    let mut seen = vec![false; graph.states.len() * 2];
+    let mut queue = VecDeque::from([(0_u32, false)]);
+    *seen.first_mut()? = true;
+    while let Some((from, others)) = queue.pop_front() {
+        for edge in graph.out(from) {
+            let alone = admits(model, property, edge.call);
+            let next = !alone || (others && !flag(holds, from));
+            if alone && !next && flag(holds, edge.to) && !flag(holds, from) {
+                let mut path = vec![*edge];
+                let mut at_node = node(from, others);
+                while let Some((previous, edge)) = parent.get(at_node).copied().flatten() {
+                    path.push(edge);
+                    at_node = previous;
+                }
+                path.reverse();
+                return Some(path);
+            }
+            let to = node(edge.to, next);
+            if let Some(mark) = seen.get_mut(to)
+                && !*mark
+            {
+                *mark = true;
+                if let Some(slot) = parent.get_mut(to) {
+                    *slot = Some((node(from, others), *edge));
+                }
+                queue.push_back((edge.to, next));
+            }
+        }
+    }
+    None
 }
 
 fn backward(

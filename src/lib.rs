@@ -12,6 +12,7 @@ mod induction;
 mod json;
 mod mermaid;
 mod model;
+mod monitor;
 mod observe;
 mod parser;
 mod plan;
@@ -37,12 +38,15 @@ pub use induction::{Broken, Induction, InductionCounterexample, check_induction}
 pub use json::Json;
 pub use mermaid::{sequence_diagram, state_diagram};
 pub use model::{ActionInfo, Domain, FieldInfo, FieldType, Model, Param};
+pub use monitor::{Allowed, Monitor, arguments_from_json};
 pub use observe::{Adequacy, BlindGroup, Hardest, adequacy};
 pub use parser::parse;
-pub use plan::{Cover, Coverage, Identification, Plan, PlanOptions, PlanStep, PlanTest, TestKind};
+pub use plan::{
+    Cover, Coverage, Identification, Plan, PlanOptions, PlanStep, PlanTest, TestKind, value_json,
+};
 pub use report::render_markdown;
 pub use scaffold::{Framework, scaffold};
-pub use source::{SourceSpan, parse_file};
+pub use source::{SourceSpan, parse_file, parse_sources};
 pub use trace::{TraceReport, check_trace, check_trace_reader};
 
 use std::collections::BTreeMap;

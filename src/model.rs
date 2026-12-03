@@ -1,7 +1,7 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    Method, PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl, TypeExpr, UnaryOperator,
-    Value, display_call,
+    Method, Property, PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl, TypeExpr,
+    UnaryOperator, Value, display_call,
 };
 use crate::explain::{self, Code};
 use crate::{Error, Result, State};
@@ -181,6 +181,8 @@ pub struct Param {
 #[derive(Debug, Clone)]
 pub struct ActionInfo {
     pub name: String,
+    /// Who takes the action; see [`crate::ast::Action::actor`].
+    pub actor: Option<String>,
     pub fairness: Fairness,
     pub params: Vec<Param>,
     pub line: usize,
@@ -257,6 +259,17 @@ pub(crate) struct CompiledProperty {
     pub condition: CompiledCondition,
     pub text: String,
     pub line: usize,
+    /// For `<actors> alone`, which actions (by index) those actors take.
+    pub restriction: Option<Box<[bool]>>,
+}
+
+impl CompiledProperty {
+    /// Whether the property considers a step by `action`.
+    pub(crate) fn admits(&self, action: usize) -> bool {
+        self.restriction
+            .as_ref()
+            .is_none_or(|allowed| allowed.get(action).copied().unwrap_or(false))
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1709,6 +1722,7 @@ impl<'a> Compiler<'a> {
                 condition: self.condition(&property.condition)?,
                 text: property.display(),
                 line: property.line,
+                restriction: None,
             });
         }
         let terminal = match &spec.terminal {
@@ -1719,6 +1733,9 @@ impl<'a> Compiler<'a> {
         let mut actions = Vec::new();
         for (action, params) in spec.actions.iter().zip(signatures) {
             actions.push(self.action(action, params)?);
+        }
+        for (compiled, property) in properties.iter_mut().zip(&spec.properties) {
+            compiled.restriction = restriction(property, &actions)?;
         }
         let (calls, call_ids) = enumerate_calls(&actions)?;
 
@@ -2285,6 +2302,7 @@ impl<'a> Compiler<'a> {
         self.scope.clear();
         Ok(ActionInfo {
             name: action.name.clone(),
+            actor: action.actor.clone(),
             fairness: action.fairness,
             params,
             line: action.line,
@@ -4394,4 +4412,35 @@ pub(crate) fn named_values(model: &Model, call: u32) -> BTreeMap<String, Value> 
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// The actions an `<actors> alone` property admits, or `None` for every action.
+fn restriction(property: &Property, actions: &[ActionInfo]) -> Result<Option<Box<[bool]>>> {
+    if property.actors.is_empty() {
+        return Ok(None);
+    }
+    let declared: Vec<&str> = actions.iter().filter_map(|a| a.actor.as_deref()).collect();
+    if let Some(unknown) = property
+        .actors
+        .iter()
+        .find(|actor| !declared.contains(&actor.as_str()))
+    {
+        return Err(Error::at(
+            property.line,
+            format!("no action is taken by {unknown}; mark actions with 'by {unknown}'"),
+        )
+        .coded(Code::ActorUnknown)
+        .suggest_closest(unknown, declared.iter().copied()));
+    }
+    Ok(Some(
+        actions
+            .iter()
+            .map(|action| {
+                action
+                    .actor
+                    .as_ref()
+                    .is_some_and(|actor| property.actors.contains(actor))
+            })
+            .collect(),
+    ))
 }

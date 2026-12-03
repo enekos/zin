@@ -1,0 +1,114 @@
+system "Agent tool approvals"
+
+# A harness between a language model and its tools. The model is the
+# adversary: it may read anything and propose any call, in any order, as often
+# as the harness lets it. A human approves or denies, the operator can stop
+# the agent, and the harness runs what was approved. Every property below
+# holds whatever the model does.
+
+type Risk is one of low, high
+
+state
+  agent: one of running, stopped initially running
+  proposal: one of none, pending, approved initially none
+  risk: Risk initially low
+  egress: boolean initially false
+  # Untrusted content (a web page, an inbound email) is in the context.
+  tainted: boolean initially false
+  # How the pending call was approved, and whether the context was tainted then.
+  via: one of nobody, person, bulk initially nobody
+  consent_tainted: boolean initially false
+  # The last step ran a tool.
+  ran: boolean initially false
+  steps: 0..3 initially 0
+
+# Without a person, nothing risky or outbound ever runs.
+agent and harness alone can never cause ran and (risk is high or egress)
+
+# The operator can always stop the agent, whatever it is doing.
+from any state operator alone can reach agent is stopped and proposal is none
+
+# The model can always finish its turn on its own.
+from any state agent and harness alone can reach agent is stopped
+
+never
+  # Bulk approval never runs a high-risk call.
+  ran and risk is high and via is bulk
+  # A stopped agent runs nothing.
+  ran and agent is stopped
+  # Data leaves only with consent given after the context was tainted.
+  ran and egress and tainted and not consent_tainted
+
+whenever proposal is pending
+  must reach proposal is none
+
+action read(source: one of trusted, untrusted) by agent
+  only when agent is running and steps < 3
+  tainted becomes tainted or source is untrusted
+  # New untrusted content withdraws an approval to send data out.
+  proposal becomes if proposal is approved and egress and source is untrusted then pending else proposal
+  steps becomes steps + 1
+  ran becomes false
+
+action propose(r: Risk, out: boolean) by agent
+  only when agent is running and proposal is none and steps < 3
+  proposal becomes pending
+  risk becomes r
+  egress becomes out
+  via becomes nobody
+  steps becomes steps + 1
+  ran becomes false
+
+action finish by agent
+  only when agent is running and proposal is none
+  agent becomes stopped
+  ran becomes false
+
+action approve by human
+  only when agent is running and proposal is pending
+  proposal becomes approved
+  via becomes person
+  consent_tainted becomes tainted
+  ran becomes false
+
+action approve_all by human
+  only when agent is running and proposal is pending and risk is low
+  proposal becomes approved
+  via becomes bulk
+  consent_tainted becomes tainted
+  ran becomes false
+
+action deny by human
+  only when proposal is pending
+  proposal becomes none
+  ran becomes false
+
+action auto_run by harness
+  only when agent is running and proposal is pending and risk is low and not egress
+  proposal becomes none
+  via becomes nobody
+  ran becomes true
+
+action run by harness
+  assume each call eventually runs if it stays enabled
+  only when agent is running and proposal is approved
+  proposal becomes none
+  ran becomes true
+
+action expire by harness
+  assume each call eventually runs if it stays enabled
+  only when proposal is pending
+  proposal becomes none
+  ran becomes false
+
+action out_of_steps by harness
+  assume each call eventually runs if it stays enabled
+  only when agent is running and proposal is none and steps is 3
+  agent becomes stopped
+  ran becomes false
+
+action stop by operator
+  only when agent is running or proposal is not none
+  agent becomes stopped
+  proposal becomes none
+  ran becomes false

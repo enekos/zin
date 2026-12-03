@@ -35,3 +35,5 @@ An action is an external call. The checker tries every tuple of arguments in eve
 A guard occupies its written position in the list of requirements. A false guard refuses the call. `path goes from A to B` inserts an equality guard at that position and assigns the next value `B`. All right-hand sides read the state before the call. All updates commit together. Unassigned fields retain their values. A range error or two conflicting writes are faults in the model.
 
 An action without updates can take a step that leaves the state unchanged. Such steps matter when checking progress.
+
+`action draft(to: Contact) by agent` names who takes the action. Actors restrict [properties](properties.md#actors) such as `agent alone can never cause sent`, and a [guard](../guides/agents.md) can list what one actor may do next. A shared action names its actor on the `share` line.
