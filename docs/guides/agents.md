@@ -63,6 +63,24 @@ from any state operator alone can reach agent is stopped and proposal is none
 from any state agent and harness alone can reach agent is stopped
 ```
 
+Rules about what may happen at a step are clearest as steps:
+
+```zin
+# Bulk approval never runs a high-risk call, and a stopped agent does nothing.
+never take run when risk is high and via is bulk
+never take read, propose, finish when agent is stopped
+```
+
+## Record what you find
+
+Writing the specification of a harness that already runs usually finds holes. Keep each as a
+`known violation:` until it is fixed: the check stays green, prints the run that breaks the property,
+and fails when the fix lands, which is the cue to drop the prefix and keep the property proven.
+
+```zin
+known violation: never take approve_all when tainted and pending[egress] > 0
+```
+
 [`examples/agents/approvals.zin`](https://github.com/enekos/zin/blob/main/examples/agents/approvals.zin)
 is the whole harness: approvals, bulk approval that never covers high-risk calls, a step budget,
 expiry, a kill switch, and the lethal trifecta (untrusted content in the context withdraws consent to

@@ -1,5 +1,5 @@
 ================================================================================
-Actors and actor-restricted properties
+Actors, step properties and known violations
 ================================================================================
 
 action propose(r: Risk) by agent
@@ -7,6 +7,10 @@ share delegate by agent between Parent and Child
 agent and harness alone can never cause ran and egress
 from any state operator alone can reach agent is stopped
 human alone can reach settled
+never take run, auto_run when agent is stopped
+never take send
+known violation: never lost
+known violation: whenever pending
 never ran and agent is stopped
 
 ---
@@ -44,6 +48,22 @@ never ran and agent is stopped
     (name_list
       (identifier))
     (identifier))
+  (step_property
+    (name_list
+      (identifier)
+      (identifier))
+    (binary_expression
+      (identifier)
+      (identifier)))
+  (step_property
+    (name_list
+      (identifier)))
+  (known_violation
+    (property
+      (identifier)))
+  (known_violation
+    (whenever_property
+      (identifier)))
   (property
     (binary_expression
       (identifier)

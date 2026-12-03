@@ -90,6 +90,14 @@
         },
         {
           "type": "SYMBOL",
+          "name": "step_property"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "known_violation"
+        },
+        {
+          "type": "SYMBOL",
           "name": "whenever_property"
         },
         {
@@ -578,6 +586,90 @@
             },
             {
               "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "step_property": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "never"
+        },
+        {
+          "type": "STRING",
+          "value": "take"
+        },
+        {
+          "type": "FIELD",
+          "name": "actions",
+          "content": {
+            "type": "SYMBOL",
+            "name": "name_list"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "when"
+                },
+                {
+                  "type": "FIELD",
+                  "name": "condition",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "_expression"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "known_violation": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "known"
+        },
+        {
+          "type": "STRING",
+          "value": "violation"
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "property"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "restricted_property"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "step_property"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "whenever_property"
             }
           ]
         }

@@ -172,6 +172,9 @@ Written by `zin check --format json`.
    "attempted_calls": 30, "relabelings": 0, "transitions": 9, "up_to_symmetry": false, "terminal_states": 4,
    "properties": [{"property": "eventually ...", "line": 22,
      "span": {"file": "job.zin", "line": 22, "column": 1, "end_column": 41}}],
+   "known_violations": [{"property": "known violation: never take run when tainted",
+     "reason": "the last step is one it rules out", "line": 24, "span": {...},
+     "run": ["read", "propose", "run"], "loop_from": null}],
    "scenarios": ["Third time lucky"], "notes": [], "unguarded_reads": []},
   {"file": "stuck.zin", "ok": false, "error": {
      "kind": "violation", "code": "violation", "line": 13,
@@ -208,6 +211,11 @@ Otherwise it gives a satisfying state, a call from it, and either the state
 the call leads to (`next`) and the `property` it breaks, or `next: null` or a
 state and the `fault` the call or a property raised. `file` and `line` locate
 the property or the fault.
+
+`known_violations` lists the `known violation:` properties, each of which
+failed as expected: `reason` says how, `run` names the calls of the shortest
+run that shows it, and `loop_from`, as in a trace, marks where a liveness run
+starts to repeat. `properties` lists only the properties that hold.
 
 `unguarded_reads` lists the reads that can find no value and that nothing
 guards, which `notes` also holds as text: each has `code`

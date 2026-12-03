@@ -31,13 +31,15 @@ from any state operator alone can reach agent is stopped and proposal is none
 # The model can always finish its turn on its own.
 from any state agent and harness alone can reach agent is stopped
 
-never
-  # Bulk approval never runs a high-risk call.
-  ran and risk is high and via is bulk
-  # A stopped agent runs nothing.
-  ran and agent is stopped
-  # Data leaves only with consent given after the context was tainted.
-  ran and egress and tainted and not consent_tainted
+# Bulk approval never runs a high-risk call.
+never take run when risk is high and via is bulk
+
+# A stopped agent runs nothing, and does nothing.
+never take run, auto_run when agent is stopped
+never take read, propose, finish when agent is stopped
+
+# Data leaves only with consent given after the context was tainted.
+never take run when egress and tainted and not consent_tainted
 
 whenever proposal is pending
   must reach proposal is none

@@ -231,6 +231,33 @@ fn check_json(path: &str, spec: Option<&Spec>, result: &Result<Checked>) -> Json
     }
 }
 
+/// Each known violation, how it fails, and the run that shows it.
+fn known_text(verification: &Verification) -> String {
+    let mut text = String::new();
+    for known in &verification.known {
+        let _ = writeln!(text, "  {} fails: {}", known.text, known.reason);
+        if let Some(trace) = &known.trace {
+            let _ = writeln!(text, "    run: {}", run_text(trace));
+        }
+    }
+    text
+}
+
+fn run_text(trace: &crate::Trace) -> String {
+    if trace.steps.is_empty() {
+        return "the initial state".to_string();
+    }
+    let calls: Vec<&str> = trace.steps.iter().map(|step| step.call.as_str()).collect();
+    match trace.loop_from {
+        Some(from) => format!(
+            "{}, then forever {}",
+            calls.get(..from).unwrap_or_default().join(", "),
+            calls.get(from..).unwrap_or_default().join(", ")
+        ),
+        None => calls.join(", "),
+    }
+}
+
 /// A verified specification and, when asked for, whether its properties are inductive.
 type Checked = (Verification, Option<Induction>);
 
@@ -272,6 +299,47 @@ fn verification_json(path: &str, spec: Option<&Spec>, verification: &Verificatio
                                 Json::count(span.as_ref().map_or(property.line, |s| s.line)),
                             ),
                             ("span", span.as_ref().map_or(Json::Null, span_json)),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+        (
+            "known_violations",
+            Json::Array(
+                verification
+                    .known
+                    .iter()
+                    .map(|known| {
+                        let span = spec.and_then(|spec| spec.statement_span(known.line));
+                        Json::object([
+                            ("property", Json::str(known.text.clone())),
+                            ("reason", Json::str(known.reason.clone())),
+                            (
+                                "line",
+                                Json::count(span.as_ref().map_or(known.line, |s| s.line)),
+                            ),
+                            ("span", span.as_ref().map_or(Json::Null, span_json)),
+                            (
+                                "run",
+                                known.trace.as_ref().map_or(Json::Null, |trace| {
+                                    Json::Array(
+                                        trace
+                                            .steps
+                                            .iter()
+                                            .map(|step| Json::str(step.call.clone()))
+                                            .collect(),
+                                    )
+                                }),
+                            ),
+                            (
+                                "loop_from",
+                                known
+                                    .trace
+                                    .as_ref()
+                                    .and_then(|trace| trace.loop_from)
+                                    .map_or(Json::Null, Json::count),
+                            ),
                         ])
                     })
                     .collect(),
@@ -474,6 +542,7 @@ fn check(args: &[String]) -> Result<Output> {
         match result {
             Ok((verification, induction)) => {
                 let _ = writeln!(output.stdout, "ok {}", verification.summary());
+                output.stdout.push_str(&known_text(&verification));
                 for note in &verification.notes {
                     let _ = writeln!(output.stdout, "  note: {note}");
                 }
