@@ -47,6 +47,16 @@
         "default": "./recorder.cjs"
       }
     },
+    "./guard": {
+      "import": {
+        "types": "./guard.d.ts",
+        "default": "./guard.js"
+      },
+      "require": {
+        "types": "./guard.d.cts",
+        "default": "./guard.cjs"
+      }
+    },
     "./vitest": {
       "types": "./vitest.d.ts",
       "import": "./vitest.js"
@@ -80,6 +90,11 @@
     "recorder.cjs",
     "recorder.d.ts",
     "recorder.d.cts",
+    "guard.js",
+    "guard.cjs",
+    "guard.d.ts",
+    "guard.d.cts",
+    "zin_guard.wasm",
     "LICENSE",
     "vitest.js",
     "vitest.d.ts",
@@ -93,6 +108,7 @@
     "browser-tools.cjs"
   ],
   "scripts": {
+    "prepack": "../wasm/build.sh",
     "test": "npm run test:node && npm run test:jest && npm run test:jest:esm && npm run test:vitest && npm run test:mocha && npm run test:playwright",
     "test:node": "node --test test/*.test.js",
     "test:jest": "jest --config jest.config.cjs --runInBand",

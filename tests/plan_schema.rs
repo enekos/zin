@@ -170,7 +170,8 @@ fn specs(directory: &Path) -> Vec<PathBuf> {
 #[test]
 fn every_example_plan_matches_the_schema_for_every_coverage() {
     let mut checked = 0;
-    for spec in specs(&root().join("examples")) {
+    let examples = root().join("examples");
+    for spec in specs(&examples).into_iter().chain(specs(&examples.join("agents"))) {
         let parsed = parse_file(&spec).unwrap();
         let verification = verify(&parsed).unwrap();
         for cover in [

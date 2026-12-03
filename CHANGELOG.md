@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+- Agents: actors, actor-restricted properties and a runtime guard.
+  - `action draft by agent` names who takes an action; plans record it and
+    `zin trace` checks an event's `actor` against it.
+  - `A alone can reach P`, `from any state A alone can reach P` and
+    `A alone can never cause P`: whenever P starts to hold, someone other than
+    A has acted since it last held. Unknown actors are `actor.unknown`.
+  - `zin-verify/guard` runs the monitor in WebAssembly beside live code:
+    enforce or shadow mode, `wrap` for tool registries, `tools(actor)` to mask
+    what the model is offered, `classify` for argument abstraction.
+  - Rust: `Monitor` (`allows`, `record`, `allowed`, `confirm`) now backs
+    `zin trace`; `parse_sources` loads a specification and its includes from
+    memory; `value_json` is public.
+  - `examples/agents/`: tool approvals with a kill switch and the lethal
+    trifecta, and a subagent handoff.
 - One-line installer: `curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh`
   picks the right release archive, verifies it against `SHA256SUMS` and
   installs to `~/.local/bin` (`--version`, `--to`). Releases add static musl

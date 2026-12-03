@@ -198,6 +198,9 @@ pub enum PropertyKind {
     Eventually,
     LeadsTo,
     AlwaysPossible,
+    /// `<actors> alone can never cause`: no step by the actors turns the
+    /// condition from false to true.
+    Cause,
 }
 
 impl PropertyKind {
@@ -210,6 +213,7 @@ impl PropertyKind {
             Self::Eventually => "must reach",
             Self::LeadsTo => "whenever",
             Self::AlwaysPossible => "from any state can reach",
+            Self::Cause => "can never cause",
         }
     }
 }
@@ -220,18 +224,29 @@ pub struct Property {
     pub premise: Option<Condition>,
     pub condition: Condition,
     pub line: usize,
+    /// `<actors> alone ...`: the property considers only the steps of these
+    /// actors' actions. Empty means every action.
+    pub actors: Vec<String>,
 }
 
 impl Property {
     #[must_use]
     pub fn display(&self) -> String {
-        match &self.premise {
-            Some(premise) => format!(
+        if let Some(premise) = &self.premise {
+            return format!(
                 "whenever {} must reach {}",
                 premise.source, self.condition.source
-            ),
-            None => format!("{} {}", self.kind.keyword(), self.condition.source),
+            );
         }
+        if self.actors.is_empty() {
+            return format!("{} {}", self.kind.keyword(), self.condition.source);
+        }
+        let actors = self.actors.join(" and ");
+        let claim = match self.kind {
+            PropertyKind::AlwaysPossible => format!("from any state {actors} alone can reach"),
+            kind => format!("{actors} alone {}", kind.keyword()),
+        };
+        format!("{claim} {}", self.condition.source)
     }
 }
 
@@ -266,6 +281,9 @@ pub enum Fairness {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Action {
     pub name: String,
+    /// Who takes the action, from `by <actor>`: an agent, a human, an
+    /// operator. `None` when the specification does not say.
+    pub actor: Option<String>,
     pub fairness: Fairness,
     pub params: Vec<Field>,
     pub requires: Vec<Condition>,

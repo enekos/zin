@@ -17,6 +17,44 @@ A property on a heading can also introduce a block. Each indented condition then
 | `must reach P` | Every maximal execution from the initial state reaches P under the declared fairness assumptions. |
 | `whenever P` with an indented `must reach Q` | Every execution starting in a reachable P state reaches Q, possibly immediately. |
 | `may stop only when P` | Every state with no enabled calls satisfies P. A P state can have outgoing calls. |
+| `A alone can reach P` | Some execution from the initial state that takes only A's actions reaches P. |
+| `from any state A alone can reach P` | Every reachable state has a route to P through A's actions alone. |
+| `A alone can never cause P` | Whenever P starts to hold, someone other than A has acted since P last held, or since the start. |
+
+## Actors
+
+`by agent` after an action's signature names who takes it. An actor is any name; `agent`, `human`,
+`operator` and `harness` are the usual cast of an agent harness. `A` in the rules above lists actors
+joined by `and` or commas, such as `agent and harness alone can never cause sent`. Steps of actions
+without an actor, or of other actors, do not count as A's.
+
+```zin
+system "Outbox"
+state
+  pending: boolean initially false
+  approved: boolean initially false
+  sent: boolean initially false
+action draft by agent
+  only when not pending
+  pending becomes true
+  sent becomes false
+action approve by human
+  only when pending
+  approved becomes true
+action send by harness
+  only when pending and approved
+  pending becomes false
+  approved becomes false
+  sent becomes true
+agent and harness alone can never cause sent
+from any state agent alone can reach pending
+```
+
+`can never cause` is about provenance, not reachability: `sent` is reachable, but only after a
+person acted. Without `approved becomes false`, the first approval would license every later send
+and the check fails with the run `draft, approve, send, draft, send`. A condition that stays true does
+not start to hold again, so it is not caused again. `zin plan` records each action's actor, and
+`zin trace` checks the `actor` an event names against the specification.
 
 ## Fairness
 

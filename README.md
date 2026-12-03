@@ -232,6 +232,29 @@ violation: trace line 6: the implementation accepted deposit(1), but the specifi
 
 The bindings ship a `Recorder` that writes this format.
 
+## Agents
+
+A model inside an agent harness may call any tool in any order. Say who takes
+each action, prove what the harness allows whatever the model does, and guard
+the live process with the same specification:
+
+```zin
+action propose(r: Risk, out: boolean) by agent
+action approve by human
+action run by harness
+
+agent and harness alone can never cause ran and (risk is high or egress)
+from any state operator alone can reach agent is stopped
+```
+
+```js
+const policy = guard("approvals.zin", { mode: "enforce" });
+const tools = policy.wrap({ propose, approve, run }); // refused calls never run
+const offered = policy.tools("agent");                // what the model may use now
+```
+
+See [Verifying agents](docs/guides/agents.md).
+
 ## Commands
 
 ```text
@@ -290,6 +313,7 @@ reference it is built from:
 - [Language guide](docs/language.md): the complete grammar and semantics
 - [Conformance testing](docs/conformance.md): adapters, coverage, CI, traces
 - [Checking a web interface](docs/browser.md): Playwright, clicks, held requests
+- [Verifying agents](docs/guides/agents.md): actors, provenance properties, the runtime guard
 - [Plan format](docs/plan-format.md): the JSON contract for writing a binding
 - [Design](docs/design.md): what is proven, what is not, and why it is built this way
 - [Zed extension](editors/zed/README.md): Tree-sitter syntax highlighting for `.zin` files

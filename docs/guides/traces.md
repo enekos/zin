@@ -36,6 +36,7 @@ afterwards whether what happened is a behavior of the specification.
 | `action` | the action's name in the specification |
 | `args` | by parameter name (an object) or by position (an array); omit for none |
 | `outcome` | `accepted` (the default) or `rejected` |
+| `actor` | optional; who took the action, which must be the actor its `by` names |
 | `state` | optional; any subset of the fields, compared after the event, with the same JSON encoding as [plans](../plan-format.md) |
 | `{"reset":true}` | a new run starts from the initial state |
 

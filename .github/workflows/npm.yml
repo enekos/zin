@@ -36,6 +36,11 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
+      # prepack builds the guard's WebAssembly module into the package.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          targets: wasm32-unknown-unknown
       - name: Confirm the tag matches the npm package
         working-directory: bindings/js
         run: test "v$(node -p 'require("./package.json").version')" = "$TAG"

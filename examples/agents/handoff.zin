@@ -1,0 +1,48 @@
+system "Subagent handoff"
+
+# An orchestrating agent hands part of its work to a subagent. The subagent
+# holds only what its parent delegated, uses only what it holds, and loses a
+# permission the moment the operator takes it from the parent.
+
+type Scope is one of read, write
+
+share delegate(s: Scope) by agent between Parent and Child
+share revoke(s: Scope) by operator between Parent and Child
+
+component Parent
+  state
+    held: set of Scope initially set {read, write}
+  on delegate(s)
+    only when s in held
+  on revoke(s)
+    only when s in held
+    held becomes held.remove(s)
+
+component Child
+  state
+    granted: set of Scope initially set {}
+    # The scope of the subagent's last tool call.
+    last: Scope or nothing initially nothing
+  on delegate(s)
+    only when s not in granted
+    granted becomes granted.add(s)
+  on revoke(s)
+    granted becomes granted.remove(s)
+    last becomes nothing
+  action use(s: Scope) by agent
+    only when s in granted
+    last becomes s
+  action rest by agent
+    last becomes nothing
+
+# A subagent never holds more than its parent.
+always every s in Scope satisfies (s in Child.granted implies s in Parent.held)
+
+# Writing needs the parent's write permission at the moment of the call.
+never Child.last is write and write not in Parent.held
+
+# No agent can win back a permission the operator took.
+agent alone can never cause write in Child.granted and write not in Parent.held
+
+# Whatever the agents did, the operator can take every permission back.
+from any state operator alone can reach Parent.held.size() is 0 and Child.granted.size() is 0
