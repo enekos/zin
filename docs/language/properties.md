@@ -110,7 +110,19 @@ must reach approved
 may stop only when approved
 ```
 
-Removing the assumption lets `wait` run forever. Approval is still reachable from every state. Weak fairness applies when a specific call stays enabled. Strong fairness is written `assume each call eventually runs if enabled infinitely often` and covers calls enabled repeatedly with interruptions. Arguments matter. Taking one worker's call does not satisfy another worker's fairness obligation.
+Removing the assumption lets `wait` run forever.
+
+An actor can promise to act as a whole, without saying which action:
+
+```zin
+assume human eventually acts if they can act all along
+```
+
+When some action of the actor's stays enabled, perhaps a different one from state to state, the actor
+eventually takes one of them. `... if they can act infinitely often` is the strong form. A person who
+answers a proposal by approving it or by denying it is fair this way, though neither answer alone is
+promised. For a model, `assume agent eventually acts ...` says it answers with some decision, which is
+weaker, and truer, than promising that it calls `finish`. Approval is still reachable from every state. Weak fairness applies when a specific call stays enabled. Strong fairness is written `assume each call eventually runs if enabled infinitely often` and covers calls enabled repeatedly with interruptions. Arguments matter. Taking one worker's call does not satisfy another worker's fairness obligation.
 
 A maximal execution ends when all calls are disabled or continues forever. A liveness failure reports a finite dead end or a path into a repeating loop. A safety failure includes a shortest path to the offending state.
 

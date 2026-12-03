@@ -398,6 +398,8 @@ pub struct Model {
     pub(crate) terminal: Option<CompiledCondition>,
     pub(crate) scenarios: Vec<CompiledScenario>,
     pub(crate) calls: Vec<Call>,
+    /// `assume <actor> eventually acts`: the promise and the actor's actions.
+    pub(crate) actor_fairness: Vec<(Fairness, Box<[bool]>)>,
     pub(crate) call_ids: HashMap<Call, u32>,
     pub(crate) locals: usize,
     /// Raw values of each `interchangeable` type; empty when there are none.
@@ -1779,6 +1781,17 @@ impl<'a> Compiler<'a> {
         for (compiled, property) in properties.iter_mut().zip(&spec.properties) {
             compiled.restriction = restriction(property, &actions)?;
         }
+        let actor_fairness = spec
+            .actor_fairness
+            .iter()
+            .map(|promise| {
+                let actors = std::slice::from_ref(&promise.actor);
+                Ok((
+                    promise.fairness,
+                    actions_of(actors, promise.line, &actions)?,
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?;
         let (calls, call_ids) = enumerate_calls(&actions)?;
 
         let mut model = Model {
@@ -1797,6 +1810,7 @@ impl<'a> Compiler<'a> {
             scenarios: Vec::new(),
             calls,
             call_ids,
+            actor_fairness,
             locals: self.locals.max(1),
             interchangeable: groups
                 .into_iter()
@@ -4508,28 +4522,31 @@ fn restriction(property: &Property, actions: &[ActionInfo]) -> Result<Option<Box
     if property.actors.is_empty() {
         return Ok(None);
     }
+    actions_of(&property.actors, property.line, actions).map(Some)
+}
+
+/// Which actions (by index) the actors take; an actor that takes none is an
+/// error, as it is most likely misspelled.
+fn actions_of(actors: &[String], line: usize, actions: &[ActionInfo]) -> Result<Box<[bool]>> {
     let declared: Vec<&str> = actions.iter().filter_map(|a| a.actor.as_deref()).collect();
-    if let Some(unknown) = property
-        .actors
+    if let Some(unknown) = actors
         .iter()
         .find(|actor| !declared.contains(&actor.as_str()))
     {
         return Err(Error::at(
-            property.line,
+            line,
             format!("no action is taken by {unknown}; mark actions with 'by {unknown}'"),
         )
         .coded(Code::ActorUnknown)
         .suggest_closest(unknown, declared.iter().copied()));
     }
-    Ok(Some(
-        actions
-            .iter()
-            .map(|action| {
-                action
-                    .actor
-                    .as_ref()
-                    .is_some_and(|actor| property.actors.contains(actor))
-            })
-            .collect(),
-    ))
+    Ok(actions
+        .iter()
+        .map(|action| {
+            action
+                .actor
+                .as_ref()
+                .is_some_and(|actor| actors.contains(actor))
+        })
+        .collect())
 }

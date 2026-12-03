@@ -320,10 +320,11 @@ fn reduction(model: &Model, notes: &mut Vec<String>) -> Option<Arc<Symmetry>> {
 }
 
 fn fair_liveness(model: &Model) -> bool {
-    let fair = model
-        .actions
-        .iter()
-        .any(|action| action.fairness != Fairness::Unfair);
+    let fair = !model.actor_fairness.is_empty()
+        || model
+            .actions
+            .iter()
+            .any(|action| action.fairness != Fairness::Unfair);
     let liveness = model.properties.iter().any(|property| {
         matches!(
             property.kind,
