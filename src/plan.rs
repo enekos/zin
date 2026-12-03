@@ -292,8 +292,7 @@ fn pending_for(options: &PlanOptions, model: &Model, graph: &Graph) -> Result<Pe
     match options.cover {
         Cover::Scenarios | Cover::Pairs { .. } => {}
         Cover::Transitions => {
-            let refusals = graph
-                .state_count()
+            let refusals = (graph.state_count() - graph.frontier_count())
                 .saturating_mul(model.calls.len())
                 .saturating_sub(graph.transition_count());
             if graph.transition_count().saturating_add(refusals) > options.step_budget {
@@ -312,6 +311,11 @@ fn pending_for(options: &PlanOptions, model: &Model, graph: &Graph) -> Result<Pe
                 let out = graph.out(state);
                 for position in 0..out.len() {
                     pending.need_edge(state, start + position);
+                }
+                // Past an `or more` bound the check stopped: no call was
+                // tried there, so none is known to be refused.
+                if graph.is_frontier(state) {
+                    continue;
                 }
                 let mut enabled = out.iter().map(|edge| edge.call).peekable();
                 for call in 0..calls {
@@ -346,7 +350,7 @@ fn pending_for(options: &PlanOptions, model: &Model, graph: &Graph) -> Result<Pe
                         pending.need_edge(state, start + position);
                     }
                 }
-                if refused.iter().all(|seen| *seen) {
+                if refused.iter().all(|seen| *seen) || graph.is_frontier(state) {
                     continue;
                 }
                 let mut enabled = out.iter().map(|edge| edge.call).peekable();
@@ -879,10 +883,14 @@ impl Plan {
                         .fields
                         .iter()
                         .map(|field| {
-                            Json::object([
-                                ("name", Json::str(field.name.clone())),
-                                ("type", field_type_json(model, &field.kind)),
-                            ])
+                            let mut entries = vec![
+                                ("name".to_string(), Json::str(field.name.clone())),
+                                ("type".to_string(), field_type_json(model, &field.kind)),
+                            ];
+                            if field.or_more {
+                                entries.push(("or_more".to_string(), Json::Bool(true)));
+                            }
+                            Json::Object(entries)
                         })
                         .collect(),
                 ),

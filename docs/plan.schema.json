@@ -59,7 +59,8 @@
         "required": ["name", "type"],
         "properties": {
           "name": { "type": "string" },
-          "type": { "$ref": "#/$defs/fieldType" }
+          "type": { "$ref": "#/$defs/fieldType" },
+          "or_more": { "enum": [true], "description": "Present and true for a field declared 'or more': its integers may go past the type's max, where the plan's runs stop." }
         }
       }
     },

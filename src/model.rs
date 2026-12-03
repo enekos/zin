@@ -1,7 +1,7 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    Method, Property, PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl, TypeExpr,
-    UnaryOperator, Value, display_call,
+    Field, Method, Property, PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl,
+    TypeExpr, UnaryOperator, Value, display_call,
 };
 use crate::explain::{self, Code};
 use crate::{Error, Result, State};
@@ -170,6 +170,8 @@ pub struct FieldInfo {
     pub name: String,
     pub kind: FieldType,
     pub(crate) offset: usize,
+    /// `or more`: the integers' top is a bound of the check only.
+    pub or_more: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -331,6 +333,22 @@ pub(crate) struct Call {
 pub(crate) struct Slot {
     pub domain: Domain,
     pub label: String,
+    /// `or more`: a value may go past the domain's top. The check stops
+    /// following a run there; a monitor keeps going.
+    pub open: bool,
+}
+
+impl Slot {
+    fn admits(&self, raw: i64) -> bool {
+        match self.domain {
+            Domain::Integer { min, .. } if self.open => raw >= min,
+            _ => self.domain.position(raw).is_some(),
+        }
+    }
+
+    fn beyond(&self, raw: i64) -> bool {
+        self.open && matches!(self.domain, Domain::Integer { max, .. } if raw > max)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -603,6 +621,15 @@ impl Model {
             })
     }
 
+    /// Whether a state holds a value past the top of an `or more` range,
+    /// where the check stops following the run.
+    pub(crate) fn beyond(&self, state: &[i64]) -> bool {
+        self.slots
+            .iter()
+            .zip(state)
+            .any(|(slot, raw)| slot.beyond(*raw))
+    }
+
     pub(crate) fn step(
         &self,
         call: u32,
@@ -626,7 +653,7 @@ impl Model {
         let mut next: Box<[i64]> = state.into();
         for write in collect_writes(&action.assignments, state, locals, &self.slots)? {
             let slot = self.slots.get(write.slot).ok_or_else(missing)?;
-            if slot.domain.position(write.raw).is_none() {
+            if !slot.admits(write.raw) {
                 return Err(Fault {
                     line: write.line,
                     message: format!(
@@ -1693,7 +1720,7 @@ impl<'a> Compiler<'a> {
         }
         let groups = self.interchangeable()?;
         for field in &spec.state {
-            self.declare_field(&field.name, &field.kind, field.line)
+            self.declare_field(field)
                 .map_err(|e| e.within(field.span))?;
         }
         for field in &spec.state {
@@ -2080,12 +2107,21 @@ impl<'a> Compiler<'a> {
         }))
     }
 
-    fn declare_field(&mut self, name: &str, kind: &TypeExpr, line: usize) -> Result<()> {
+    fn declare_field(&mut self, field: &Field) -> Result<()> {
+        let (name, line) = (field.name.as_str(), field.line);
         if self.field_ids.contains_key(name) {
             return Err(Error::at(line, format!("duplicate state field {name}")));
         }
         let offset = self.slots.len();
-        let kind = self.resolve(kind, line)?;
+        let kind = self.resolve(&field.kind, line)?;
+        if field.or_more && !counts(&kind) {
+            return Err(Error::at(
+                line,
+                format!(
+                    "'or more' needs {name} to be an integer range or a map to one, so that only its top is a bound of the check"
+                ),
+            ));
+        }
         if offset.saturating_add(kind.width()) > MAX_SLOTS {
             return Err(Error::at(
                 line,
@@ -2093,6 +2129,9 @@ impl<'a> Compiler<'a> {
             ));
         }
         self.lay_out(&kind, name);
+        for slot in self.slots.get_mut(offset..).unwrap_or_default() {
+            slot.open = field.or_more;
+        }
         if self.slots.len() > MAX_SLOTS {
             return Err(Error::at(
                 line,
@@ -2104,6 +2143,7 @@ impl<'a> Compiler<'a> {
             name: name.to_string(),
             kind,
             offset,
+            or_more: field.or_more,
         });
         Ok(())
     }
@@ -2114,6 +2154,7 @@ impl<'a> Compiler<'a> {
             FieldType::Scalar(domain) => self.slots.push(Slot {
                 domain: domain.clone(),
                 label: label.to_string(),
+                open: false,
             }),
             FieldType::Map { keys, value, .. } => {
                 for key in keys.raws() {
@@ -2130,6 +2171,7 @@ impl<'a> Compiler<'a> {
                 self.slots.push(Slot {
                     domain: Domain::Boolean,
                     label: label.to_string(),
+                    open: false,
                 });
                 self.lay_out(value, label);
             }
@@ -2139,6 +2181,7 @@ impl<'a> Compiler<'a> {
                     self.slots.push(Slot {
                         domain: Domain::Boolean,
                         label: format!("{label} has {element}"),
+                        open: false,
                     });
                 }
             }
@@ -2146,6 +2189,7 @@ impl<'a> Compiler<'a> {
                 self.slots.push(Slot {
                     domain: tags.clone(),
                     label: label.to_string(),
+                    open: false,
                 });
                 for (_, members) in cases {
                     for (member, kind) in members {
@@ -2160,6 +2204,7 @@ impl<'a> Compiler<'a> {
                         max: i64::try_from(*capacity).unwrap_or(i64::MAX),
                     },
                     label: format!("{label}.size()"),
+                    open: false,
                 });
                 for position in 0..*capacity {
                     self.lay_out(element, &format!("item {} of {label}", position + 1));
@@ -4427,6 +4472,16 @@ pub(crate) fn named_values(model: &Model, call: u32) -> BTreeMap<String, Value> 
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Whether a field type is an integer range, or a map to one: a type whose
+/// top `or more` can lift.
+fn counts(kind: &FieldType) -> bool {
+    match kind {
+        FieldType::Scalar(Domain::Integer { .. }) => true,
+        FieldType::Map { value, .. } => counts(value),
+        _ => false,
+    }
 }
 
 /// The actions a property considers, or `None` for every action.

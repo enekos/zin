@@ -19,6 +19,9 @@ pub struct Graph {
     pub(crate) edges: Vec<Edge>,
     pub(crate) first_edge: Vec<usize>,
     pub(crate) index: HashMap<Box<[i64]>, u32>,
+    /// The states past the top of an `or more` range. The check stops there:
+    /// they have no outgoing edges, yet they are not where a run ends.
+    pub(crate) frontier: Vec<bool>,
     /// The relabelings that made states representatives, when reduced.
     pub(crate) symmetry: Option<Arc<Symmetry>>,
 }
@@ -61,6 +64,18 @@ impl Graph {
             .binary_search_by_key(&call, |edge| edge.call)
             .ok()
             .map(|index| edges[index].to)
+    }
+
+    /// Whether the check stopped following runs at this state; see
+    /// [`Graph::frontier`].
+    pub(crate) fn is_frontier(&self, state: u32) -> bool {
+        self.frontier.get(at(state)).copied().unwrap_or(false)
+    }
+
+    /// The number of states past an `or more` bound.
+    #[must_use]
+    pub fn frontier_count(&self) -> usize {
+        self.frontier.iter().filter(|beyond| **beyond).count()
     }
 
     pub(crate) fn state(&self, state: u32) -> &[i64] {
@@ -252,9 +267,11 @@ impl Explorer<'_> {
             ));
         }
         let id = index32(self.graph.states.len());
+        let beyond = self.model.beyond(&values);
         self.graph.index.insert(values.clone(), id);
         self.graph.states.push(values);
         self.graph.parents.push(parent);
+        self.graph.frontier.push(beyond);
         self.check_safety(id)?;
         Ok(id)
     }
@@ -271,6 +288,7 @@ pub(crate) fn explore(model: &Model, symmetry: Option<Arc<Symmetry>>) -> Result<
             edges: Vec::new(),
             first_edge: Vec::new(),
             index: HashMap::new(),
+            frontier: Vec::new(),
             symmetry,
         },
         locals: model.new_locals(),
@@ -284,6 +302,10 @@ pub(crate) fn explore(model: &Model, symmetry: Option<Arc<Symmetry>>) -> Result<
         let Some(current) = explorer.graph.states.get(cursor).cloned() else {
             break;
         };
+        if explorer.graph.is_frontier(from) {
+            cursor += 1;
+            continue;
+        }
         for call in 0..calls {
             let next = match model.step(call, &current, &mut explorer.locals) {
                 Ok(Some(next)) => next,

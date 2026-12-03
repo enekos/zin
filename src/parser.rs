@@ -274,7 +274,12 @@ fn parse_block_line(spec: &mut Spec, section: &Section, line: &Line) -> Result<(
         Section::State => {
             let (declaration, initializer) = split_at_word(content, "initially")
                 .map_or((content, None), |(field, value)| (field, Some(value)));
-            let field = parse_field(declaration, line.at(declaration))?;
+            let (declaration, or_more) = match declaration.strip_suffix("or more") {
+                Some(rest) if rest.ends_with(char::is_whitespace) => (rest.trim_end(), true),
+                _ => (declaration, false),
+            };
+            let mut field = parse_field(declaration, line.at(declaration))?;
+            field.or_more = or_more;
             if let Some(value) = initializer {
                 spec.initially.push(initial_value(&field, value, line)?);
             }
@@ -1138,6 +1143,7 @@ impl Tokens {
             kind,
             line: self.at.line,
             span,
+            or_more: false,
         })
     }
 

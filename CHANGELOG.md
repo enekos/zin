@@ -15,6 +15,11 @@
     the property fails, prints the shortest run that shows it (also
     `known_violations` in `check/1` JSON and a section in `zin report`), and
     fails once the property holds.
+  - `or more` after a counter's type (`steps: 0..3 or more`, `map from Tool
+    to 0..1 or more`) bounds it for the check only. The check stops following
+    a run past the top, with a note, and does not report a deadlock or a
+    liveness failure there. Plans refuse nothing past it (`or_more` on the
+    field), and the monitor, `zin trace` and the guard keep counting.
   - `zin-verify/guard` runs the monitor in WebAssembly beside live code:
     enforce or shadow mode, `wrap` for tool registries, `tools(actor)` to mask
     what the model is offered, `classify` for argument abstraction.

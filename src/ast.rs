@@ -100,6 +100,10 @@ pub struct Field {
     pub line: usize,
     /// The declared name.
     pub span: Span,
+    /// `or more` after a state field's type: its integers are bounded only
+    /// for checking. The check explores up to the range's top and does not
+    /// follow a run past it; a running system may count beyond.
+    pub or_more: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

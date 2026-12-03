@@ -71,6 +71,19 @@ never take run when risk is high and via is bulk
 agent can never act when agent is stopped
 ```
 
+## Bound the check, not the agent
+
+Budgets in a specification keep the check finite; the live harness may have none, or a larger one.
+`or more` keeps the two apart: the check explores counts up to the top, and the guard lets a long
+turn keep going.
+
+```zin
+state
+  steps: 0..3 or more initially 0
+```
+
+Write `only when steps < 3` instead when the harness really stops at three.
+
 ## Record what you find
 
 Writing the specification of a harness that already runs usually finds holes. Keep each as a

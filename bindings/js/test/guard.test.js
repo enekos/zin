@@ -114,3 +114,18 @@ test("malformed calls are errors, not verdicts", () => {
   assert.throws(() => g.allows("propose", { r: "medium", out: false }), GuardError);
   assert.throws(() => guard({ source: "system \"Broken\"\nstate\n  x: 0..1 initially 2\n" }), GuardError);
 });
+
+test("an 'or more' counter keeps counting past the top the check explored", () => {
+  const source = [
+    'system "Counter"',
+    "state",
+    "  steps: 0..2 or more initially 0",
+    "action step by agent",
+    "  steps becomes steps + 1",
+    "",
+  ].join("\n");
+  const g = guard({ source });
+  const tools = g.wrap({ step: () => "ok" });
+  for (let i = 0; i < 5; i += 1) tools.step();
+  assert.equal(g.state.steps, 5);
+});

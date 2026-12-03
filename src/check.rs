@@ -172,6 +172,19 @@ fn verify_once(spec: &Spec, options: Options) -> Result<Verification> {
     let terminal_states = check_terminal(&model, &graph)?;
     let checked = check_properties(&model, &graph)?;
     notes.extend(checked.notes);
+    if graph.frontier_count() > 0 {
+        let fields: Vec<&str> = model
+            .fields
+            .iter()
+            .filter(|field| field.or_more)
+            .map(|field| field.name.as_str())
+            .collect();
+        notes.push(format!(
+            "{} past the top of {} ('or more'); the check does not follow runs beyond them",
+            crate::counted(graph.frontier_count(), "state goes", "states go"),
+            fields.join(", ")
+        ));
+    }
     let mut used = vec![false; model.actions.len()];
     for edge in &graph.edges {
         let action = model.calls.get(crate::model::at(edge.call));
@@ -250,7 +263,7 @@ fn check_terminal(model: &Model, graph: &Graph) -> Result<usize> {
     let mut count = 0;
     for state in 0..graph.state_count() {
         let id = index32(state);
-        if !graph.out(id).is_empty() {
+        if !graph.out(id).is_empty() || graph.is_frontier(id) {
             continue;
         }
         count += 1;
@@ -360,11 +373,15 @@ fn run_scenarios(model: &Model, graph: &Graph) -> Result<Vec<ScenarioRun>> {
                     };
                     let representative = graph.canonical(next.clone());
                     let to = graph.index.get(&representative).copied().ok_or_else(|| {
-                        fail(
-                            *line,
-                            "internal error: unexplored state".to_string(),
-                            &trace,
-                        )
+                        let message = if model.beyond(&state) {
+                            format!(
+                                "{} follows a state past the top of an 'or more' range, where the check stops; raise the range's top",
+                                model.call_text(*call)
+                            )
+                        } else {
+                            "internal error: unexplored state".to_string()
+                        };
+                        fail(*line, message, &trace)
                     })?;
                     state = next;
                     trace.steps.push(TraceStep {

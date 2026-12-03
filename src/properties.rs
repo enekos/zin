@@ -133,7 +133,11 @@ fn check_property(
             Ok((None, liveness(model, graph, property, predecessors)?))
         }
         PropertyKind::AlwaysPossible => {
-            let goal = evaluate(model, graph, &property.condition)?;
+            let mut goal = evaluate(model, graph, &property.condition)?;
+            // Past an `or more` bound the check stops; it claims nothing there.
+            for (state, goal) in goal.iter_mut().enumerate() {
+                *goal |= graph.is_frontier(index32(state));
+            }
             let can_reach = if property.restriction.is_some() {
                 let through = graph.predecessors_through(|call| admits(model, property, call));
                 backward(&goal, &through, |_| true)
@@ -308,7 +312,13 @@ fn liveness(
     predecessors: &[Vec<u32>],
 ) -> Result<Option<String>> {
     let goal = evaluate(model, graph, &property.condition)?;
-    let region: Vec<bool> = goal.iter().map(|goal| !goal).collect();
+    // A run that goes past an `or more` bound leaves the region: the check
+    // does not follow it, so it is no counterexample.
+    let region: Vec<bool> = goal
+        .iter()
+        .enumerate()
+        .map(|(state, goal)| !goal && !graph.is_frontier(index32(state)))
+        .collect();
     let starts: Vec<bool> = match &property.premise {
         Some(premise) => evaluate(model, graph, premise)?,
         None => (0..graph.states.len()).map(|state| state == 0).collect(),
@@ -694,6 +704,7 @@ mod tests {
             edges: Vec::new(),
             first_edge: Vec::new(),
             index: HashMap::new(),
+            frontier: vec![false; states],
             symmetry: None,
         };
         for _ in 0..states {

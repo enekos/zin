@@ -61,6 +61,31 @@ type Job is one of
 
 `[]` and `[ping, pong]` preserve order and duplicates. `append(m)` places one item at the end. `remove_all(m)` removes every equal item. `first()`, `last()`, and `rest()` require a nonempty list. `size()` counts items. Appending to a full list faults. Each operation returns a value, so `order.remove_all(k).append(k)` moves a key to the end.
 
+## Counters without a top
+
+A running system counts without limit: steps in a turn, tool calls, retries. The check needs a top.
+`or more` after a state field's type makes the top a bound of the check only:
+
+```zin
+state
+  steps: 0..3 or more initially 0
+  used: map from Tool to 0..1 or more initially map {each: 0}
+```
+
+The check explores up to the top, takes the step past it, checks that state against the safety
+properties, and follows the run no further. It notes how many states it stopped at. Those states are
+not where a run ends, so they are no deadlock, and a liveness property counts a run that reaches one
+as leaving the explored region rather than failing. Plans take the step past the top and refuse
+nothing beyond it. A monitor, `zin trace` and the guard keep counting: the bottom of the range still
+holds, the top does not.
+
+Without `or more`, going past the top is a fault, and the usual fix is an `only when steps < 3` guard.
+That guard is also a rule of the running system: the guard would refuse a fourth step. Use it when
+the system has that limit, and `or more` when only the check does.
+
+`or more` applies to an integer range or a map to one. It is for counting, so it does not make a
+range a map key or a parameter type.
+
 ## Interchangeable values
 
 ```zin
