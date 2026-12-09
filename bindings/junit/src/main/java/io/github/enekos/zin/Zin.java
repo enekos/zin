@@ -396,6 +396,7 @@ public final class Zin {
         private final String system;
         private final String fingerprint;
         private final String cover;
+        private final List<String> projection = new ArrayList<>();
         private final List<JsonNode> states = new ArrayList<>();
         private final Map<String, JsonNode> fields = new LinkedHashMap<>();
         private final List<Step> parents = new ArrayList<>();
@@ -406,6 +407,7 @@ public final class Zin {
             system = plan.path("system").asText();
             fingerprint = plan.path("fingerprint").asText("");
             cover = plan.path("cover").asText();
+            plan.path("observe").forEach(field -> projection.add(field.asText()));
             plan.get("states").forEach(states::add);
             plan.path("fields").forEach(field -> fields.put(field.path("name").asText(), field.get("type")));
             for (JsonNode parent : plan.get("parents")) {
@@ -524,7 +526,10 @@ public final class Zin {
 
         private String compare(Adapter adapter, int state, String after) throws Exception {
             Map<String, ?> observed = adapter.observe();
-            if (observed == null) return null;
+            if (observed == null) return projection.isEmpty() ? null : "the plan requires an observe() function";
+            for (String field : projection) {
+                if (!observed.containsKey(field)) return "observe() omitted the planned field '" + field + "'";
+            }
             JsonNode expected = states.get(state);
             for (var entry : new TreeMap<String, Object>(observed).entrySet()) {
                 JsonNode wanted = expected.get(entry.getKey());

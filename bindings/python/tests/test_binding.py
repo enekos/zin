@@ -136,6 +136,18 @@ def test_async_actions_are_errors_not_silent_steps():
     assert ran == []
 
 
+def test_async_generator_is_never_an_accepted_action(tmp_path):
+    spec = tmp_path / "signal.zin"
+    spec.write_text('system "Signal"\nstate\n  on: boolean initially false\naction pulse\n')
+
+    class Deferred:
+        async def pulse(self):
+            yield True
+
+    with pytest.raises(zin.PlanError, match="pulse returned async_generator"):
+        zin.check(spec, Deferred)
+
+
 def test_returning_false_and_raising_rejected_both_reject():
     class Polite:
         def setup(self):
