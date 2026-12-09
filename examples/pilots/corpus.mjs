@@ -4,13 +4,7 @@ import FixedLRU from "quick-lru-fixed";
 import { loadPlan } from "zin-verify";
 import { measure } from "./measure.mjs";
 
-function acknowledgment(broken) {
-  let count = 0;
-  return {
-    actions: { ack() { count++; return !broken || count === 1; } },
-    observe: () => ({ acknowledged: true }),
-  };
-}
+import { acknowledgment } from "./acknowledgment.mjs";
 
 function account(mutation) {
   let balance = 0;
