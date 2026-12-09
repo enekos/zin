@@ -73,3 +73,16 @@ examples/pilots/check-scaffold.sh
 
 The filter selects one scenario. `check-scaffold.sh` compiles the output of
 `zin init junit` in a fresh consumer of the installed binding.
+
+## Verification receipt for duplicate acknowledgements
+
+Build the binary and run `npm ci` as above. From this pilot directory, write each invocation to a fresh CI artifact or redirect a rerun to the same file. Shell redirection truncates the previous output before the process starts. Use distinct files for concurrent jobs.
+
+```sh
+node receipt.mjs fixed pairs > "$TMPDIR/ack-fixed.json"
+node receipt.mjs faulty pairs > "$TMPDIR/ack-faulty.json"
+```
+
+The corrected variant returns 0. The faulty variant at pair coverage returns 1 with the observed refusal and the calls in the tour. With transition coverage both match the single call. Exit 2 means the run was inconclusive. The JSON reports the model verdict separately from implementation replay. A checked model may have zero stated safety properties, as this acknowledgement model does.
+
+The scope includes the clean Git revision, SHA-256 of the checker, exact plan bytes, entry and included specifications, actual pilot and binding sources, observed fields, variant, runtime and arguments. Compare `scope_sha256` only for completed replays. A changed scope requires a fresh run. The receipt is unsigned and assumes the recorded local tools and host behave as intended. It covers this pilot implementation and the calls listed under `tours`.
