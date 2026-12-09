@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `zin check --require-inductive` exits 1 if a specification has no ordinary safety properties or their conjunction fails induction. Text and JSON include the induction result.
+
 ## 0.8.0 — 2026-12-03
 
 - Agents: actors, actor-restricted properties and a runtime guard.

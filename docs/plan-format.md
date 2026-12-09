@@ -196,7 +196,7 @@ that index on repeat forever. `up_to_symmetry` is `true` when `states` and
 `relabelings` is the size of the relabeling tables it built (0 without
 reduction). Readers of `check/1` ignore fields they do not know.
 
-With `--inductive`, a successful result also has an `inductive` object:
+With `--inductive` or `--require-inductive`, a completed induction check adds an `inductive` object. With the required flag, zero ordinary safety properties or a counterexample makes that file’s result `ok: false`, with a `violation` error and the induction details. A limit returns a `limit` error.
 
 ```json
 "inductive": {"holds": false, "properties": 1, "well_typed_states": 16, "satisfying_states": 13,
