@@ -329,7 +329,9 @@ def test_scaffold_and_runner_keep_hooks_and_actions_distinct(tmp_path, framework
     generated = tmp_path / "test_lamps.py"
     generated.write_text(source)
     if framework == "unittest":
-        undone = subprocess.run([sys.executable, str(generated)], capture_output=True, text=True)
+        # Run the generated script against the same checkout as this test.
+        env = {**os.environ, "PYTHONPATH": str(Path(zin.__file__).resolve().parents[1])}
+        undone = subprocess.run([sys.executable, str(generated)], env=env, capture_output=True, text=True)
         assert undone.returncode == 1
         assert "NotImplementedError: perform observe on self.impl_" in undone.stderr
 
