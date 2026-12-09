@@ -19,6 +19,7 @@ jobs:
           npm ci
           npx playwright install --with-deps --only-shell chromium
           npm test
+          node --test receipt.test.mjs
           npm run test:browser
           npm run test:cost
 
