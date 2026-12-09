@@ -18,6 +18,7 @@ mod parser;
 mod plan;
 mod presence;
 mod properties;
+mod refinement;
 mod report;
 mod scaffold;
 mod source;
@@ -44,6 +45,7 @@ pub use parser::parse;
 pub use plan::{
     Cover, Coverage, Identification, Plan, PlanOptions, PlanStep, PlanTest, TestKind, value_json,
 };
+pub use refinement::{Refinement, RefinementOptions, refine};
 pub use report::render_markdown;
 pub use scaffold::{Framework, scaffold};
 pub use source::{SourceSpan, parse_file, parse_sources};

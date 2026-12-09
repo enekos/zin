@@ -48,6 +48,8 @@ usage:
                                         (pytest, unittest, jest, vitest, node, playwright,
                                         testing-library, go, rust, junit)
   zin report <spec>                     Markdown report with Mermaid diagrams
+  zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
+                                        compare finite models for observable safety and call outcomes
   zin diagram <spec> [scenario]         Mermaid state diagram, or one scenario's sequence diagram
   zin explain [code]                    what a diagnostic code means and how to fix it;
                                         without a code, list them
@@ -1055,6 +1057,48 @@ fn diagram(args: &[String]) -> Result<Output> {
     Ok(ok(sequence_diagram(&verification, run)))
 }
 
+fn refinement(args: &[String]) -> Result<Output> {
+    let arguments = Arguments::parse(args, &["field", "action", "max-pairs"])?;
+    let [contract, concrete] = arguments.positional.as_slice() else {
+        return Err(Error::usage(
+            "refine needs an abstract and a concrete specification",
+        ));
+    };
+    if contract == "-" && concrete == "-" {
+        return Err(Error::usage("only one specification can come from stdin"));
+    }
+    let mut options = crate::RefinementOptions::default();
+    for (flag, value) in &arguments.options {
+        if flag == "max-pairs" {
+            options.max_pairs = value
+                .parse()
+                .ok()
+                .filter(|n| *n > 0)
+                .ok_or_else(|| Error::usage("--max-pairs needs a positive integer"))?;
+            continue;
+        }
+        let (from, to) = value
+            .split_once('=')
+            .filter(|(a, b)| !a.is_empty() && !b.is_empty())
+            .ok_or_else(|| Error::usage(format!("--{flag} needs abstract=concrete")))?;
+        let table = if flag == "action" {
+            &mut options.actions
+        } else {
+            &mut options.fields
+        };
+        if table.insert(from.to_owned(), to.to_owned()).is_some() {
+            return Err(Error::usage(format!(
+                "duplicate --{flag} mapping for {from}"
+            )));
+        }
+    }
+    let checked = crate::refine(&load_spec(contract)?, &load_spec(concrete)?, &options)?;
+    Ok(ok(format!(
+        "ok {concrete} refines {contract}: {} reachable state pairs\n",
+        checked.state_pairs
+    )))
+}
+
 fn dispatch(args: &[String]) -> Result<Output> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Error::usage(USAGE));
@@ -1085,6 +1129,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
                 arguments.one("specification file")?,
             )?)))
         }
+        "refine" => refinement(rest),
         "diagram" => diagram(rest),
         "explain" => explain(rest),
         "--version" | "-V" | "version" => Ok(ok(format!("zin {}\n", env!("CARGO_PKG_VERSION")))),
