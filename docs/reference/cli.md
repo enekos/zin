@@ -221,3 +221,9 @@ Exploration stops with an error, never a partial answer, at the declared state l
 (`explore at most N states`, default 1,000,000) or at 20 million transitions. A specification may have
 at most 100,000 distinct calls (action × arguments) and 4,096 scalar slots; nesting depth is limited
 to 64; `include` allows 1,024 files, 64 levels deep, 4 MiB in total.
+
+## `zin refine`
+
+`zin refine ABSTRACT CONCRETE [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]` verifies the two finite models and explores pairs of reachable states from their initial states. Each abstract field and action maps to the same name by default. Give one override per renamed field or action. Every mapped call must agree on both acceptance and refusal, with arguments matched by name and value and the same actor. Extra concrete fields are hidden. Extra concrete actions may advance only when they leave the projection onto all abstract fields unchanged.
+
+A mismatch exits 1 with the paired prefix and the differing observation or refused/accepted call. A limit (one million pairs by default) or invalid mapping exits 2. A completed check establishes this finite safety relation. Liveness preservation, silent divergence and changes to fairness require a separate argument.
