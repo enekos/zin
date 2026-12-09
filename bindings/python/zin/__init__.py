@@ -365,15 +365,35 @@ def _bijection(expected: list, observed: list) -> bool:
     return all(claim(index, set()) for index in range(len(observed)))
 
 
-def _python_name(name: str) -> str:
-    return name + "_" if keyword.iskeyword(name) else name
+def _python_names(names, reserved):
+    """Match zin init, preserving ordinary spellings when escape names collide."""
+    names = list(names)
+    used = set(names)
+    result = {}
+    for name in names:
+        if name.startswith("__"):
+            candidate = "zin" + name
+        elif keyword.iskeyword(name) or name in reserved:
+            candidate = name + "_"
+        else:
+            result[name] = name
+            continue
+        while candidate in used:
+            candidate += "_"
+        used.add(candidate)
+        result[name] = candidate
+    return result
 
 
 class _Runner:
     def __init__(self, plan: dict):
         self.plan = plan
+        self.methods = _python_names(
+            (action["name"] for action in plan["actions"]), {"setup", "teardown", "observe", "rejects"}
+        )
         self.params = {
-            action["name"]: [param["name"] for param in action["params"]] for action in plan["actions"]
+            action["name"]: list(_python_names((p["name"] for p in action["params"]), {"self"}).values())
+            for action in plan["actions"]
         }
         self.types = {field["name"]: field["type"] for field in plan.get("fields") or ()}
 
@@ -405,14 +425,13 @@ class _Runner:
         return None
 
     def perform(self, adapter: Any, call: dict) -> bool:
-        method = getattr(adapter, _python_name(call["action"]), None)
+        name = self.methods[call["action"]]
+        method = getattr(adapter, name, None)
         if method is None:
             raise PlanError(
                 f"{type(adapter).__name__} has no method for the action {call['action']!r}"
             )
-        arguments = {
-            _python_name(name): value for name, value in zip(self.params[call["action"]], call["args"])
-        }
+        arguments = dict(zip(self.params[call["action"]], call["args"]))
         rejects = (Rejected, *tuple(getattr(adapter, "rejects", ())))
         try:
             result = method(**arguments)
@@ -423,7 +442,7 @@ class _Runner:
             if close is not None:
                 close()
             raise PlanError(
-                f"{type(adapter).__name__}.{_python_name(call['action'])} returned "
+                f"{type(adapter).__name__}.{name} returned "
                 f"{type(result).__name__} without running its body; adapter methods must be "
                 "synchronous, so drive async code inside the method, e.g. with asyncio.run()"
             )

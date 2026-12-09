@@ -1,5 +1,6 @@
 use crate::model::{ActionInfo, Model};
 use crate::{Error, Result};
+use std::collections::HashSet;
 use std::fmt::Write as _;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,24 +108,66 @@ pub fn scaffold(model: &Model, spec_path: &str, framework: Framework) -> String 
     }
 }
 
+/// Allocate the same spellings as the Python runner. Keep ordinary names
+/// available even when a keyword or hook appears earlier in the declarations.
+fn python_names<'a>(names: impl Iterator<Item = &'a str>, reserved: &[&str]) -> Vec<String> {
+    const KEYWORDS: &[&str] = &[
+        "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class",
+        "continue", "def", "del", "elif", "else", "except", "finally", "for", "from", "global",
+        "if", "import", "in", "is", "lambda", "nonlocal", "not", "or", "pass", "raise", "return",
+        "try", "while", "with", "yield",
+    ];
+    let names: Vec<_> = names.collect();
+    let mut used: HashSet<String> = names.iter().map(|name| (*name).to_string()).collect();
+    names
+        .into_iter()
+        .map(|name| {
+            let mut candidate = if name.starts_with("__") {
+                format!("zin{name}")
+            } else if KEYWORDS.contains(&name) || reserved.contains(&name) {
+                format!("{name}_")
+            } else {
+                return name.to_string();
+            };
+            while !used.insert(candidate.clone()) {
+                candidate.push('_');
+            }
+            candidate
+        })
+        .collect()
+}
+
 fn python(model: &Model, spec_path: &str, framework: Framework) -> String {
     let mut out = String::new();
     if framework == Framework::Unittest {
         out.push_str("import unittest\n\n");
     }
     let _ = writeln!(out, "import zin\n\n");
-    let _ = writeln!(out, "@zin.verify(\"{spec_path}\")");
-    let _ = writeln!(out, "class {}Conformance:", pascal(&model.name));
-    out.push_str(
-        "    # Exception types that mean \"the implementation refused this action\".\n    rejects = (ValueError,)\n\n    def setup(self):\n        # Runs before every generated test: build a fresh implementation.\n        self.impl = None\n",
+    let path = crate::Json::str(spec_path).to_compact();
+    let _ = writeln!(out, "@zin.verify({path})");
+    let class = identifier(&format!("{}Conformance", pascal(&model.name)));
+    let _ = writeln!(out, "class {class}:");
+    let methods = python_names(
+        model.actions.iter().map(|action| action.name.as_str()),
+        &["setup", "teardown", "observe", "rejects"],
     );
-    for action in &model.actions {
+    let mut implementation = "impl".to_string();
+    while methods.contains(&implementation) {
+        implementation.push('_');
+    }
+    let _ = writeln!(
+        out,
+        "    # Exception types that mean \"the implementation refused this action\".\n    rejects = (ValueError,)\n\n    def setup(self):\n        # Runs before every generated test: build a fresh implementation.\n        self.{implementation} = None"
+    );
+    for (action, method) in model.actions.iter().zip(methods) {
         let mut arguments = vec!["self".to_string()];
-        arguments.extend(params(action));
+        arguments.extend(python_names(
+            action.params.iter().map(|p| p.name.as_str()),
+            &["self"],
+        ));
         let _ = writeln!(
             out,
-            "\n    def {}({}):\n        raise NotImplementedError(\"perform {} on self.impl\")",
-            identifier(&action.name),
+            "\n    def {method}({}):\n        raise NotImplementedError(\"perform {} on self.{implementation}\")",
             arguments.join(", "),
             action.name
         );
