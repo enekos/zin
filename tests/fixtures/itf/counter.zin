@@ -1,0 +1,6 @@
+system "Counter"
+state
+  n: 9007199254740993..9007199254740994 initially 9007199254740993
+action advance
+  only when n < 9007199254740994
+  n becomes n + 1

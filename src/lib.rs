@@ -24,6 +24,7 @@ mod source;
 mod symmetry;
 mod trace;
 mod typescript;
+mod witness;
 
 pub use ast::{Spec, Value};
 pub use audit::{Audit, Distinction, Mutant, MutantFate, audit};
