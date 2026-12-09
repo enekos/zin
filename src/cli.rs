@@ -34,6 +34,8 @@ usage:
                                         reached when observe() returns only those fields;
                                         --restore starts tours at the states they cover,
                                         for runners whose adapter has restore() (plan/2)
+  zin witness export <spec> | zin witness import <spec> <trace.itf.json>
+                                        export a finite counterexample or replay an ITF trace as JSONL
   zin observe <spec> [--fields a,b] [--component NAME]
                                         which states a test run can tell apart when observe()
                                         returns those fields (none: accepted/rejected only)
@@ -1062,6 +1064,19 @@ fn dispatch(args: &[String]) -> Result<Output> {
     match command.as_str() {
         "check" => check(rest),
         "plan" => plan(rest),
+        "witness" => match rest {
+            [mode, spec] if mode == "export" => Ok(ok(format!(
+                "{}\n",
+                crate::witness::export(&load_spec(spec)?)?.to_compact()
+            ))),
+            [mode, spec, file] if mode == "import" && !(spec == "-" && file == "-") => {
+                let doc = Json::parse(&read(file, MAX_SPEC_BYTES)?).map_err(Error::usage)?;
+                Ok(ok(crate::witness::import(&load_spec(spec)?, &doc)?))
+            }
+            _ => Err(Error::usage(
+                "use witness export SPEC or witness import SPEC TRACE (one stdin)",
+            )),
+        },
         "trace" => trace(rest),
         "audit" => run_audit(rest),
         "observe" => observe(rest),

@@ -24,6 +24,7 @@ mod source;
 mod symmetry;
 mod trace;
 mod typescript;
+mod witness;
 
 pub use ast::{Spec, Value};
 pub use audit::{Audit, Distinction, Mutant, MutantFate, audit};
@@ -145,6 +146,8 @@ struct ErrorDetail {
     /// The trace runs through symmetry representatives and could not be
     /// replayed as a real run.
     unlifted: bool,
+    /// A scenario trace is the accepted prefix leading up to its failed instruction.
+    scenario_failure: bool,
 }
 
 impl Error {

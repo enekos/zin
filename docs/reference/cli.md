@@ -126,6 +126,14 @@ ok Library loan: 7 events in 1 run(s) conform to the specification
 
 See [checking recorded executions](../guides/traces.md) for the format.
 
+## `zin witness`
+
+`zin witness export SPEC` writes a finite property counterexample as ITF JSON on stdout. `zin witness import SPEC TRACE.itf.json` replays each transition against the compiled model and emits Zin JSONL events. Import works even when the spec itself has a failing property. Scenario failures require the failed instruction as well as the preceding states. Export reports that instruction in a diagnostic. Successful replay establishes that the sequence is possible. The external checker's property and verdict remain its responsibility.
+
+This first fragment supports complete states of booleans, enum symbols, signed 64-bit integers (`#bigint` strings) and symbol-keyed `#map` values recursively. It rejects loops, trace parameters and unsupported field types. A witness file has the same 4 MiB input budget as a specification. Import starts at the model's initial state. Each later state must identify one accepted concrete call, or supply an incoming call label in state metadata, for example `"#meta":{"zin":{"call":"read(alice)","actor":"worker","outcome":"accepted"}}`. Actor and outcome are optional. An explicit `rejected` outcome must name a refused call and preserve the state. Keep the original ITF for interchange. Native JSONL uses integer literals and requires a reader with exact signed 64-bit integers.
+
+The committed cross-tool fixture comes from Quint 0.35.0. In `tests/fixtures/itf` run `quint run counter.qnt --backend=typescript --invariant=safe --max-steps=2 --max-samples=1 --out-itf=counter.itf.json`. Quint reports a violation. `zin witness import counter.zin counter.itf.json` reconstructs one `advance` reaching 9007199254740994. [ITF specification](https://apalache-mc.org/docs/adr/015adr-trace.html)
+
 ## `zin audit`
 
 Mutates the specification one rule at a time and reports the changes no property or scenario notices.
