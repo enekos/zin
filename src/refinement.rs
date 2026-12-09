@@ -1,6 +1,6 @@
 //! Finite deterministic observational refinement over two verified models.
 use crate::ast::{ActionCall, CallArguments};
-use crate::model::{at, index32, named_values, resolve_call};
+use crate::model::{at, index32, named_values, observation_matches, resolve_call};
 use crate::{Error, ErrorKind, Result, Spec, Verification, verify};
 use std::collections::{BTreeMap, HashSet};
 
@@ -125,6 +125,12 @@ pub fn refine(
         concrete.model.fields.iter().map(|f| f.name.as_str()),
         &options.fields,
     )?;
+    let observations: Vec<_> = contract
+        .model
+        .fields
+        .iter()
+        .map(|field| (field, fields[field.name.as_str()]))
+        .collect();
     let actions = correspondence(
         "action",
         contract.model.actions.iter().map(|a| a.name.as_str()),
@@ -184,8 +190,13 @@ pub fn refine(
         let (a, b) = seen[here].state;
         let expected = contract.state(a);
         let actual = concrete.state(b);
-        for (abstract_name, concrete_name) in &fields {
-            if expected[*abstract_name] != actual[*concrete_name] {
+        for &(field, concrete_name) in &observations {
+            let abstract_name = field.name.as_str();
+            if !observation_matches(
+                &field.kind,
+                &expected[abstract_name],
+                &actual[concrete_name],
+            ) {
                 return Err(mismatch(
                     &contract,
                     &concrete,
@@ -194,7 +205,7 @@ pub fn refine(
                     here,
                     format!(
                         "concrete {concrete_name} is {}, but abstract {abstract_name} is {}",
-                        actual[*concrete_name], expected[*abstract_name]
+                        actual[concrete_name], expected[abstract_name]
                     ),
                 ));
             }
