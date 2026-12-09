@@ -311,3 +311,58 @@ def test_a_component_plan_is_cached_under_its_own_scope(tmp_path):
     assert zin.load_plan(path, component="Client", bin="/no/zin") == component
     with pytest.raises(zin.PlanError, match="different planning options"):
         zin.load_plan(path, bin="/no/zin")
+
+
+@pytest.mark.parametrize("framework", ["pytest", "unittest"])
+def test_scaffold_and_runner_keep_hooks_and_actions_distinct(tmp_path, framework):
+    import ast
+    import runpy
+    import sys
+
+    spec = tmp_path / 'lamp "signal".zin'
+    spec.write_text(
+        'system "7 lamps"\nstate\n  lit: boolean initially false\n'
+        'action observe\naction observe_\naction setup\naction teardown\naction rejects\n'
+        'action pass(from: 0..1, from_: 0..1, self: 0..1)\n'
+        'action __init__\naction zin__init__\naction impl\n'
+    )
+    source = subprocess.check_output([ZIN, "init", framework, str(spec)], text=True)
+    parsed = ast.parse(source)
+    harness = next(node for node in parsed.body if isinstance(node, ast.ClassDef))
+    methods = [m.name for m in harness.body if isinstance(m, ast.FunctionDef)]
+    assert len(set(methods)) == len(methods)
+    expected = {"observe__": "observe", "observe_": "observe_", "setup_": "setup",
+                "teardown_": "teardown", "rejects_": "rejects", "pass_": "pass",
+                "zin__init___": "__init__", "zin__init__": "zin__init__", "impl": "impl"}
+    assert set(methods) == {*expected, "setup", "observe"}
+
+    # Execute the generated test class first with its untouched adapter stubs.
+    # A missing implementation must fail even when the action is a no-op.
+    generated = tmp_path / "test_lamps.py"
+    generated.write_text(source)
+    if framework == "unittest":
+        # Run the generated script against the same checkout as this test.
+        env = {**os.environ, "PYTHONPATH": str(Path(zin.__file__).resolve().parents[1])}
+        undone = subprocess.run([sys.executable, str(generated)], env=env, capture_output=True, text=True)
+        assert undone.returncode == 1
+        assert "NotImplementedError: perform observe on self.impl_" in undone.stderr
+
+    # Fill in the stubs and check every dispatch and argument recorded at replay.
+    for spelling, raw in expected.items():
+        stub = f'raise NotImplementedError("perform {raw} on self.impl_")'
+        assert source.count(stub) == 1
+        argument_values = "(from__, from_, self_)" if spelling == "pass_" else "()"
+        source = source.replace(stub, f'calls.append(("{raw}", {argument_values}))')
+    generated.write_text(source)
+    namespace = runpy.run_path(str(generated), init_globals={"calls": []})
+    case = namespace[harness.name]
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(case)
+    result = unittest.TestResult()
+    suite.run(result)
+    assert result.wasSuccessful(), result.errors + result.failures
+    calls = namespace["calls"]
+    assert {name for name, _ in calls} == set(expected.values())
+    plan = case.plan
+    wanted = [(plan["calls"][call]["action"], tuple(plan["calls"][call]["args"]))
+              for test in plan["tests"] for call, _ in test["steps"]]
+    assert sorted(calls) == sorted(wanted)

@@ -89,9 +89,14 @@ def pass_(self, from_):
     ...
 ```
 
-{: .warning }
-`zin init pytest` prints such names unchanged, which is not valid Python; add
-the underscore by hand.
+The generated harness uses the same names as the runner. Actions named
+`observe`, `setup`, `teardown`, or `rejects` also gain a trailing underscore
+so each hook can still do its own work. A parameter named `self` becomes
+`self_`. A name beginning with two underscores gains the prefix `zin` to
+avoid Python's special methods and class name mangling. Ordinary names keep
+their spelling. If a generated name is already taken, append underscores
+until the name is free. For example, when a spec declares both `observe` and
+`observe_`, implement them as `observe__` and `observe_`, respectively.
 
 ### Methods are synchronous
 
