@@ -88,6 +88,21 @@ scenarios, using the same idea as mutation testing of code.
 - Everything recursive over input is bounded (nesting depth, state count,
   transitions, calls), and limits fail loudly.
 
+### Independent verdict checks
+
+Zin's Rust tests compare its public verifier with a small specification written in Lean 4. Each model has three states, starts at state zero, and offers one deterministic call. In each state that call can refuse or move to any of the three states. This gives 64 transition tables and eight possible goal predicates per table.
+
+The oracle computes reachability by intersecting the closed sets containing the initial state. Lean proves that this is equivalent to taking zero or more enabled steps. Zin explores the graph and checks the same models through its parser. The suite compares safety, `can reach`, `must reach`, and induction where safety holds. It also checks the calls and states of safety and induction counterexamples. With one deterministic action there is a unique maximal execution, including runs ending at a refusal. Fair scheduling between competing actions needs its own oracle.
+
+Run the comparison with `cargo test --locked --test semantic_oracle`. The expected table is checked in so normal builds need only Rust. Changes to the oracle or comparison trigger a separate CI check with Lean 4.36.0. To check the table locally with that version:
+
+```sh
+lean -DwarningAsError=true --run tests/oracles/ThreeStates.lean > /tmp/zin-three-states.csv
+diff -u tests/oracles/three-states.csv /tmp/zin-three-states.csv
+```
+
+A discrepancy should identify a transition table and a predicate. Use that pair to write a small Zin example and check the failing verdict before changing the implementation or the expected table. The theorem covers the reference model. The parser, model compiler, and explorer are exercised by differential testing. [Lean proof](../tests/oracles/ThreeStates.lean) · [Rust comparison](../tests/semantic_oracle.rs)
+
 ## Tour generation
 
 The plan must cover a set of obligations: transitions to take and (state,
