@@ -382,14 +382,16 @@ class _Runner:
         return call if step[1] >= 0 else f"{refusal} {call}"
 
     def compare(self, adapter: Any, state: int, after: str, progress: Optional[dict] = None) -> Optional[str]:
+        required = self.plan.get("observe", ())
         observe = getattr(adapter, "observe", None)
-        if observe is None:
-            return None
-        observed = observe()
+        observed = observe() if observe is not None else None
         if observed is None:
-            return None
+            return "the plan requires an observe() function" if required else None
         if not isinstance(observed, dict):
             return f"observe() must return a dict of state fields, not {type(observed).__name__}"
+        for field in required:
+            if field not in observed:
+                return f"observe() omitted the planned field '{field}'"
         expected = self.plan["states"][state]
         for field, actual in observed.items():
             if field not in expected:
@@ -418,7 +420,7 @@ class _Runner:
             result = method(**arguments)
         except rejects:
             return False
-        if inspect.isawaitable(result) or inspect.isgenerator(result):
+        if inspect.isawaitable(result) or inspect.isgenerator(result) or inspect.isasyncgen(result):
             close = getattr(result, "close", None)
             if close is not None:
                 close()

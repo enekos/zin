@@ -50,6 +50,16 @@ test("a wrong state is caught by observe", async () => {
   );
 });
 
+test("a deferred generator body never counts as an accepted call", async () => {
+  const plan = loadPlan(new URL("../../fixtures/contract/latch.plan.json", import.meta.url));
+  const trial = { ...plan.tests[0], steps: plan.tests[0].steps.slice(0, 1) };
+  for (const lazy of [function* () { yield 1; }, async function* () { yield 1; }]) {
+    const factory = () => ({ actions: { lock: lazy }, rejects: () => true });
+    await assert.rejects(runTest(plan, trial, factory), error =>
+      error instanceof PlanError && error.message.includes("lock returned a generator"));
+  }
+});
+
 test("unexpected errors are errors, not rejections", async () => {
   const crashing = () => ({
     ...adapter()(),

@@ -315,6 +315,43 @@
         "raises": "boom",
         "factories": 1
       }
+    },
+    {
+      "name": "a complete observation satisfies the promised projection",
+      "plan": "projected.plan.json",
+      "tests": [
+        0
+      ],
+      "adapter": {},
+      "expect": {
+        "passes": true
+      }
+    },
+    {
+      "name": "an observation omitting a projected field diverges",
+      "plan": "projected.plan.json",
+      "tests": [
+        0
+      ],
+      "adapter": {
+        "initial": {}
+      },
+      "expect": {
+        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 0\nobserve() omitted the planned field 'locked'\nsteps taken:\n\nspec fingerprint: 8858b769f7830e55\nscenario \"Replay divergence\"\n  expect true"
+      }
+    },
+    {
+      "name": "a projected plan requires an observer",
+      "plan": "projected.plan.json",
+      "tests": [
+        0
+      ],
+      "adapter": {
+        "observe": false
+      },
+      "expect": {
+        "report": "Latch: implementation diverges from the specification in test \"scenario: Lock twice\" at step 0\nthe plan requires an observe() function\nsteps taken:\n\nspec fingerprint: 8858b769f7830e55\nscenario \"Replay divergence\"\n  expect true"
+      }
     }
   ]
 }

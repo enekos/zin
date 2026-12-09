@@ -19,6 +19,7 @@ const { execFileSync } = require("node:child_process");
 const { appendFileSync, existsSync, readFileSync } = require("node:fs");
 const { basename, dirname, join } = require("node:path");
 const { fileURLToPath } = require("node:url");
+const { isGeneratorObject } = require("node:util/types");
 const recorder = require("./recorder.cjs");
 
 const { Unawaited, plain, jsonable } = recorder;
@@ -439,14 +440,19 @@ class Runner {
     }
     const names = this.params.get(call.action);
     const args = Object.fromEntries(call.args.map((value, index) => [names[index], value]));
+    let result;
     try {
-      return (await action.call(adapter.actions, args)) !== false;
+      result = await action.call(adapter.actions, args);
     } catch (error) {
       if (error instanceof Rejected || (typeof adapter.rejects === "function" && adapter.rejects(error))) {
         return false;
       }
       throw error;
     }
+    if (isGeneratorObject(result)) {
+      throw new PlanError(`${call.action} returned a generator; drive it inside the adapter action`);
+    }
+    return result !== false;
   }
 
   /** The `[step number, message]` of the first divergence, if any. */

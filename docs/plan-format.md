@@ -112,7 +112,7 @@ runner passes those cases before it ships.
 **Replaying.** For each test build a fresh implementation, then for each step
 perform the call, classify the result as accepted or rejected, compare with
 `to`, and compare any observed fields with the current model state (after a
-rejection: the unchanged state). The observation may leave out whole fields,
+rejection: the unchanged state). A plan with an `observe` projection requires every named field at the initial observation and after each step. The observation may leave out other whole fields,
 but a field it reports is complete: an observed map lists every key, a record
 every member, a variant its case and all of that case's members, at every
 depth. Types compare strictly (`false` is not `0`, nothing is not `0`). An
