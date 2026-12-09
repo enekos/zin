@@ -298,6 +298,16 @@ pub(crate) fn export(spec: &Spec) -> Result<Json> {
     if error.kind != ErrorKind::Violation {
         return Err(error);
     }
+    if error
+        .detail
+        .as_ref()
+        .is_some_and(|detail| detail.scenario_failure)
+    {
+        return Err(malformed(format!(
+            "cannot export a failed scenario as a state witness: {}",
+            error.message
+        )));
+    }
     let trace = error
         .trace
         .as_ref()
@@ -421,6 +431,23 @@ action second by worker
         );
         assert!(import(&spec, &doc(&labeled.replace("human", "worker"))).is_err());
         assert!(import(&spec, &doc(r#"{"on":false}"#)).is_err());
+    }
+
+    #[test]
+    fn scenario_prefix_cannot_stand_in_for_the_failed_instruction() {
+        let model = "system \"Lamp\"\nstate\n  lit: boolean initially false\naction pulse\n  only when not lit\n  lit becomes true\n";
+        for steps in [
+            "expect refusal of pulse",
+            "pulse\n  pulse",
+            "pulse\n  expect not lit",
+        ] {
+            let spec = parse(&format!("{model}scenario \"Refusal\"\n  {steps}\n")).unwrap();
+            let error = export(&spec).unwrap_err();
+            assert!(
+                error.message.contains("cannot export a failed scenario"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

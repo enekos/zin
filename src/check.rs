@@ -187,7 +187,10 @@ fn verify_once(spec: &Spec, options: Options) -> Result<Verification> {
             ));
         }
     }
-    let scenarios = run_scenarios(&model, &graph)?;
+    let scenarios = run_scenarios(&model, &graph).map_err(|mut error| {
+        error.details().scenario_failure = true;
+        error
+    })?;
     let unguarded = unguarded_reads(spec, &model);
     notes.extend(unguarded.iter().map(|read| match &read.span {
         Some(span) if !span.file.is_empty() => {

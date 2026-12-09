@@ -146,6 +146,8 @@ struct ErrorDetail {
     /// The trace runs through symmetry representatives and could not be
     /// replayed as a real run.
     unlifted: bool,
+    /// A scenario trace is the accepted prefix leading up to its failed instruction.
+    scenario_failure: bool,
 }
 
 impl Error {
