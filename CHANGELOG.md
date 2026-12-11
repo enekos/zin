@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `zin linearize spec.zin history.jsonl` checks a concurrent history: each
+  call is logged when it starts (`{"call":id,"action":...}`) and when it
+  returns (`{"return":id,"outcome":...}`), and the check searches for one
+  order that respects real time and that the specification accepts with the
+  reported outcomes (Wing–Gong search with Lowe's memoisation). Calls that
+  never returned, or returned with `"outcome":"unknown"`, may or may not have
+  taken effect. `"key"` splits a history into independent instances, one
+  per entity; `{"final":{...}}` lines compare the end state. On failure it
+  prints the longest order that agrees and why no remaining call fits.
+  Rust: `check_history`, `check_history_reader`, `HistoryReport`.
 - `zin check --require-inductive` exits 1 if a specification has no ordinary safety properties or their conjunction fails induction. Text and JSON include the induction result.
 
 ## 0.8.0 — 2026-12-03

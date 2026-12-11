@@ -4,6 +4,7 @@ use crate::audit::{MutantFate, audit};
 use crate::check::{Options, Verification, verify, verify_with};
 use crate::induction::{Broken, Induction, check_induction};
 use crate::json::Json;
+use crate::linearize::{DEFAULT_SEARCH_LIMIT, check_history_reader};
 use crate::mermaid::{sequence_diagram, state_diagram};
 use crate::observe::adequacy;
 use crate::plan::{Cover, Plan, PlanOptions, TestKind, state_json};
@@ -40,6 +41,9 @@ usage:
                                         returns those fields (none: accepted/rejected only)
   zin trace <spec> <events.jsonl|-> [--symmetry on|off]
                                         check a recorded execution against the specification
+  zin linearize <spec> <history.jsonl|-> [--search-limit N] [--symmetry on|off]
+                                        check a concurrent history (calls that overlap in time)
+                                        for an order the specification accepts
   zin audit <spec>                      mutate the specification; list changes nothing notices
   zin types <spec>                      emit TypeScript declarations for an adapter
   zin doctor <spec> --binding FILE      diagnose a Playwright adapter exported by FILE
@@ -959,6 +963,66 @@ fn trace(args: &[String]) -> Result<Output> {
     )))
 }
 
+fn linearize(args: &[String]) -> Result<Output> {
+    let arguments = Arguments::parse(args, &["symmetry", "search-limit"])?;
+    let [spec, events] = arguments.positional.as_slice() else {
+        return Err(Error::usage(
+            "linearize needs a specification file and a history file (or - for stdin)",
+        ));
+    };
+    let search_limit = match arguments.option("search-limit") {
+        None => DEFAULT_SEARCH_LIMIT,
+        Some(raw) => raw
+            .parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .ok_or_else(|| Error::usage("--search-limit must be a positive integer"))?,
+    };
+    let verification = verify_with(&load_spec(spec)?, verify_options(&arguments)?)?;
+    let report = if events == "-" {
+        check_history_reader(
+            &verification.model,
+            std::io::stdin().lock(),
+            MAX_TRACE_BYTES,
+            search_limit,
+        )?
+    } else {
+        let file = std::fs::File::open(events)
+            .map_err(|e| Error::usage(format!("cannot read {events}: {e}")))?;
+        check_history_reader(
+            &verification.model,
+            std::io::BufReader::new(file),
+            MAX_TRACE_BYTES,
+            search_limit,
+        )?
+    };
+    let mut text = format!(
+        "ok {}: {} ({}, {}) agree with the specification\n",
+        verification.model.name,
+        crate::counted(report.calls, "call", "calls"),
+        crate::counted(report.overlapping, "overlapping pair", "overlapping pairs"),
+        crate::counted(report.uncertain, "uncertain call", "uncertain calls"),
+    );
+    const SHOWN: usize = 5;
+    for (key, order) in report
+        .orders
+        .iter()
+        .filter(|(_, order)| !order.is_empty())
+        .take(SHOWN)
+    {
+        let label = if key.is_empty() {
+            String::new()
+        } else {
+            format!(" for {key}")
+        };
+        let _ = writeln!(text, "  one order{label}: {}", order.join(", "));
+    }
+    if report.orders.len() > SHOWN {
+        let _ = writeln!(text, "  ({} keys in all)", report.orders.len());
+    }
+    Ok(ok(text))
+}
+
 fn run_audit(args: &[String]) -> Result<Output> {
     let arguments = Arguments::parse(args, &[])?;
     let path = arguments.one("specification file")?;
@@ -1091,6 +1155,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
         "check" => check(rest),
         "plan" => plan(rest),
         "trace" => trace(rest),
+        "linearize" => linearize(rest),
         "audit" => run_audit(rest),
         "observe" => observe(rest),
         "types" => {
