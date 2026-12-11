@@ -4,7 +4,7 @@ The specification cannot be read: a syntax error or a rule of the language it br
 
 This is the code of every specification error that has no finer code yet.
 The message names the rule and the location points at the token or statement
-that breaks it. [The language reference](../language.md) states each rule.
+that breaks it. [The language pages](../language/index.md) state each rule.
 
 ## Example
 

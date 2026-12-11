@@ -352,7 +352,7 @@ for (const test of plan.tests) await runTest(plan, test, factory, { observeTimeo
 
 ## Recording real executions
 
-`Recorder` writes the log [`zin trace`](../conformance.md#checking-recorded-executions)
+`Recorder` writes the log [`zin trace`](../guides/traces.md)
 checks.
 
 ```js

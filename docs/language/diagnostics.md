@@ -42,7 +42,7 @@ The parser records where every name, condition, assignment and declaration
 starts and ends, so the location is the token, not just the line, even when
 the same name appears elsewhere on it. An error about a whole statement
 covers the statement. A conflict between two declarations also names the
-first one (`first declared at c2.zin:3:3`). With [includes](composition.md#includes)
+first one (`first declared at c2.zin:3:3`). With [includes](composition.md#source-files)
 the location is the included file that holds the text.
 
 ## Kinds and exit codes
@@ -233,7 +233,7 @@ ok Lease: 4 states, 6 transitions, 0 properties, 0 scenarios
 `tick` is safe only because `ticks` happens to be 1 exactly while there is a
 lease. A change elsewhere can break that. Write the guard (`only when lease is
 not nothing`) or the default (`lease.left or else 0`). The rules for what
-counts as a guard are in [expressions](expressions.md#guards-the-checker-recognizes).
+counts as a guard are in [expressions](expressions.md).
 
 In JSON each one is also listed under `unguarded_reads`:
 
