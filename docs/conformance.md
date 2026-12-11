@@ -416,6 +416,14 @@ The search visits each pair of (calls not yet placed, model state) once.
 it is reached. Keep keys small: thousands of calls spread over many keys are
 fast; hundreds of mutually overlapping calls on one key are not.
 
+### Producing histories by exploring interleavings
+
+In JavaScript, `zin-verify/explore` produces these histories itself: it runs
+several real calls at once, pauses each at the port calls you wrap and
+chooses which goes next, at random or with probabilistic concurrency testing
+(PCT). Every run is checked with `zin linearize`. See the
+[binding's README](../bindings/js/README.md#exploring-real-interleavings).
+
 ## Auditing the specification
 
 Conformance is only as strong as the specification. `zin audit spec.zin`

@@ -117,6 +117,67 @@ then run `npm ci && npm test`. CI runs both Jest module formats and `node:test`,
 including a deliberately broken implementation whose failing Jest exit status
 and per-case diagnostics are checked.
 
+## Exploring real interleavings
+
+A plan drives the implementation one call at a time. Races between requests
+happen between the awaited calls each one makes. `zin-verify/explore` runs
+several real calls at once, pauses each at its port calls (anything you wrap:
+a repository, a ledger, a publisher) and decides which one goes next. Each
+run's history of starts and returns is checked with `zin linearize`: some
+order of the calls must explain the outcomes and the final state.
+
+```js
+import { explore } from "zin-verify/explore";
+
+await explore({
+  spec: new URL("./coupon.zin", import.meta.url), // redeeming is one atomic step
+  setup: async (gate) => {
+    await db.query("truncate coupons; insert into coupons values ('c1', false)");
+    return { service: new CouponService(gate.wrap("repo", repository(db)), gate.wrap("books", ledger)) };
+  },
+  calls: ["alice", "bob"].map((client) => ({
+    action: "redeem",
+    args: [client],
+    run: (world) => world.service.redeem("c1", client), // throws Refused when refused
+  })),
+  observe: async () => ({ credits: await ledger.count() }),
+  strategy: "pct",
+  runs: 100,
+});
+```
+
+A failing run reports its seed, the schedule (`1@start → 0@repo.get → …`), the
+longest order the specification accepts and a `schedule` array that replays
+it. `strategy: "pct"` is probabilistic concurrency testing: random task
+priorities with `depth - 1` change points, which reaches a bug that needs
+`depth` ordering constraints with a known probability; most lost updates
+need one or two. A released call that does not pause or finish within
+`stepTimeout` ms (default 1000) is treated as blocked, for example on a row
+lock that a paused call holds, and the other calls carry on. Use one
+database connection per call.
+
+Crashes are scheduling decisions too. With `crash: { probability }`, a run
+may kill one call at a paused port call: it never returns, and what it wrote
+before stays. `recover` lists the calls the world makes afterwards, such as
+a Pub/Sub redelivery or the next cron tick. This finds "committed, then lost
+the event" and "stuck after a crash" bugs:
+
+```js
+const remove = { action: "delete_account", run: (world) => handler(world) };
+await explore({
+  spec: new URL("./account.zin", import.meta.url),
+  setup: world,
+  calls: [remove],
+  recover: [remove], // redelivery
+  crash: { probability: 1 },
+  observe: (w) => ({ stored: w.rows.has("account-1"), announced: w.published.length > 0 }),
+});
+```
+
+A crashed call has no return in the history, so `zin linearize` lets it have
+taken effect or not. A replayed schedule marks the crash as
+`{ call: 0, crash: true }`.
+
 ## Planning options and committed plans
 
 `verify`, `check` and `loadPlan` take `cover`, `maxSteps`, `stepBudget`,

@@ -1,0 +1,15 @@
+system "Delete an account"
+
+state
+  stored: boolean initially true
+  announced: boolean initially false
+
+# Delete the account and tell the search index. Once it is gone, a repeated
+# request is refused only after the index has been told.
+action delete_account
+  only when stored or not announced
+  stored becomes false
+  announced becomes true
+
+always announced or stored
+can reach announced

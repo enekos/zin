@@ -72,6 +72,16 @@
     "./browser-tools": {
       "import": "./browser-tools.cjs",
       "require": "./browser-tools.cjs"
+    },
+    "./explore": {
+      "import": {
+        "types": "./explore.d.ts",
+        "default": "./explore.js"
+      },
+      "require": {
+        "types": "./explore.d.cts",
+        "default": "./explore.cjs"
+      }
     }
   },
   "files": [
@@ -105,7 +115,11 @@
     "coverage.cjs",
     "hermetic.cjs",
     "monitor.cjs",
-    "browser-tools.cjs"
+    "browser-tools.cjs",
+    "explore.js",
+    "explore.cjs",
+    "explore.d.ts",
+    "explore.d.cts"
   ],
   "scripts": {
     "prepack": "../wasm/build.sh",
