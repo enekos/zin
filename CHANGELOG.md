@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Java support is removed: the JUnit 5 binding (`bindings/junit`), its
+  Maven pilot, `zin init junit` and `Framework::Junit` are gone. Python,
+  JavaScript/TypeScript, Go and Rust remain.
 - `zin-verify/explore` runs real async calls concurrently, pauses each at its
   wrapped port calls, chooses the order (`random`, or `pct` with a depth),
   and checks every run's history with `zin linearize`. A failure names the

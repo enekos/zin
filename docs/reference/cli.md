@@ -158,7 +158,6 @@ Prints a conformance test skeleton with one entry per action, for:
 | `playwright`, `testing-library` | [Playwright and components](../bindings/playwright.md) |
 | `go` | [Go](../bindings/go.md) |
 | `rust` | [Rust](../bindings/rust.md) |
-| `junit` | [JUnit 5](../bindings/junit.md) |
 
 ```console
 $ zin init pytest loan.zin > test_loan.py
@@ -228,7 +227,7 @@ limit                         Exploration stopped at a limit before it could dec
 
 | Variable | Read by | |
 | --- | --- | --- |
-| `ZIN_BIN` | the Python, JavaScript, Go and JUnit bindings | path of the `zin` binary to run `zin plan` with; otherwise `zin` on `PATH` |
+| `ZIN_BIN` | the Python, JavaScript and Go bindings | path of the `zin` binary to run `zin plan` with; otherwise `zin` on `PATH` |
 
 ## Limits
 

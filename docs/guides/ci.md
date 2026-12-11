@@ -41,7 +41,7 @@ binary at all.
 ```yaml
 - run: zin check specs/*.zin
 - run: zin audit specs/loan.zin
-- run: pytest            # or npm test, go test ./..., cargo test, mvn test
+- run: pytest            # or npm test, go test ./..., cargo test
 ```
 
 | Gate | Fails when | Exit codes |

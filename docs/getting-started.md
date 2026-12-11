@@ -530,8 +530,7 @@ $ node --test loan.test.mjs
 ```
 
 Jest and Mocha pick up their global `describe`/`test`, so the third argument can go. See
-[JavaScript and TypeScript](bindings/javascript.md), or [Go](bindings/go.md), [Rust](bindings/rust.md)
-and [JUnit 5](bindings/junit.md).
+[JavaScript and TypeScript](bindings/javascript.md), [Go](bindings/go.md) or [Rust](bindings/rust.md).
 
 ## Commit the plan
 
