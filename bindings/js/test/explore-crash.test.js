@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { explore, ExploreError } from "../explore.js";
 
-const spec = new URL("./erase.zin", import.meta.url);
+const spec = new URL("./account.zin", import.meta.url);
 
 class Refused extends Error {
   constructor(message) {
@@ -15,7 +15,7 @@ class Refused extends Error {
 }
 
 function world(gate) {
-  const rows = new Set(["candidate"]);
+  const rows = new Set(["account-1"]);
   const published = [];
   return {
     rows,
@@ -35,31 +35,31 @@ function world(gate) {
 
 // The retry finds nothing to delete, calls it done, and acks.
 async function buggy({ repo, bus }) {
-  if (!(await repo.delete("candidate"))) throw new Refused("not found");
-  await bus.publish("candidate-deleted");
+  if (!(await repo.delete("account-1"))) throw new Refused("not found");
+  await bus.publish("account-deleted");
 }
 
 // The retry publishes again: the event carries the id, not the row.
 async function fixed({ repo, bus }) {
-  await repo.delete("candidate");
-  await bus.publish("candidate-deleted");
+  await repo.delete("account-1");
+  await bus.publish("account-deleted");
 }
 
 function options(handler, extra = {}) {
-  const erase = { action: "erase", run: (w) => handler(w) };
+  const remove = { action: "delete_account", run: (w) => handler(w) };
   return {
     spec,
     setup: world,
-    calls: [erase],
-    recover: [erase],
+    calls: [remove],
+    recover: [remove],
     crash: { probability: 1 },
-    observe: (w) => ({ in_data: w.rows.has("candidate"), told_ats: w.published.length > 0 }),
+    observe: (w) => ({ stored: w.rows.has("account-1"), announced: w.published.length > 0 }),
     runs: 40,
     ...extra,
   };
 }
 
-test("a crash between delete and publish loses the erasure", async () => {
+test("a crash between delete and publish loses the event", async () => {
   await assert.rejects(explore(options(buggy)), (error) => {
     assert.ok(error instanceof ExploreError);
     assert.match(error.message, /\(crash\)/);

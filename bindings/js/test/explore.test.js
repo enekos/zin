@@ -1,11 +1,11 @@
 // Real async code, run concurrently under many schedules: the history of
-// each run must be explained by the specification, in which rejecting is one
-// atomic step.
+// each run must be explained by the specification, in which redeeming a
+// coupon is one atomic step.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { explore, ExploreError } from "../explore.js";
 
-const spec = new URL("./reject.zin", import.meta.url);
+const spec = new URL("./coupon.zin", import.meta.url);
 
 class Refused extends Error {
   constructor(message) {
@@ -16,7 +16,7 @@ class Refused extends Error {
 
 // An in-memory table with async access, like a repository.
 function repository() {
-  const rows = new Map([["app-1", { rejected: false }]]);
+  const rows = new Map([["coupon-1", { redeemed: false }]]);
   return {
     async get(id) {
       return { ...rows.get(id) };
@@ -24,41 +24,41 @@ function repository() {
     async update(id, patch) {
       rows.set(id, { ...rows.get(id), ...patch });
     },
-    // UPDATE ... WHERE rejected = false RETURNING id
-    async rejectIfOpen(id) {
+    // UPDATE ... WHERE redeemed = false RETURNING id
+    async redeemIfUnused(id) {
       const row = rows.get(id);
-      if (row.rejected) return false;
-      rows.set(id, { ...row, rejected: true });
+      if (row.redeemed) return false;
+      rows.set(id, { ...row, redeemed: true });
       return true;
     },
   };
 }
 
-function mailer() {
-  const sent = [];
+function ledger() {
+  const credits = [];
   return {
-    sent,
-    async send(to) {
-      sent.push(to);
+    credits,
+    async credit(client) {
+      credits.push(client);
     },
   };
 }
 
-// Reads, decides, then writes: two recruiters can both reject.
+// Reads, decides, then writes: two clients can both redeem.
 const buggy = {
-  async reject({ repo, mail }) {
-    const app = await repo.get("app-1");
-    if (app.rejected) throw new Refused("already rejected");
-    await repo.update("app-1", { rejected: true });
-    await mail.send("candidate");
+  async redeem({ repo, books }, client) {
+    const coupon = await repo.get("coupon-1");
+    if (coupon.redeemed) throw new Refused("already redeemed");
+    await repo.update("coupon-1", { redeemed: true });
+    await books.credit(client);
   },
 };
 
 // The check and the write are one statement.
 const fixed = {
-  async reject({ repo, mail }) {
-    if (!(await repo.rejectIfOpen("app-1"))) throw new Refused("already rejected");
-    await mail.send("candidate");
+  async redeem({ repo, books }, client) {
+    if (!(await repo.redeemIfUnused("coupon-1"))) throw new Refused("already redeemed");
+    await books.credit(client);
   },
 };
 
@@ -67,19 +67,19 @@ function options(service, extra = {}) {
     spec,
     setup: (gate) => ({
       repo: gate.wrap("repo", repository()),
-      mail: gate.wrap("mail", mailer()),
+      books: gate.wrap("books", ledger()),
     }),
-    calls: ["anna", "ben"].map((who) => ({
-      action: "reject",
-      args: [who],
-      run: (world) => service.reject(world),
+    calls: ["alice", "bob"].map((client) => ({
+      action: "redeem",
+      args: [client],
+      run: (world) => service.redeem(world, client),
     })),
-    observe: async (world) => ({ emails: world.mail.sent.length }),
+    observe: async (world) => ({ credits: world.books.credits.length }),
     ...extra,
   };
 }
 
-test("random schedules find the double rejection email", async () => {
+test("random schedules find the coupon redeemed twice", async () => {
   await assert.rejects(explore(options(buggy, { runs: 50 })), (error) => {
     assert.ok(error instanceof ExploreError);
     assert.match(error.message, /not explained by any order the specification accepts/);
@@ -108,6 +108,6 @@ test("a reported schedule replays the failure", async () => {
 });
 
 test("a sequential schedule of the buggy code is explained", async () => {
-  // Anna runs to completion before Ben starts: no race, no bug.
+  // Alice runs to completion before Bob starts: no race, no bug.
   await explore(options(buggy, { schedule: [0, 0, 0, 0, 1, 1] }));
 });

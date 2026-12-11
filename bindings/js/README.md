@@ -122,7 +122,7 @@ and per-case diagnostics are checked.
 A plan drives the implementation one call at a time. Races between requests
 happen between the awaited calls each one makes. `zin-verify/explore` runs
 several real calls at once, pauses each at its port calls (anything you wrap:
-a repository, a mailer, a publisher) and decides which one goes next. Each
+a repository, a ledger, a publisher) and decides which one goes next. Each
 run's history of starts and returns is checked with `zin linearize`: some
 order of the calls must explain the outcomes and the final state.
 
@@ -130,17 +130,17 @@ order of the calls must explain the outcomes and the final state.
 import { explore } from "zin-verify/explore";
 
 await explore({
-  spec: new URL("./reject.zin", import.meta.url), // reject is one atomic step
+  spec: new URL("./coupon.zin", import.meta.url), // redeeming is one atomic step
   setup: async (gate) => {
-    await db.query("truncate applications; insert into applications values ('a', false)");
-    return { service: new RejectService(gate.wrap("repo", repository(db)), gate.wrap("mail", mailer)) };
+    await db.query("truncate coupons; insert into coupons values ('c1', false)");
+    return { service: new CouponService(gate.wrap("repo", repository(db)), gate.wrap("books", ledger)) };
   },
-  calls: ["anna", "ben"].map((who) => ({
-    action: "reject",
-    args: [who],
-    run: (world) => world.service.reject("a", who), // throws Refused when refused
+  calls: ["alice", "bob"].map((client) => ({
+    action: "redeem",
+    args: [client],
+    run: (world) => world.service.redeem("c1", client), // throws Refused when refused
   })),
-  observe: async () => ({ emails: await mailer.count() }),
+  observe: async () => ({ credits: await ledger.count() }),
   strategy: "pct",
   runs: 100,
 });
@@ -163,14 +163,14 @@ a Pub/Sub redelivery or the next cron tick. This finds "committed, then lost
 the event" and "stuck after a crash" bugs:
 
 ```js
-const erase = { action: "erase", run: (world) => handler(world) };
+const remove = { action: "delete_account", run: (world) => handler(world) };
 await explore({
-  spec: new URL("./erase.zin", import.meta.url),
+  spec: new URL("./account.zin", import.meta.url),
   setup: world,
-  calls: [erase],
-  recover: [erase], // redelivery
+  calls: [remove],
+  recover: [remove], // redelivery
   crash: { probability: 1 },
-  observe: (w) => ({ in_data: w.rows.has("candidate"), told_ats: w.published.length > 0 }),
+  observe: (w) => ({ stored: w.rows.has("account-1"), announced: w.published.length > 0 }),
 });
 ```
 

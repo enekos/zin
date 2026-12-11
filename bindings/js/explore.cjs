@@ -5,7 +5,7 @@
 // A conformance plan drives an implementation one call at a time; races are
 // explored in the model. `explore` runs several calls of the real
 // implementation at once and decides the order in which their port calls
-// (repository, mailer, publisher: any object you wrap) start. Each run picks
+// (repository, ledger, publisher: any object you wrap) start. Each run picks
 // a schedule, records when every call started and returned, and asks
 // `zin linearize` whether some order of the calls explains what happened.
 // A failing run prints its seed and schedule so it replays exactly.
