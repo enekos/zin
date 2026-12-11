@@ -5,7 +5,7 @@ use crate::json::Json;
 use crate::model::{Domain, FieldType, Model, at, index32};
 use crate::observe::Classes;
 use crate::{Error, ErrorKind, Result};
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 
 mod identify;
 mod pairs;
@@ -369,37 +369,6 @@ fn pending_for(options: &PlanOptions, model: &Model, graph: &Graph) -> Result<Pe
     Ok(pending)
 }
 
-fn route_to_pending(graph: &Graph, waiting: impl Fn(u32) -> bool, from: u32) -> Vec<(u32, usize)> {
-    let mut parents: HashMap<u32, (u32, usize)> = HashMap::new();
-    let mut queue = VecDeque::from([from]);
-    let mut found = None;
-    'search: while let Some(state) = queue.pop_front() {
-        let start = graph.first_edge.get(at(state)).copied().unwrap_or(0);
-        for (position, edge) in graph.out(state).iter().enumerate() {
-            if edge.to == from || parents.contains_key(&edge.to) {
-                continue;
-            }
-            parents.insert(edge.to, (state, start + position));
-            if waiting(edge.to) {
-                found = Some(edge.to);
-                break 'search;
-            }
-            queue.push_back(edge.to);
-        }
-    }
-    let mut path = Vec::new();
-    let mut current = found;
-    while let Some(state) = current {
-        let Some((previous, edge)) = parents.get(&state) else {
-            break;
-        };
-        path.push((*previous, *edge));
-        current = Some(*previous).filter(|previous| *previous != from);
-    }
-    path.reverse();
-    path
-}
-
 struct Budget {
     remaining: usize,
     limit: usize,
@@ -479,8 +448,9 @@ fn tours(
             } else if options.restore {
                 break;
             } else if pending.total > 0 {
-                let route = route_to_pending(graph, |state| pending.waiting(state), state);
-                let Some((_, last)) = route.last() else { break };
+                let route =
+                    graph.shortest_path(state, |next| next != state, |next| pending.waiting(next), true);
+                let Some(last) = route.last() else { break };
                 let destination = graph.edges[*last].to;
                 // Restart only when a fresh setup is cheaper than continuing.
                 if pending.total < initial_pending
@@ -490,9 +460,9 @@ fn tours(
                     break;
                 }
                 budget.charge(route.len())?;
-                for (from, index) in route {
+                for index in route {
                     let edge = graph.edges[index];
-                    pending.cover_edge(from, index);
+                    pending.cover_edge(state, index);
                     steps.push(PlanStep {
                         call: edge.call,
                         to: Some(edge.to),
