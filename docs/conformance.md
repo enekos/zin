@@ -31,8 +31,8 @@ An adapter says how to perform each action, how the implementation says no,
 and, optionally, what state can be seen. [Bindings](bindings/index.md#the-adapter-answers-three-questions)
 explains the three questions and how values are compared; each framework has
 its own page: [Python](bindings/python.md), [JavaScript and TypeScript](bindings/javascript.md),
-[Playwright and components](bindings/playwright.md), [Go](bindings/go.md),
-[Rust](bindings/rust.md), [JUnit 5](bindings/junit.md).
+[Playwright and components](bindings/playwright.md), [Go](bindings/go.md) and
+[Rust](bindings/rust.md).
 `zin init <framework> <spec>` prints a skeleton.
 
 ## Where the plan comes from

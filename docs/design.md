@@ -149,6 +149,6 @@ own fields, so the shared actions are the only coupling between components.
 
 ## Roadmap
 
-- Bindings: JUnit 5, xUnit/.NET, RSpec, PHPUnit. Each is a plan replayer.
+- Bindings: xUnit/.NET, RSpec, PHPUnit. Each is a plan replayer.
 - A pytest plugin and a Vitest reporter that show model coverage.
 - Refinement checking between two specifications.

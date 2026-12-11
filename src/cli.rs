@@ -51,7 +51,7 @@ usage:
   zin init <framework> <spec> [--url URL]
                                         print a test skeleton; --url inspects a page (playwright)
                                         (pytest, unittest, jest, vitest, node, playwright,
-                                        testing-library, go, rust, junit)
+                                        testing-library, go, rust)
   zin report <spec>                     Markdown report with Mermaid diagrams
   zin diagram <spec> [scenario]         Mermaid state diagram, or one scenario's sequence diagram
   zin explain [code]                    what a diagnostic code means and how to fix it;

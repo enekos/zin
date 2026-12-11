@@ -9,7 +9,7 @@ deadlock properties either hold for all of them or you get the shortest
 counterexample. It **turns it into tests**: from the proven model it derives a
 plan that tries every transition and every refusal, and replays it inside the
 test framework you already use (pytest, unittest, Jest, Vitest, `node:test`,
-Mocha, Playwright, `go test`, `cargo test`, JUnit 5). And it **keeps it
+Mocha, Playwright, `go test`, `cargo test`). And it **keeps it
 honest**: `zin audit` mutates the specification to show which rules nothing
 checks, `zin observe` shows which states your tests cannot tell apart, and
 `zin trace` and `zin linearize` check logs of real executions.
@@ -120,7 +120,6 @@ cargo build && export ZIN_BIN=$PWD/target/debug/zin
 (cd bindings/python && python -m pytest)
 (cd bindings/js && node --test)
 (cd bindings/go && go test ./...)
-mvn -f bindings/junit/pom.xml test
 ```
 
 ## License
