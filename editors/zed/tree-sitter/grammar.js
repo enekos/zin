@@ -1,6 +1,7 @@
 /**
  * Tree-sitter grammar for the Zin 0.7 specification language, with actors,
- * actor-restricted and step properties, known violations and actor fairness.
+ * actor-restricted and step properties, known violations, actor fairness and
+ * channels.
  *
  * Zin is indentation-structured and line-oriented. This grammar is written for
  * highlighting, outlines and editing, so it parses one logical line at a time
@@ -37,6 +38,11 @@ const SOFT_KEYWORDS = [
   "include",
   "scenario",
   "explore",
+  "channel",
+  "receive",
+  "send",
+  "holds",
+  "delivers",
 ];
 
 const commaSeparated = (rule) => seq(rule, repeat(seq(",", rule)));
@@ -59,6 +65,10 @@ module.exports = grammar({
     // `agent and harness` opens an actor list or a condition; the words after
     // it decide.
     [$.name_list, $._name],
+    // `send` opens a send or names a field called send.
+    [$.send, $._name],
+    // `send(m)` calls an action named send; `send (m) to box` sends.
+    [$.argument_list, $.parenthesized_expression],
   ],
 
   rules: {
@@ -87,6 +97,10 @@ module.exports = grammar({
         $.share_declaration,
         $.component_declaration,
         $.handler_declaration,
+        $.channel_declaration,
+        $.channel_option,
+        $.receive_declaration,
+        $.send,
         $.action_declaration,
         $.fairness,
         $.actor_fairness,
@@ -217,6 +231,34 @@ module.exports = grammar({
       ),
 
     handler_parameters: ($) => delimited("(", $.identifier, ")"),
+
+    // --- Channels -----------------------------------------------------------
+
+    channel_declaration: ($) =>
+      seq("channel", field("name", $.identifier), "of", field("type", $._type)),
+
+    channel_option: ($) =>
+      choice(
+        seq("holds", "at", "most", field("capacity", $.number)),
+        seq(
+          "delivers",
+          "each",
+          "message",
+          choice(seq("exactly", "once"), seq("at", choice("least", "most"), "once")),
+        ),
+        seq("in", optional("any"), "order"),
+      ),
+
+    receive_declaration: ($) =>
+      seq(
+        "receive",
+        field("message", $.identifier),
+        "from",
+        field("channel", $.identifier),
+      ),
+
+    send: ($) =>
+      seq("send", field("message", $._expression), "to", field("channel", $.identifier)),
 
     // --- Actions ------------------------------------------------------------
 
@@ -471,7 +513,13 @@ module.exports = grammar({
     call_expression: ($) =>
       prec(
         PREC.postfix,
-        seq(field("function", choice($.identifier, $.member_expression, $.string)), field("arguments", $.argument_list)),
+        seq(
+          field(
+            "function",
+            choice($.identifier, alias("send", $.identifier), $.member_expression, $.string),
+          ),
+          field("arguments", $.argument_list),
+        ),
       ),
 
     argument_list: ($) =>

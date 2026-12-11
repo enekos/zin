@@ -32,7 +32,7 @@ fn paths_collections_counts_and_payloads() {
     verify(&parse(MODEL).unwrap()).unwrap();
     for (from, to) in [
         ("seen.add(p)", "seen.append(p)"),
-        ("recent.remove_all(p)", "recent.remove(p)"),
+        ("recent.remove_all(p)", "recent.add(p)"),
         ("seen.add(p)", "seen.union(p)"),
         ("entries[p].phase", "entries[p].missing"),
     ] {
@@ -104,8 +104,8 @@ fn a_wrong_method_call_names_the_methods_that_fit() {
         ),
         (
             "recent.remove_all(p)",
-            "recent.remove(p)",
-            "a list has no remove; its methods are size(), first(), last(), rest(), append(x), remove_all(x)",
+            "recent.add(p)",
+            "a list has no add; its methods are size(), first(), last(), rest(), remove(x), append(x), remove_all(x)",
         ),
         ("recent.size()", "recent.length()", "size"),
         (

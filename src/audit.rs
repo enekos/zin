@@ -1,5 +1,6 @@
 use crate::ast::{BinaryOperator, Expr, Method, Spec, UnaryOperator, Value};
 use crate::check::{Verification, verify};
+use crate::parser::channel::GENERATED;
 use crate::{ErrorKind, Result};
 use std::ops::ControlFlow;
 
@@ -199,7 +200,11 @@ fn visit_mutants(spec: &Spec, mut visit: impl FnMut(usize, String, &Spec)) -> Co
             );
             ControlFlow::Continue(())
         };
+        let written = |source: &str| !source.starts_with(GENERATED);
         for (position, condition) in action.requires.iter().enumerate() {
+            if !written(&condition.source) {
+                continue;
+            }
             push(
                 condition.line,
                 format!("drop 'only when {}'", condition.source),
@@ -220,6 +225,9 @@ fn visit_mutants(spec: &Spec, mut visit: impl FnMut(usize, String, &Spec)) -> Co
             }
         }
         for (position, assignment) in action.assignments.iter().enumerate() {
+            if !written(&assignment.source) {
+                continue;
+            }
             push(
                 assignment.line,
                 format!("drop '{}'", assignment.source),

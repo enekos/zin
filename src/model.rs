@@ -3332,7 +3332,7 @@ impl<'a> Compiler<'a> {
                 let item = self.item(item, element, line)?;
                 Ok((list_append(ir, *capacity, element, item, &subject), ty))
             }
-            (Ty::List { capacity, element }, Method::RemoveAll, Some(item)) => {
+            (Ty::List { capacity, element }, Method::Remove | Method::RemoveAll, Some(item)) => {
                 if capacity
                     .saturating_mul(*capacity)
                     .saturating_mul(element.width())
@@ -3340,11 +3340,12 @@ impl<'a> Compiler<'a> {
                 {
                     return Err(Error::at(
                         line,
-                        format!("remove_all needs a smaller list than {subject}"),
+                        format!("{} needs a smaller list than {subject}", method.name()),
                     ));
                 }
                 let item = self.item(item, element, line)?;
-                Ok((list_remove_all(ir, *capacity, element, &item), ty))
+                let every = method == Method::RemoveAll;
+                Ok((list_remove(ir, *capacity, element, &item, every), ty))
             }
             _ => Err(Error::at(line, no_method(&subject, &ty, method)).coded(Code::TypeMismatch)),
         }
@@ -4176,15 +4177,28 @@ fn list_append(list: Ir, capacity: usize, element: &Ty, value: Vec<Ir>, what: &s
     tuple(out)
 }
 
-/// `l.remove_all(x)`: the items that differ from `value`, moved up in order.
-fn list_remove_all(list: Ir, capacity: usize, element: &Ty, value: &[Ir]) -> Ir {
+/// `l.remove_all(x)` when `every`, else `l.remove(x)`: the list without the
+/// items equal to `value`, or without the first of them, the rest moved up
+/// in order.
+fn list_remove(list: Ir, capacity: usize, element: &Ty, value: &[Ir], every: bool) -> Ir {
     let (length, items) = split_list(list, element.width());
+    let mut earlier = Ir::Const(0);
     let kept: Vec<Ir> = items
         .iter()
         .enumerate()
         .map(|(position, item)| {
-            let same = equal_as(item.clone(), value.to_vec(), element);
-            and(longer(&length, position), Ir::Not(Box::new(same)))
+            let same = and(
+                longer(&length, position),
+                equal_as(item.clone(), value.to_vec(), element),
+            );
+            let dropped = if every {
+                same
+            } else {
+                let first = and(same.clone(), Ir::Not(Box::new(earlier.clone())));
+                earlier = or(std::mem::replace(&mut earlier, Ir::Const(0)), same);
+                first
+            };
+            and(longer(&length, position), Ir::Not(Box::new(dropped)))
         })
         .collect();
     let add =

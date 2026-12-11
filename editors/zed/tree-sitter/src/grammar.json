@@ -118,6 +118,22 @@
         },
         {
           "type": "SYMBOL",
+          "name": "channel_declaration"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "channel_option"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "receive_declaration"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "send"
+        },
+        {
+          "type": "SYMBOL",
           "name": "action_declaration"
         },
         {
@@ -959,6 +975,209 @@
         {
           "type": "STRING",
           "value": ")"
+        }
+      ]
+    },
+    "channel_declaration": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "channel"
+        },
+        {
+          "type": "FIELD",
+          "name": "name",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "of"
+        },
+        {
+          "type": "FIELD",
+          "name": "type",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_type"
+          }
+        }
+      ]
+    },
+    "channel_option": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "holds"
+            },
+            {
+              "type": "STRING",
+              "value": "at"
+            },
+            {
+              "type": "STRING",
+              "value": "most"
+            },
+            {
+              "type": "FIELD",
+              "name": "capacity",
+              "content": {
+                "type": "SYMBOL",
+                "name": "number"
+              }
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "delivers"
+            },
+            {
+              "type": "STRING",
+              "value": "each"
+            },
+            {
+              "type": "STRING",
+              "value": "message"
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "exactly"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "once"
+                    }
+                  ]
+                },
+                {
+                  "type": "SEQ",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "at"
+                    },
+                    {
+                      "type": "CHOICE",
+                      "members": [
+                        {
+                          "type": "STRING",
+                          "value": "least"
+                        },
+                        {
+                          "type": "STRING",
+                          "value": "most"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "once"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "SEQ",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "in"
+            },
+            {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "any"
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            },
+            {
+              "type": "STRING",
+              "value": "order"
+            }
+          ]
+        }
+      ]
+    },
+    "receive_declaration": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "receive"
+        },
+        {
+          "type": "FIELD",
+          "name": "message",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "from"
+        },
+        {
+          "type": "FIELD",
+          "name": "channel",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
+        }
+      ]
+    },
+    "send": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "send"
+        },
+        {
+          "type": "FIELD",
+          "name": "message",
+          "content": {
+            "type": "SYMBOL",
+            "name": "_expression"
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "to"
+        },
+        {
+          "type": "FIELD",
+          "name": "channel",
+          "content": {
+            "type": "SYMBOL",
+            "name": "identifier"
+          }
         }
       ]
     },
@@ -2604,6 +2823,15 @@
                   "name": "identifier"
                 },
                 {
+                  "type": "ALIAS",
+                  "content": {
+                    "type": "STRING",
+                    "value": "send"
+                  },
+                  "named": true,
+                  "value": "identifier"
+                },
+                {
                   "type": "SYMBOL",
                   "name": "member_expression"
                 },
@@ -3199,6 +3427,26 @@
               {
                 "type": "STRING",
                 "value": "explore"
+              },
+              {
+                "type": "STRING",
+                "value": "channel"
+              },
+              {
+                "type": "STRING",
+                "value": "receive"
+              },
+              {
+                "type": "STRING",
+                "value": "send"
+              },
+              {
+                "type": "STRING",
+                "value": "holds"
+              },
+              {
+                "type": "STRING",
+                "value": "delivers"
               }
             ]
           },
@@ -3291,6 +3539,14 @@
     [
       "name_list",
       "_name"
+    ],
+    [
+      "send",
+      "_name"
+    ],
+    [
+      "argument_list",
+      "parenthesized_expression"
     ]
   ],
   "precedences": [],

@@ -26,6 +26,14 @@
   "action" @context
   name: (identifier) @name) @item
 
+(channel_declaration
+  "channel" @context
+  name: (identifier) @name) @item
+
+(receive_declaration
+  "receive" @context
+  channel: (identifier) @name) @item
+
 (handler_declaration
   "on" @context
   name: (identifier) @name) @item
