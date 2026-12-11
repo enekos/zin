@@ -39,6 +39,15 @@ function rng(seed) {
   };
 }
 
+// Thrown into a task at a paused port call to simulate its process dying
+// there: the call never returns, and its effects so far stay.
+class Crash extends Error {
+  constructor() {
+    super("crashed by the scheduler");
+    this.name = "Crash";
+  }
+}
+
 function specPath(spec) {
   if (spec instanceof URL) return fileURLToPath(spec);
   if (typeof spec === "string" && spec.startsWith("file:")) return fileURLToPath(spec);
@@ -89,8 +98,15 @@ async function runOnce(options, seed, estimate, forced) {
     call,
     status: "unstarted", // unstarted | paused | running | blocked | done
     resume: null,
+    crash: null,
+    crashed: false,
     point: "start",
   }));
+  // One crash per run, at a random step, when asked for.
+  const chance = rng((seed * 2654435761) ^ 0x5bd1e995);
+  const probability = options.crash ? (options.crash.probability ?? 0.5) : 0;
+  const crashStep = chance() < probability ? 1 + Math.floor(chance() * Math.max(estimate, 1)) : 0;
+  let recovered = false;
   const history = [];
   const schedule = [];
   const errors = [];
@@ -116,10 +132,11 @@ async function runOnce(options, seed, estimate, forced) {
           return function scheduled(...args) {
             const task = storage.getStore();
             if (task === undefined) return value.apply(this === receiver ? object : this, args);
-            return new Promise((resolve) => {
+            return new Promise((resolve, reject) => {
               task.status = "paused";
               task.point = `${name}.${String(property)}`;
               task.resume = resolve;
+              task.crash = reject;
               notify();
             }).then(() => value.apply(this === receiver ? object : this, args));
           };
@@ -148,7 +165,8 @@ async function runOnce(options, seed, estimate, forced) {
           },
           (error) => {
             const rejects = options.rejects ?? defaultRejects;
-            if (rejects(error)) history.push({ return: task.index, outcome: "rejected" });
+            if (error instanceof Crash) task.crashed = true;
+            else if (rejects(error)) history.push({ return: task.index, outcome: "rejected" });
             else errors.push({ call: task.index, error });
           },
         )
@@ -168,7 +186,25 @@ async function runOnce(options, seed, estimate, forced) {
   for (;;) {
     const enabled = tasks.filter((task) => task.status === "unstarted" || task.status === "paused");
     if (enabled.length === 0) {
-      if (tasks.every((task) => task.status === "done")) break;
+      if (tasks.every((task) => task.status === "done")) {
+        // After a crash, the world retries: redelivery, a cron tick.
+        if (!recovered && options.recover && tasks.some((task) => task.crashed)) {
+          recovered = true;
+          for (const call of options.recover) {
+            tasks.push({
+              index: tasks.length,
+              call,
+              status: "unstarted",
+              resume: null,
+              crash: null,
+              crashed: false,
+              point: "start",
+            });
+          }
+          continue;
+        }
+        break;
+      }
       // Only blocked tasks left: wait for one of them to move.
       const moved = await Promise.race([
         settled().then(() => true),
@@ -186,7 +222,9 @@ async function runOnce(options, seed, estimate, forced) {
       continue;
     }
     const indices = enabled.map((task) => task.index);
-    const chosen = forced && step < forced.length ? forced[step] : pick.choose(indices);
+    const planned = forced && step < forced.length ? forced[step] : undefined;
+    const chosen =
+      planned === undefined ? pick.choose(indices) : typeof planned === "object" ? planned.call : planned;
     const task = tasks[chosen];
     if (!task || !indices.includes(chosen)) {
       throw new ExploreError(`schedule step ${step + 1} names call ${chosen}, which cannot run then`, {
@@ -194,13 +232,23 @@ async function runOnce(options, seed, estimate, forced) {
         schedule,
       });
     }
-    schedule.push({ call: chosen, at: task.point });
+    const crashing =
+      task.status === "paused" &&
+      (planned === undefined ? step + 1 === crashStep : typeof planned === "object" && planned.crash === true);
+    schedule.push(crashing ? { call: chosen, at: task.point, crash: true } : { call: chosen, at: task.point });
     step += 1;
     const waiting = settled();
     if (task.status === "unstarted") start(task);
-    else {
+    else if (crashing) {
+      const crash = task.crash;
+      task.resume = null;
+      task.crash = null;
+      task.status = "running";
+      crash(new Crash());
+    } else {
       const resume = task.resume;
       task.resume = null;
+      task.crash = null;
       task.status = "running";
       resume();
     }
@@ -260,7 +308,7 @@ async function explore(options) {
     const seed = firstSeed + run;
     const result = await runOnce(options, seed, estimate, options.schedule);
     estimate = Math.max(estimate, result.steps);
-    seen.add(result.schedule.map((step) => step.call).join(","));
+    seen.add(replayable(result.schedule));
     if (result.errors.length > 0 && options.failOnError !== false) {
       const { call, error } = result.errors[0];
       throw new ExploreError(
@@ -276,7 +324,7 @@ async function explore(options) {
       throw new ExploreError(
         `run ${run + 1} (seed ${seed}) is not explained by any order the specification accepts\n` +
           `schedule: ${describe(result.schedule)}\n${verdict.report}\n` +
-          `replay with { schedule: [${result.schedule.map((step) => step.call).join(", ")}] }`,
+          `replay with { schedule: ${replayable(result.schedule)} }`,
         { seed, schedule: result.schedule, history: lines, report: verdict.report },
       );
     }
@@ -285,7 +333,14 @@ async function explore(options) {
 }
 
 function describe(schedule) {
-  return schedule.map((step) => `${step.call}@${step.at}`).join(" → ");
+  return schedule.map((step) => `${step.call}@${step.at}${step.crash ? " (crash)" : ""}`).join(" → ");
 }
 
-module.exports = { explore, ExploreError };
+// The schedule as `explore` accepts it back: a call index per step, or
+// `{ call, crash: true }` where that call crashed.
+function replayable(schedule) {
+  const steps = schedule.map((step) => (step.crash ? `{ call: ${step.call}, crash: true }` : String(step.call)));
+  return `[${steps.join(", ")}]`;
+}
+
+module.exports = { explore, ExploreError, Crash };

@@ -156,6 +156,28 @@ need one or two. A released call that does not pause or finish within
 lock that a paused call holds, and the other calls carry on. Use one
 database connection per call.
 
+Crashes are scheduling decisions too. With `crash: { probability }`, a run
+may kill one call at a paused port call: it never returns, and what it wrote
+before stays. `recover` lists the calls the world makes afterwards, such as
+a Pub/Sub redelivery or the next cron tick. This finds "committed, then lost
+the event" and "stuck after a crash" bugs:
+
+```js
+const erase = { action: "erase", run: (world) => handler(world) };
+await explore({
+  spec: new URL("./erase.zin", import.meta.url),
+  setup: world,
+  calls: [erase],
+  recover: [erase], // redelivery
+  crash: { probability: 1 },
+  observe: (w) => ({ in_data: w.rows.has("candidate"), told_ats: w.published.length > 0 }),
+});
+```
+
+A crashed call has no return in the history, so `zin linearize` lets it have
+taken effect or not. A replayed schedule marks the crash as
+`{ call: 0, crash: true }`.
+
 ## Planning options and committed plans
 
 `verify`, `check` and `loadPlan` take `cover`, `maxSteps`, `stepBudget`,

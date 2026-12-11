@@ -40,8 +40,15 @@ export interface ExploreOptions<World> {
   depth?: number;
   /** First seed (default 1); run i uses seed + i. */
   seed?: number;
-  /** Replay one schedule: the call released at each step. */
-  schedule?: number[];
+  /** Replay one schedule: the call released at each step, `{ call, crash: true }` where it crashed. */
+  schedule?: (number | { call: number; crash?: boolean })[];
+  /**
+   * Crash one call per run at a random paused port call (with this
+   * probability per run, default 0.5): it never returns, its effects so far stay.
+   */
+  crash?: { probability?: number };
+  /** Calls run after a crash, once every other call is done: redelivery, a cron tick. */
+  recover?: ExploreCall<World>[];
   /** Milliseconds after which a released call counts as blocked (default 1000). */
   stepTimeout?: number;
   /** Whether an error that is not a refusal fails the run (default true). */
@@ -58,7 +65,11 @@ export interface ExploreSummary {
 export interface ScheduleStep {
   call: number;
   at: string;
+  crash?: boolean;
 }
+
+/** Thrown into a call at a paused port call when the scheduler crashes it. */
+export declare class Crash extends Error {}
 
 export declare class ExploreError extends Error {
   seed?: number;
