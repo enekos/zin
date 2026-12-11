@@ -340,7 +340,8 @@ look-alike states exits with a limit error that says to observe more fields.
 - Each test drives the implementation **sequentially**. Concurrency is
   explored in the model (where interleavings are exhaustive); conformance then
   checks that each atomic step of the implementation matches. To check real
-  concurrent runs, record them and use `zin trace`.
+  concurrent runs, record when each call starts and returns and use
+  `zin linearize` (see [below](#checking-concurrent-histories)).
 - State the specification does not model is invisible, except that the report
   tells you when a failure depends on it ("the shortest path to the same
   specification state does not reproduce the original mismatch"). A shorter
@@ -370,6 +371,50 @@ The log must be a **linearized** history of one instance of the system: the
 order in the file is the order in which the calls took effect. `Recorder` in
 the Python and JavaScript bindings writes this format; `zin-verify/recorder`
 is the same recorder for code that runs in a browser.
+
+## Checking concurrent histories
+
+`zin trace` needs a linearized log. A load test, two pods or a flaky
+integration test only know when each call started and when it returned.
+Log both, and `zin linearize spec.zin history.jsonl` searches for one order
+that explains the run:
+
+```json
+{"call":1,"key":"app-7","action":"reject","args":["anna"]}
+{"call":2,"key":"app-7","action":"reject","args":["ben"]}
+{"return":2,"outcome":"accepted"}
+{"return":1,"outcome":"rejected"}
+{"final":{"emails":1},"key":"app-7"}
+```
+
+- `call`: an id (number or string), unique in the file, and the action with
+  its `args`, as in a trace.
+- `return`: the same id, with `outcome` `accepted`, `rejected` or `unknown`.
+- A call that never returns (the process crashed, the request timed out), or
+  returns `unknown`, may or may not have taken effect; the search tries both.
+- `key`: optional. Calls with different keys belong to independent instances
+  of the system (one application, one job) and are checked separately, each
+  from the initial state. This is what keeps a large history cheap.
+- `final`: optional, last, at most one per key: fields compared with the
+  state after the chosen order.
+
+The order must respect real time: a call that returned before another one
+started takes effect first. Calls that overlap may take effect in either
+order. Each call takes effect at one instant between its start and its
+return, and must then have the outcome the implementation reported. A
+history passes when some order works (it is **linearizable**); otherwise the
+report shows the longest order that agrees and, for each call that could
+come next, why it cannot.
+
+Check against the specification you want, not the one you have: a model in
+which the check and the write are one atomic step rejects the history of an
+implementation that reads, decides and then writes, the moment two calls
+overlap and both succeed.
+
+The search visits each pair of (calls not yet placed, model state) once.
+`--search-limit N` bounds that number (default 1,000,000) and exits 2 when
+it is reached. Keep keys small: thousands of calls spread over many keys are
+fast; hundreds of mutually overlapping calls on one key are not.
 
 ## Auditing the specification
 

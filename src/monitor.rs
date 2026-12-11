@@ -44,6 +44,15 @@ impl Monitor {
         &self.model
     }
 
+    /// A monitor already in `state`, a raw state of `model`.
+    pub(crate) fn at(model: Model, state: Box<[i64]>) -> Self {
+        Self {
+            state,
+            locals: model.new_locals(),
+            model,
+        }
+    }
+
     /// The specification's current state.
     #[must_use]
     pub fn state(&self) -> State {

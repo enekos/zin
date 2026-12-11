@@ -232,6 +232,21 @@ violation: trace line 6: the implementation accepted deposit(1), but the specifi
 
 The bindings ship a `Recorder` that writes this format.
 
+`zin trace` needs the order in which calls took effect. When calls overlap in
+time, as two requests on two pods do, log when each started and when it
+returned, and let `zin linearize` find an order the specification accepts:
+
+```console
+$ zin linearize reject.zin history.jsonl
+violation: no order of the 2 calls agrees with the specification
+longest order that agrees (1 of 2 calls):
+  1. reject(ben) [call 2, line 2]
+in state emails=1, rejected=true, no remaining call can come next:
+  reject(anna) [call 1]: the implementation accepted it, but the specification rejects it
+```
+
+See [concurrent histories](docs/conformance.md#checking-concurrent-histories).
+
 ## Agents
 
 A model inside an agent harness may call any tool in any order. Say who takes
@@ -265,6 +280,8 @@ zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs
          [--observe a,b]              also confirm each state reached under that observation
 zin observe <spec> [--fields a,b]     which states a test run can tell apart
 zin trace <spec> <events.jsonl|->     check a recorded execution
+zin linearize <spec> <history.jsonl|-> [--search-limit N]
+                                      check a concurrent history for an order the spec accepts
 zin audit <spec>                      list specification changes nothing notices
 zin init <framework> <spec>           print a conformance test skeleton
 zin report <spec>                     Markdown report with Mermaid diagrams
