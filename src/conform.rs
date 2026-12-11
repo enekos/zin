@@ -3,7 +3,7 @@
 
 use crate::ast::Value;
 use crate::check::{Verification, verify};
-use crate::model::named_values;
+use crate::model::{Mismatch, first_mismatch, named_values, observation_matches};
 use crate::plan::{Plan, PlanOptions, PlanStep};
 use crate::{Error, ErrorKind, Result, State, parse, parse_file};
 use std::collections::BTreeMap;
@@ -104,23 +104,23 @@ fn compare<A: Adapter>(
         return Ok(());
     };
     let expected = verification.state(state);
-    for (field, actual) in &observed {
-        let Some(wanted) = expected.get(field) else {
+    match first_mismatch(
+        &verification.model,
+        &expected,
+        &observed,
+        observation_matches,
+    ) {
+        None => {}
+        Some(Mismatch::NotAField(field)) => {
             return Err(format!(
                 "observe() returned '{field}', which is not a state field of the specification"
             ));
-        };
-        let kind = verification
-            .model
-            .fields
-            .iter()
-            .find(|info| info.name == *field)
-            .map(|info| &info.kind);
-        if !kind.is_some_and(|kind| crate::model::observation_matches(kind, wanted, actual)) {
+        }
+        Some(Mismatch::Differs { field, actual }) => {
+            let wanted = expected.get(field).map(Value::source).unwrap_or_default();
             return Err(format!(
-                "{after}, {field} is {}, but the specification says {}",
-                actual.source(),
-                wanted.source()
+                "{after}, {field} is {}, but the specification says {wanted}",
+                actual.source()
             ));
         }
     }

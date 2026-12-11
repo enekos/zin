@@ -647,42 +647,11 @@ fn route(
     accept: impl Fn(u32) -> bool,
     must_move: bool,
 ) -> Vec<Edge> {
-    if !must_move && accept(from) {
-        return Vec::new();
-    }
-    let mut parents: HashMap<u32, (u32, Edge)> = HashMap::new();
-    let mut queue = VecDeque::from([from]);
-    let mut found = None;
-    'search: while let Some(state) = queue.pop_front() {
-        for edge in graph.out(state) {
-            if !inside(edge.to) || parents.contains_key(&edge.to) {
-                continue;
-            }
-            parents.insert(edge.to, (state, *edge));
-            if accept(edge.to) {
-                found = Some(edge.to);
-                break 'search;
-            }
-            if edge.to != from {
-                queue.push_back(edge.to);
-            }
-        }
-    }
-    let mut path = Vec::new();
-    let mut current = found;
-    while let Some(state) = current {
-        let Some((previous, edge)) = parents.get(&state) else {
-            break;
-        };
-        path.push(*edge);
-        current = if *previous == from {
-            None
-        } else {
-            Some(*previous)
-        };
-    }
-    path.reverse();
-    path
+    graph
+        .shortest_path(from, inside, accept, must_move)
+        .into_iter()
+        .filter_map(|index| graph.edges.get(index).copied())
+        .collect()
 }
 
 fn fair_cycle(
