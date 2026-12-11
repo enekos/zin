@@ -114,6 +114,7 @@
     "playwright-reporter.d.ts",
     "coverage.cjs",
     "hermetic.cjs",
+    "match.cjs",
     "monitor.cjs",
     "browser-tools.cjs",
     "explore.js",
