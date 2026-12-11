@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0 — 2026-12-11
 
 - Channels: `channel <name> of <type>` declares a message broker's promise
   (`holds at most <n>`, `delivers each message exactly once | at least once |
