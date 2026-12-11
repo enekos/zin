@@ -82,7 +82,7 @@ ok Autosave: 13 states, 19 transitions, 5 properties, 0 scenarios
   explores every interleaving with `edit` and `save`.
 - In the tests, the adapter *holds* the request and answers it when the plan
   says `server_ok`, so a race replays deterministically. See
-  [checking a web interface](../browser.md) for `gate`, which does this in
+  [Playwright and components](../bindings/playwright.md#the-server-as-actions-gate) for `gate`, which does this in
   Playwright.
 
 The full version is
@@ -237,6 +237,17 @@ local copy, and split the operation into steps. The checker finds the lost
 update in
 [`examples/broken/lost-update.zin`](https://github.com/enekos/zin/blob/main/examples/broken/lost-update.zin).
 
+```console
+$ zin check examples/broken/lost-update.zin
+violation: examples/broken/lost-update.zin:15:3: 'always every w in worker satisfies (at[w] is done) implies counter is 2' is violated
+counterexample:
+  start: at={alice: idle, bob: idle}, counter=0, seen={alice: 0, bob: 0}
+  1. read(alice)  ->  at={alice: holding, bob: idle}
+  2. read(bob)  ->  at={alice: holding, bob: holding}
+  3. write(alice)  ->  at={alice: done, bob: holding}, counter=1
+  4. write(bob)  ->  at={alice: done, bob: done}
+```
+
 ## Time as tick actions
 
 Zin has no clocks. Model the passing of time as an action, and a timeout as
@@ -389,4 +400,4 @@ not whether it is taken. When you need the way back to be *taken*, use
   [inductive invariants](properties.md#induction).
 - `zin observe spec.zin --fields a,b` asks whether a test that observes only
   `a` and `b` can tell every state apart. See
-  [what observe can tell apart](../conformance.md#what-observe-can-tell-apart).
+  [what observe can tell apart](../guides/audit-and-observe.md#zin-observe-can-the-tests-see-the-state).

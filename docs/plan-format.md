@@ -221,7 +221,7 @@ starts to repeat. `properties` lists only the properties that hold.
 guards, which `notes` also holds as text: each has `code`
 (`read.unguarded`), `read` (`left of lease`), `subject` (`lease`), `span` (the
 name that starts the read) and `message`. See
-[notes](language.md#notes).
+[notes](language/diagnostics.md#notes).
 
 `code` is a stable identifier for the diagnostic: `name.unknown`,
 `type.mismatch`, `component.field_conflict`, `component.type_conflict`,
@@ -244,4 +244,4 @@ apply one. The list is empty when no fix is known.
 
 ## Trace events
 
-Read by `zin trace`; see [conformance testing](conformance.md#checking-recorded-executions).
+Read by `zin trace`; see [checking recorded executions](guides/traces.md).

@@ -21,6 +21,7 @@ zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs
          [--step-budget N] [--pair-limit N] [--component NAME] [--observe FIELDS]
 zin observe <spec> [--fields a,b] [--component NAME]
 zin trace <spec> <events.jsonl|-> [--symmetry on|off]
+zin linearize <spec> <history.jsonl|-> [--search-limit N] [--symmetry on|off]
 zin audit <spec>
 zin init <framework> <spec>
 zin report <spec>
@@ -126,6 +127,19 @@ ok Library loan: 7 events in 1 run(s) conform to the specification
 ```
 
 See [checking recorded executions](../guides/traces.md) for the format.
+
+## `zin linearize`
+
+Checks a concurrent history, in which each call has a start and a return, by searching for an order of
+effect that respects real time and that the specification accepts. `-` reads the history from
+standard input.
+
+| Flag | Default | |
+| --- | --- | --- |
+| `--search-limit N` | `1000000` | how many (calls not yet placed, model state) pairs the search may visit; exit `2` when reached |
+| `--symmetry on\|off` | `on` | reduce [interchangeable values](../language/types.md) |
+
+See [checking concurrent histories](../conformance.md#checking-concurrent-histories) for the format.
 
 ## `zin audit`
 

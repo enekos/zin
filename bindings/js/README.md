@@ -19,7 +19,7 @@ verify(new URL("./account.zin", import.meta.url), () => {
 
 The plan comes from the `zin` binary (`ZIN_BIN` or `PATH`) or from a committed
 `account.plan.json`. See
-[conformance testing](https://github.com/enekos/zin/blob/main/docs/conformance.md).
+[where the plan comes from](https://github.com/enekos/zin/blob/main/docs/bindings/index.md#where-the-plan-comes-from).
 
 API: `verify`, `check`, `loadPlan`, `runTest`, `Recorder`, `Rejected`,
 `Divergence`, `PlanError`. `zin-verify/recorder` exports the `Recorder` alone,
@@ -32,7 +32,7 @@ returning them; a promise fails the test.
 
 For an implementation that reaches its new state after the action returns,
 give the adapter a `settle()` and pass `{ observeTimeout: 2000 }`; see
-[implementations that settle later](https://github.com/enekos/zin/blob/main/docs/conformance.md#implementations-that-settle-later).
+[implementations that settle later](https://github.com/enekos/zin/blob/main/docs/bindings/javascript.md#implementations-that-settle-later).
 
 ## Playwright
 
@@ -60,7 +60,7 @@ verify(new URL("./editor.zin", import.meta.url), async ({ page }) => {
 `click` and `fill` refuse an action a user could not perform (missing, hidden
 or disabled); `gate` holds requests so that the server's answer is a step of
 the plan. `@playwright/test` is an optional peer dependency. See
-[checking a web interface](https://github.com/enekos/zin/blob/main/docs/browser.md).
+[Playwright and components](https://github.com/enekos/zin/blob/main/docs/bindings/playwright.md).
 
 ## Jest
 

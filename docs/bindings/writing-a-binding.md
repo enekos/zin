@@ -181,7 +181,7 @@ language's spelling. The cases' scripted adapter (`initial`, `rules`,
 
 ## Also worth shipping
 
-- A `Recorder` that writes [trace events](../conformance.md#checking-recorded-executions)
+- A `Recorder` that writes [trace events](../guides/traces.md#the-log)
   for `zin trace`.
 - A coverage report, like `pytest --zin-coverage`: count distinct
   (model state, call) operations attempted out of those planned, where a test's

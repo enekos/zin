@@ -22,7 +22,7 @@ class AccountConformance:
 
 The plan comes from the `zin` binary (`ZIN_BIN` or `PATH`) or from a committed
 `account.plan.json`. See
-[conformance testing](https://github.com/enekos/zin/blob/main/docs/conformance.md).
+[where the plan comes from](https://github.com/enekos/zin/blob/main/docs/bindings/index.md#where-the-plan-comes-from).
 
 API: `verify`, `check`, `load_plan`, `run_test`, `Recorder`, `Rejected`,
 `Divergence`, `PlanError`.

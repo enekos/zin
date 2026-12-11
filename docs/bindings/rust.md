@@ -186,7 +186,7 @@ check_file("tests/loan.zin", &quick, Harness::default)?;
 `zin::conform` replays whole systems. To test one block of a composition,
 verify it with `zin::verify_component(&spec, "Client")` and build the plan with
 `Plan::build(&verification, &options)`; see
-[testing one component](../language.md#testing-one-component).
+[testing one component](../language/composition.md#testing-one-component).
 
 ## A complete example
 

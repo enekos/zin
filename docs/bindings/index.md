@@ -40,7 +40,7 @@ Every binding asks the same three things, in its own idiom.
 
 Without `observe`, a wrong state is still caught once it changes which calls
 are accepted, only later and with a less direct message.
-[`zin observe`](../conformance.md#what-observe-can-tell-apart) tells you how
+[`zin observe`](../guides/audit-and-observe.md#zin-observe-can-the-tests-see-the-state) tells you how
 much later, and whether ever.
 
 Each plan test builds a **fresh implementation** through your factory or
@@ -102,6 +102,10 @@ Types compare strictly: `false` is not `0`, nothing is not `0`, and in Python
 member and case member, and nothing else. To observe less, leave the whole
 field out.
 
+Any other mapping is the adapter's job. If the implementation stores cents and
+the specification counts whole units, or uses its own enum type, convert in
+`observe`.
+
 ## Where the plan comes from
 
 The Python, JavaScript, Go and JUnit bindings look, in order, for:
@@ -134,13 +138,18 @@ You can also pass a `.plan.json` path *as the specification*: the binding then
 replays that plan, after checking it is fresh for the `.zin` beside it.
 Planning options with a plan path are an error.
 
+Every runner follows the same
+[contract](../plan-format.md#what-a-binding-must-do) and runs the same cases.
+
 The Rust binding is different: it is the checker itself, so it derives the
 plan in-process and needs neither a binary nor a plan file.
 
 **Derive at test time** when every developer machine and CI runner has `zin`:
 the specification is re-proved on each run, and a broken specification fails
 the tests with the checker's counterexample. **Commit the plan** when test
-machines should need nothing but the binding:
+machines should need nothing but the binding. The plan records a fingerprint
+of the specification, so a changed specification fails loading with the
+command to run, never a stale pass:
 
 ```console
 $ zin plan loan.zin --out loan.plan.json

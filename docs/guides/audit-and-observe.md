@@ -174,7 +174,10 @@ plan: 56 tests, 595 accepted steps, 116 rejected steps (cover: transitions; obse
 ```
 
 The identify tests assume the adapter returns exactly the named fields. Commit the plan (`--out`) so
-every runner uses it. `--observe ''` plans for an adapter without `observe`.
+every runner uses it; a runner does not yet check that the adapter observes those fields.
+`--observe ''` plans for an adapter without `observe`. The extra tests count against
+`--step-budget`; a model with too many look-alike states exits with a limit error that says to
+observe more fields.
 
 The guarantee is the one from state identification in finite-state testing: a single transition that
 lands in another *specified* state is caught. An implementation with extra states the specification
@@ -211,6 +214,7 @@ shrink the model's ranges for testing, use `states`, or run `transitions` nightl
   `amount = 6` when the model stops at 5 is not exercised there.
 - Each test drives the implementation **sequentially**. Interleavings are explored in the model;
   conformance checks that each atomic step matches. Record real concurrent runs and use
-  [`zin trace`](traces.md).
+  [`zin trace`](traces.md), or [`zin linearize`](../conformance.md#checking-concurrent-histories)
+  when calls overlap.
 - Liveness is proven about the model. A test cannot show that an implementation eventually does
   something.

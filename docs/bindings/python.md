@@ -275,7 +275,7 @@ for test in plan["tests"]:
 
 ## Recording real executions
 
-`zin.Recorder` writes the JSON-lines log that [`zin trace`](../conformance.md#checking-recorded-executions)
+`zin.Recorder` writes the JSON-lines log that [`zin trace`](../guides/traces.md)
 checks, from production code, a staging run or an integration test:
 
 ```python
