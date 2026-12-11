@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Channels: `channel <name> of <type>` declares a message broker's promise
+  (`holds at most <n>`, `delivers each message exactly once | at least once |
+  at most once`, `in order | in any order`). `send <message> to <channel>`
+  publishes; `receive <message> from <channel>` is the handler. The checker
+  explores every delivery the promise allows through generated actions
+  (`deliver_<channel>`, `redeliver_<channel>`, `lose_<channel>`), so
+  duplicate, reordered and lost messages are found like any other bug.
+  Examples: `examples/ledger.zin`, `examples/status-events.zin`.
+- `l.remove(x)` removes the first item of a list equal to `x`.
 - Java support is removed: the JUnit 5 binding (`bindings/junit`), its
   Maven pilot, `zin init junit` and `Framework::Junit` are gone. Python,
   JavaScript/TypeScript, Go and Rust remain.

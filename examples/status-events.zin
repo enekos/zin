@@ -1,0 +1,67 @@
+system "Status events"
+
+# An account publishes closed and reopened on two topics; a card service
+# blocks or unblocks the card on each. Neither topic is ordered relative to
+# the other, so a reopen can be handled before the close it follows.
+#
+# The known violation records that bug. The fix: on a close, block the card
+# only if the account is still closed when the message is handled:
+#   card becomes if account is closed then blocked else card
+
+type event is one of happened
+
+state
+  account: one of open, closed initially open
+  card: one of active, blocked initially active
+
+channel closes of event
+  holds at most 2
+  delivers each message at least once
+  in any order
+
+channel reopens of event
+  holds at most 2
+  delivers each message at least once
+  in any order
+
+define settled as closes is [] and reopens is []
+
+known violation: always settled implies (account is open implies card is active)
+
+always
+  settled implies (account is closed implies card is blocked)
+
+action close
+  only when account is open
+  account becomes closed
+  send happened to closes
+
+action reopen
+  only when account is closed
+  account becomes open
+  send happened to reopens
+
+receive e from closes
+  card becomes blocked
+
+receive e from reopens
+  card becomes if account is open then active else card
+
+scenario "Handled in the order sent"
+  expect refusal of reopen
+  close
+  expect refusal of close
+  expect account is closed and card is active
+  redeliver_closes(happened)
+  expect card is blocked
+  reopen
+  deliver_closes(happened)
+  deliver_reopens(happened)
+  expect settled and account is open and card is active
+
+scenario "A duplicate reopen unblocks the card"
+  close
+  deliver_closes(happened)
+  reopen
+  redeliver_reopens(happened)
+  expect card is active and reopens is [happened]

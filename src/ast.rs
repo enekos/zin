@@ -498,7 +498,8 @@ pub enum Method {
     Rest,
     /// `s.add(x)`: the set `s` and also the value `x`.
     Add,
-    /// `s.remove(x)`: the set `s` except the value `x`.
+    /// `s.remove(x)`: the set `s` except the value `x`; on a list, the list
+    /// without the first item equal to `x`.
     Remove,
     /// `s.union(t)`: every member of either set.
     Union,
@@ -553,8 +554,8 @@ impl Method {
     /// Whether a set (`on_sets`) or else a list has the method.
     pub(crate) fn applies_to(self, on_sets: bool) -> bool {
         match self {
-            Self::Size => true,
-            Self::Add | Self::Remove | Self::Union | Self::Difference => on_sets,
+            Self::Size | Self::Remove => true,
+            Self::Add | Self::Union | Self::Difference => on_sets,
             Self::First | Self::Last | Self::Rest | Self::Append | Self::RemoveAll => !on_sets,
         }
     }

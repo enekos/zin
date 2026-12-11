@@ -1,0 +1,57 @@
+system "Ledger"
+
+# Payments reach the ledger through a broker that delivers each message at
+# least once: an acknowledgement can be lost, and the message comes again.
+# The payment service also publishes again when it is unsure the first
+# publish went through, once per payment. The handler remembers what it credited, so a
+# duplicate changes nothing.
+
+type payment is one of p1, p2
+
+state
+  paid: set of payment initially set {}
+  credited: 0..2 initially 0
+  seen: set of payment initially set {}
+  retried: set of payment initially set {}
+
+channel payments of payment
+  holds at most 2
+  delivers each message at least once
+  in any order
+
+define settled as payments is []
+
+always
+  credited <= paid.size()
+  settled implies credited is paid.size()
+
+whenever payments is not []
+  must reach payments is []
+
+action pay(p: payment)
+  only when p not in paid
+  paid becomes paid.add(p)
+  send p to payments
+
+action publish_again(p: payment)
+  only when p in paid and p not in retried
+  retried becomes retried.add(p)
+  send p to payments
+
+receive p from payments
+  credited becomes if p in seen then credited else credited + 1
+  seen becomes seen.add(p)
+
+scenario "A duplicate is credited once"
+  pay(p1)
+  redeliver_payments(p1)
+  expect credited is 1 and payments is [p1]
+  deliver_payments(p1)
+  expect settled and credited is 1
+
+scenario "A payment published twice is credited once"
+  pay(p1)
+  deliver_payments(p1)
+  publish_again(p1)
+  deliver_payments(p1)
+  expect settled and credited is 1

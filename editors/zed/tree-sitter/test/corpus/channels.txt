@@ -1,0 +1,54 @@
+================================================================================
+Channels, handlers and sends
+================================================================================
+
+channel payments of payment
+  holds at most 2
+  delivers each message at least once
+  in any order
+channel events of one of closed, reopened
+  delivers each message exactly once
+  in order
+receive p from payments
+  send p to events
+action send(m: payment)
+  send(m)
+
+---
+
+(source_file
+  (channel_declaration
+    (identifier)
+    (named_type
+      (identifier)))
+  (channel_option
+    (number))
+  (channel_option)
+  (channel_option)
+  (channel_declaration
+    (identifier)
+    (enum_type
+      (enum_value
+        (identifier))
+      (enum_value
+        (identifier))))
+  (channel_option)
+  (channel_option)
+  (receive_declaration
+    (identifier)
+    (identifier))
+  (send
+    (identifier)
+    (identifier))
+  (action_declaration
+    (identifier)
+    (parameter_list
+      (parameter
+        (identifier)
+        (named_type
+          (identifier)))))
+  (expression_statement
+    (call_expression
+      (identifier)
+      (argument_list
+        (identifier)))))

@@ -42,6 +42,16 @@
 (action_declaration
   name: (identifier) @function)
 
+(channel_declaration
+  name: (identifier) @type)
+
+(receive_declaration
+  message: (identifier) @variable.parameter
+  channel: (identifier) @type)
+
+(send
+  channel: (identifier) @type)
+
 (define_declaration
   name: (identifier) @constant)
 
@@ -225,6 +235,17 @@
   "component"
   "on"
   "action"
+  "channel"
+  "holds"
+  "delivers"
+  "each"
+  "message"
+  "exactly"
+  "least"
+  "once"
+  "order"
+  "receive"
+  "send"
   "becomes"
   "goes"
   "to"

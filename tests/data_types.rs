@@ -499,7 +499,7 @@ fn list_faults_and_type_errors() {
     let property = error(&CHANNEL.replace("log.size() is sent", "log.add(ping).size() is sent"));
     assert_eq!(
         property.message,
-        "a list has no add; its methods are size(), first(), last(), rest(), append(x), remove_all(x)"
+        "a list has no add; its methods are size(), first(), last(), rest(), remove(x), append(x), remove_all(x)"
     );
     let unknown =
         parse(&CHANNEL.replace("log.size() is sent", "log.length() is sent")).unwrap_err();

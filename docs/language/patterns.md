@@ -1,7 +1,7 @@
 ---
 title: Modeling patterns
 parent: Language
-nav_order: 7
+nav_order: 8
 ---
 
 # Modeling patterns
@@ -200,8 +200,12 @@ action deliver
 
 Guard every `queue.first()` / `queue.rest()` with `queue is not []`, and every append
 with a length check; the checker reports a full list or an empty read as a
-model fault otherwise. For an unordered mailbox, use a set; for a
-least-recently-used order, `order.remove_all(k).append(k)` moves `k` to the end.
+model fault otherwise. For a least-recently-used order,
+`order.remove_all(k).append(k)` moves `k` to the end.
+
+When the queue is a message broker, declare a [channel](channels.md)
+instead: it writes these actions for you, plus the redeliveries, reorderings
+and losses the broker allows.
 See [`examples/channel.zin`](https://github.com/enekos/zin/blob/main/examples/channel.zin)
 and [`examples/recency.zin`](https://github.com/enekos/zin/blob/main/examples/recency.zin).
 

@@ -6,6 +6,7 @@ use crate::ast::{
 use crate::{Error, Result};
 use std::collections::BTreeMap;
 
+pub(crate) mod channel;
 mod network;
 
 const I64_MIN_MAGNITUDE: u64 = 9_223_372_036_854_775_808;
@@ -97,6 +98,7 @@ enum Section {
     Response(usize),
     Action(usize),
     Scenario(usize),
+    Channel(usize),
 }
 
 #[derive(Default)]
@@ -161,6 +163,7 @@ fn body(
     }
     let mut last_field_indent = None;
     let mut completed_response = false;
+    let mut channels = channel::Channels::default();
     for line in lines {
         if line.indent == 0 {
             if matches!(section, Section::Response(_)) && !completed_response {
@@ -174,6 +177,20 @@ fn body(
             if let Some(action) = handlers.remove(&line.number) {
                 section = Section::Action(spec.actions.len());
                 spec.actions.push(action);
+            } else if let Some(rest) = seen
+                .system
+                .then(|| after_keyword(&line.content, "channel"))
+                .flatten()
+            {
+                section = Section::Channel(channels.declare(&line, rest)?);
+            } else if let Some(rest) = seen
+                .system
+                .then(|| after_keyword(&line.content, "receive"))
+                .flatten()
+            {
+                let index = spec.actions.len();
+                spec.actions.push(channels.receive(&line, rest, index)?);
+                section = Section::Action(index);
             } else {
                 section = parse_top_level(&mut spec, &line, &mut seen)?;
             }
@@ -197,6 +214,15 @@ fn body(
             }
             last_field_indent = Some(line.indent);
         }
+        if let Section::Channel(index) = section {
+            channels.option(index, &line)?;
+            continue;
+        }
+        if let Section::Action(index) = section
+            && channels.send(index, &line)?.is_some()
+        {
+            continue;
+        }
         if matches!(section, Section::Response(_)) {
             if completed_response {
                 return Err(Error::at(
@@ -212,6 +238,7 @@ fn body(
     if matches!(section, Section::Response(_)) && !completed_response {
         return Err(Error::new("whenever needs an indented must reach"));
     }
+    channels.apply(&mut spec)?;
     for declaration in &mut spec.types {
         match &declaration.kind {
             TypeExpr::Record(fields) if fields.is_empty() => {
@@ -343,7 +370,7 @@ fn parse_block_line(spec: &mut Spec, section: &Section, line: &Line) -> Result<(
             };
             scenario.steps.push(step);
         }
-        Section::None => {
+        Section::None | Section::Channel(_) => {
             return Err(Error::at(
                 line.number,
                 "this indented line does not belong to a block",

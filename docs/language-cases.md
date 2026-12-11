@@ -145,6 +145,26 @@ scenario "First in, first out"
   expect queue is [pong] # fails: expect queue is [ping]
 ```
 
+## Channels
+
+```zin
+system "Ledger"
+type payment is one of p1, p2
+state
+  credited: 0..2 initially 0
+  seen: set of payment initially set {}
+channel payments of payment
+  holds at most 2
+  delivers each message at least once
+action pay(p: payment)
+  only when p not in seen and payments is []
+  send p to payments
+receive p from payments
+  credited becomes if p in seen then credited else credited + 1 # fails: credited becomes credited + 1
+  seen becomes seen.add(p)
+always credited is seen.size()
+```
+
 ## Enumeration values with members
 
 ```zin

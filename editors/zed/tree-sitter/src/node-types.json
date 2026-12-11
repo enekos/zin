@@ -616,6 +616,80 @@
     }
   },
   {
+    "type": "channel_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "boolean_type",
+            "named": true
+          },
+          {
+            "type": "enum_type",
+            "named": true
+          },
+          {
+            "type": "list_type",
+            "named": true
+          },
+          {
+            "type": "map_type",
+            "named": true
+          },
+          {
+            "type": "named_type",
+            "named": true
+          },
+          {
+            "type": "optional_type",
+            "named": true
+          },
+          {
+            "type": "range_type",
+            "named": true
+          },
+          {
+            "type": "record_type",
+            "named": true
+          },
+          {
+            "type": "set_type",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "channel_option",
+    "named": true,
+    "fields": {
+      "capacity": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "number",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "component_declaration",
     "named": true,
     "fields": {
@@ -3486,6 +3560,32 @@
     }
   },
   {
+    "type": "receive_declaration",
+    "named": true,
+    "fields": {
+      "channel": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "message": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "record_heading",
     "named": true,
     "fields": {}
@@ -3654,6 +3754,108 @@
         "types": [
           {
             "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "send",
+    "named": true,
+    "fields": {
+      "channel": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "identifier",
+            "named": true
+          }
+        ]
+      },
+      "message": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list_literal",
+            "named": true
+          },
+          {
+            "type": "map_literal",
+            "named": true
+          },
+          {
+            "type": "matches_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "membership_expression",
+            "named": true
+          },
+          {
+            "type": "nothing",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "or_else_expression",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "quantified_expression",
+            "named": true
+          },
+          {
+            "type": "record_literal",
+            "named": true
+          },
+          {
+            "type": "set_literal",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "subscript_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
             "named": true
           }
         ]
@@ -3867,6 +4069,14 @@
           "named": true
         },
         {
+          "type": "channel_declaration",
+          "named": true
+        },
+        {
+          "type": "channel_option",
+          "named": true
+        },
+        {
           "type": "component_declaration",
           "named": true
         },
@@ -3923,11 +4133,19 @@
           "named": true
         },
         {
+          "type": "receive_declaration",
+          "named": true
+        },
+        {
           "type": "restricted_property",
           "named": true
         },
         {
           "type": "scenario_declaration",
+          "named": true
+        },
+        {
+          "type": "send",
           "named": true
         },
         {
@@ -5014,6 +5232,10 @@
     "named": false
   },
   {
+    "type": "channel",
+    "named": false
+  },
+  {
     "type": "comment",
     "named": true,
     "extra": true
@@ -5024,6 +5246,10 @@
   },
   {
     "type": "define",
+    "named": false
+  },
+  {
+    "type": "delivers",
     "named": false
   },
   {
@@ -5051,6 +5277,10 @@
     "named": false
   },
   {
+    "type": "exactly",
+    "named": false
+  },
+  {
     "type": "expect",
     "named": false
   },
@@ -5068,6 +5298,10 @@
   },
   {
     "type": "goes",
+    "named": false
+  },
+  {
+    "type": "holds",
     "named": false
   },
   {
@@ -5115,6 +5349,10 @@
     "named": false
   },
   {
+    "type": "least",
+    "named": false
+  },
+  {
     "type": "list",
     "named": false
   },
@@ -5128,6 +5366,10 @@
   },
   {
     "type": "may",
+    "named": false
+  },
+  {
+    "type": "message",
     "named": false
   },
   {
@@ -5167,6 +5409,10 @@
     "named": false
   },
   {
+    "type": "once",
+    "named": false
+  },
+  {
     "type": "one",
     "named": false
   },
@@ -5183,7 +5429,15 @@
     "named": false
   },
   {
+    "type": "order",
+    "named": false
+  },
+  {
     "type": "reach",
+    "named": false
+  },
+  {
+    "type": "receive",
     "named": false
   },
   {
@@ -5204,6 +5458,10 @@
   },
   {
     "type": "scenario",
+    "named": false
+  },
+  {
+    "type": "send",
     "named": false
   },
   {
