@@ -136,7 +136,12 @@ pub(super) fn pair_tours(
                 walk.call(pairs, budget, call)?;
             } else {
                 let from = walk.state;
-                let route = graph.shortest_path(from, |next| next != from, |next| pairs.waiting(next), true);
+                let route = graph.shortest_path(
+                    from,
+                    |next| next != from,
+                    |next| pairs.waiting(next),
+                    true,
+                );
                 let Some(last) = route.last() else { break };
                 let destination = graph.edges[*last].to;
                 if pairs.total < initial_pending

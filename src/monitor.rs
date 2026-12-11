@@ -8,9 +8,12 @@
 
 use crate::ast::{ActionCall, CallArguments, Value};
 use crate::json::Json;
-use crate::model::{FieldType, Model, index32, resolve_call};
+use crate::model::{
+    FieldType, Mismatch, Model, first_mismatch, index32, observation_matches, resolve_call,
+};
 use crate::plan::value_json;
 use crate::{Error, ErrorKind, Result, State, display_state};
+use std::collections::BTreeMap;
 
 /// A call the specification allows in the monitor's current state.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -140,19 +143,23 @@ impl Monitor {
     /// violation naming the first field that differs.
     pub fn confirm(&self, observed: &[(String, Json)]) -> Result<()> {
         let expected = self.state();
-        for (field, actual) in observed {
-            let wanted = expected
-                .get(field)
-                .map(value_json)
-                .ok_or_else(|| Error::usage(format!("'{field}' is not a state field")))?;
-            let kind = self
-                .model
-                .fields
-                .iter()
-                .find(|info| info.name == *field)
-                .map(|info| &info.kind);
-            if !kind.is_some_and(|kind| matches(kind, &wanted, actual)) {
-                return Err(Error::of(
+        let mismatch = first_mismatch(
+            &self.model,
+            &expected,
+            observed.iter().map(|(field, actual)| (field, actual)),
+            |kind, wanted, actual| {
+                observed_value(kind, actual)
+                    .is_some_and(|actual| observation_matches(kind, wanted, &actual))
+            },
+        );
+        match mismatch {
+            None => Ok(()),
+            Some(Mismatch::NotAField(field)) => {
+                Err(Error::usage(format!("'{field}' is not a state field")))
+            }
+            Some(Mismatch::Differs { field, actual }) => {
+                let wanted = expected.get(field).map_or(Json::Null, value_json);
+                Err(Error::of(
                     ErrorKind::Violation,
                     None,
                     format!(
@@ -160,10 +167,9 @@ impl Monitor {
                         actual.to_compact(),
                         wanted.to_compact()
                     ),
-                ));
+                ))
             }
         }
-        Ok(())
     }
 
     /// The call as `zin` prints it, such as `propose(high, true)`.
@@ -240,65 +246,71 @@ pub fn arguments_from_json(args: Option<&Json>) -> std::result::Result<CallArgum
     }
 }
 
-/// Whether an observed value agrees with the specification's value of type
-/// `kind`. An observed map or record lists every key, and a set matches in
-/// any order with each member once.
-fn matches(kind: &FieldType, expected: &Json, observed: &Json) -> bool {
-    match (kind, expected, observed) {
-        (FieldType::Map { value, .. }, Json::Object(wanted), Json::Object(entries)) => {
-            complete(wanted, entries, |_, wanted, item| {
-                matches(value, wanted, item)
-            })
-        }
-        (FieldType::Record(members), Json::Object(wanted), Json::Object(entries)) => {
-            complete(wanted, entries, |key, wanted, item| {
-                members
-                    .iter()
-                    .find(|(member, _)| member == key)
-                    .is_some_and(|(_, kind)| matches(kind, wanted, item))
-            })
-        }
-        (FieldType::Optional(value), wanted, observed) if *wanted != Json::Null => {
-            matches(value, wanted, observed)
-        }
-        (FieldType::Variant { cases, .. }, Json::Object(wanted), Json::Object(observed)) => {
-            match (wanted.first(), observed.as_slice()) {
-                (Some((tag, wanted)), [(other, members)]) if tag == other => cases
-                    .iter()
-                    .find(|(name, _)| name == tag)
-                    .is_some_and(|(_, kinds)| {
-                        matches(&FieldType::Record(kinds.clone()), wanted, members)
-                    }),
-                _ => false,
+/// An observed JSON value as a value of type `kind`, or `None` when it
+/// cannot be one: a wrong shape, an unknown member, a key given twice, or a
+/// number with a fraction. The specification's matcher then compares it.
+fn observed_value(kind: &FieldType, observed: &Json) -> Option<Value> {
+    let members = |kinds: &[(String, FieldType)], entries: &[(String, Json)]| {
+        let mut members = BTreeMap::new();
+        for (key, item) in entries {
+            let (_, kind) = kinds.iter().find(|(member, _)| member == key)?;
+            if members
+                .insert(key.clone(), observed_value(kind, item)?)
+                .is_some()
+            {
+                return None;
             }
         }
-        (FieldType::Set { .. }, Json::Array(wanted), Json::Array(items)) => {
-            crate::model::same_members(wanted, items)
+        Some(members)
+    };
+    match (kind, observed) {
+        (FieldType::Optional(_), Json::Null) => Some(Value::Nothing),
+        (FieldType::Optional(value), observed) => observed_value(value, observed),
+        (FieldType::Map { value, .. }, Json::Object(entries)) => {
+            let mut map = BTreeMap::new();
+            for (key, item) in entries {
+                if map
+                    .insert(key.clone(), observed_value(value, item)?)
+                    .is_some()
+                {
+                    return None;
+                }
+            }
+            Some(Value::Map(map))
         }
-        (FieldType::List { element, .. }, Json::Array(wanted), Json::Array(items)) => {
-            items.len() == wanted.len()
-                && wanted
-                    .iter()
-                    .zip(items)
-                    .all(|(wanted, item)| matches(element, wanted, item))
+        (FieldType::Record(kinds), Json::Object(entries)) => {
+            members(kinds, entries).map(Value::Map)
         }
-        _ => expected == observed,
+        (FieldType::Variant { cases, .. }, Json::Object(entries)) => match entries.as_slice() {
+            [(tag, Json::Object(entries))] => {
+                let (_, kinds) = cases.iter().find(|(name, _)| name == tag)?;
+                Some(Value::Tagged {
+                    tag: tag.clone(),
+                    members: members(kinds, entries)?,
+                })
+            }
+            _ => None,
+        },
+        (FieldType::List { element, .. }, Json::Array(items)) => items
+            .iter()
+            .map(|item| observed_value(element, item))
+            .collect::<Option<_>>()
+            .map(Value::List),
+        (FieldType::Set { .. }, Json::Array(items)) => items
+            .iter()
+            .map(scalar)
+            .collect::<Option<_>>()
+            .map(Value::List),
+        (_, observed) => scalar(observed),
     }
 }
 
-/// Whether `entries` holds each key of `wanted` exactly once and nothing
-/// else, with every value matching.
-fn complete(
-    wanted: &[(String, Json)],
-    entries: &[(String, Json)],
-    item_matches: impl Fn(&str, &Json, &Json) -> bool,
-) -> bool {
-    entries.len() == wanted.len()
-        && wanted.iter().all(|(key, wanted)| {
-            let mut found = entries.iter().filter(|(other, _)| other == key);
-            matches!(
-                (found.next(), found.next()),
-                (Some((_, item)), None) if item_matches(key, wanted, item)
-            )
-        })
+fn scalar(observed: &Json) -> Option<Value> {
+    match observed {
+        Json::Int(raw) => Some(Value::Integer(*raw)),
+        Json::Bool(flag) => Some(Value::Boolean(*flag)),
+        Json::Str(name) => Some(Value::Symbol(name.clone())),
+        Json::Null => Some(Value::Nothing),
+        _ => None,
+    }
 }

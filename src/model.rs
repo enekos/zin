@@ -707,6 +707,36 @@ pub(crate) fn observation_matches(kind: &FieldType, expected: &Value, actual: &V
     }
 }
 
+/// The first observed field that is not a state field, or whose value
+/// `matches` says differs from the specification's.
+pub(crate) enum Mismatch<'a, T> {
+    NotAField(&'a str),
+    Differs { field: &'a str, actual: &'a T },
+}
+
+/// Compares reported fields with the specification's `expected` state, in
+/// the order they were reported. Shared by conformance replay and the
+/// monitor; each words its own error.
+pub(crate) fn first_mismatch<'a, T: 'a>(
+    model: &Model,
+    expected: &crate::State,
+    observed: impl IntoIterator<Item = (&'a String, &'a T)>,
+    matches: impl Fn(&FieldType, &Value, &T) -> bool,
+) -> Option<Mismatch<'a, T>> {
+    observed.into_iter().find_map(|(field, actual)| {
+        let Some(wanted) = expected.get(field) else {
+            return Some(Mismatch::NotAField(field));
+        };
+        let kind = model
+            .fields
+            .iter()
+            .find(|info| info.name == *field)
+            .map(|info| &info.kind);
+        (!kind.is_some_and(|kind| matches(kind, wanted, actual)))
+            .then_some(Mismatch::Differs { field, actual })
+    })
+}
+
 /// Whether `observed` holds the members of `wanted` in some order, each once.
 pub(crate) fn same_members<T: PartialEq>(wanted: &[T], observed: &[T]) -> bool {
     let mut used = vec![false; wanted.len()];

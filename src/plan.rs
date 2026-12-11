@@ -448,8 +448,12 @@ fn tours(
             } else if options.restore {
                 break;
             } else if pending.total > 0 {
-                let route =
-                    graph.shortest_path(state, |next| next != state, |next| pending.waiting(next), true);
+                let route = graph.shortest_path(
+                    state,
+                    |next| next != state,
+                    |next| pending.waiting(next),
+                    true,
+                );
                 let Some(last) = route.last() else { break };
                 let destination = graph.edges[*last].to;
                 // Restart only when a fresh setup is cheaper than continuing.
