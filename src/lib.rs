@@ -10,6 +10,7 @@ mod explain;
 mod explore;
 mod induction;
 mod json;
+mod jsonl;
 mod linearize;
 mod mermaid;
 mod model;

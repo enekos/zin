@@ -15,6 +15,7 @@
 
 use crate::ast::ActionCall;
 use crate::json::Json;
+use crate::jsonl::each_object;
 use crate::model::{Model, resolve_call};
 use crate::monitor::{Monitor, arguments_from_json};
 use crate::{Error, ErrorKind, Result, display_state};
@@ -76,7 +77,7 @@ struct History {
 }
 
 fn malformed(line: usize, message: impl AsRef<str>) -> Error {
-    Error::usage(format!("history line {line}: {}", message.as_ref()))
+    crate::jsonl::malformed("history", line, message)
 }
 
 fn identifier(json: &Json) -> Option<String> {
@@ -89,38 +90,13 @@ fn identifier(json: &Json) -> Option<String> {
 
 /// Reads a history and splits it by key, in order of first appearance.
 fn read_histories(model: &Model, reader: impl BufRead, limit: u64) -> Result<Vec<History>> {
-    let mut reader = reader.take(limit.saturating_add(1));
-    let mut consumed = 0u64;
-    let mut line = 0;
-    let mut text = String::new();
     let mut operations: Vec<Operation> = Vec::new();
     let mut keys: Vec<String> = Vec::new();
     let mut open: HashMap<String, usize> = HashMap::new();
     let mut seen_ids: HashSet<String> = HashSet::new();
     let mut finals: Vec<(String, Vec<(String, Json)>)> = Vec::new();
     let mut position = 0;
-    loop {
-        line += 1;
-        text.clear();
-        let bytes = reader
-            .read_line(&mut text)
-            .map_err(|e| malformed(line, e.to_string()))?;
-        if bytes == 0 {
-            break;
-        }
-        consumed += bytes as u64;
-        if consumed > limit {
-            return Err(Error::usage(format!(
-                "history is larger than {limit} bytes"
-            )));
-        }
-        if text.trim().is_empty() {
-            continue;
-        }
-        let event = Json::parse(&text).map_err(|message| malformed(line, message))?;
-        if !matches!(event, Json::Object(_)) {
-            return Err(malformed(line, "each line must be a JSON object"));
-        }
+    each_object(reader, limit, "history", |line, event| {
         let key = match event.get("key") {
             None => String::new(),
             Some(raw) => identifier(raw)
@@ -195,7 +171,8 @@ fn read_histories(model: &Model, reader: impl BufRead, limit: u64) -> Result<Vec
             ));
         }
         position += 1;
-    }
+        Ok(())
+    })?;
     let mut histories: Vec<History> = Vec::new();
     for (operation, key) in operations.into_iter().zip(keys) {
         match histories.iter_mut().find(|history| history.key == key) {
