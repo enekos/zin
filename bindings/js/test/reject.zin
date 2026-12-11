@@ -1,0 +1,15 @@
+system "Reject an application"
+
+type recruiter is one of anna, ben
+
+state
+  rejected: boolean initially false
+  emails: 0..2 initially 0
+
+action reject(r: recruiter)
+  only when not rejected
+  rejected becomes true
+  emails becomes emails + 1
+
+always emails <= 1
+can reach emails is 1

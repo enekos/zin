@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `zin-verify/explore` runs real async calls concurrently, pauses each at its
+  wrapped port calls, chooses the order (`random`, or `pct` with a depth),
+  and checks every run's history with `zin linearize`. A failure names the
+  seed and a replayable schedule. A call that stays busy past `stepTimeout`
+  counts as blocked (a row lock held by a paused call), so `SELECT … FOR
+  UPDATE` code is explored without deadlocking the scheduler.
 - `zin linearize spec.zin history.jsonl` checks a concurrent history: each
   call is logged when it starts (`{"call":id,"action":...}`) and when it
   returns (`{"return":id,"outcome":...}`), and the check searches for one

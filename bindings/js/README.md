@@ -117,6 +117,45 @@ then run `npm ci && npm test`. CI runs both Jest module formats and `node:test`,
 including a deliberately broken implementation whose failing Jest exit status
 and per-case diagnostics are checked.
 
+## Exploring real interleavings
+
+A plan drives the implementation one call at a time. Races between requests
+happen between the awaited calls each one makes. `zin-verify/explore` runs
+several real calls at once, pauses each at its port calls (anything you wrap:
+a repository, a mailer, a publisher) and decides which one goes next. Each
+run's history of starts and returns is checked with `zin linearize`: some
+order of the calls must explain the outcomes and the final state.
+
+```js
+import { explore } from "zin-verify/explore";
+
+await explore({
+  spec: new URL("./reject.zin", import.meta.url), // reject is one atomic step
+  setup: async (gate) => {
+    await db.query("truncate applications; insert into applications values ('a', false)");
+    return { service: new RejectService(gate.wrap("repo", repository(db)), gate.wrap("mail", mailer)) };
+  },
+  calls: ["anna", "ben"].map((who) => ({
+    action: "reject",
+    args: [who],
+    run: (world) => world.service.reject("a", who), // throws Refused when refused
+  })),
+  observe: async () => ({ emails: await mailer.count() }),
+  strategy: "pct",
+  runs: 100,
+});
+```
+
+A failing run reports its seed, the schedule (`1@start → 0@repo.get → …`), the
+longest order the specification accepts and a `schedule` array that replays
+it. `strategy: "pct"` is probabilistic concurrency testing: random task
+priorities with `depth - 1` change points, which reaches a bug that needs
+`depth` ordering constraints with a known probability; most lost updates
+need one or two. A released call that does not pause or finish within
+`stepTimeout` ms (default 1000) is treated as blocked, for example on a row
+lock that a paused call holds, and the other calls carry on. Use one
+database connection per call.
+
 ## Planning options and committed plans
 
 `verify`, `check` and `loadPlan` take `cover`, `maxSteps`, `stepBudget`,
