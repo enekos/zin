@@ -28,7 +28,7 @@ one JSON document, [`plan/1`](../plan-format.md#plan1), written by `zin plan`.
 - **The contract.** [What a binding must do](../plan-format.md#what-a-binding-must-do)
   fixes loading, replay and reporting, down to the text of the report.
 - **The cases.** [`bindings/fixtures/contract`](https://github.com/enekos/zin/tree/main/bindings/fixtures/contract)
-  holds executable cases that every runner (Python, JavaScript, Go, JUnit) runs
+  holds executable cases that every runner (Python, JavaScript, Go) runs
   in its own suite. A new runner passes them before it ships.
 - **A reference.** [`bindings/python/zin/__init__.py`](https://github.com/enekos/zin/blob/main/bindings/python/zin/__init__.py)
   is the shortest complete runner.
@@ -181,7 +181,7 @@ language's spelling. The cases' scripted adapter (`initial`, `rules`,
 
 ## Also worth shipping
 
-- A `Recorder` that writes [trace events](../conformance.md#checking-recorded-executions)
+- A `Recorder` that writes [trace events](../guides/traces.md#the-log)
   for `zin trace`.
 - A coverage report, like `pytest --zin-coverage`: count distinct
   (model state, call) operations attempted out of those planned, where a test's

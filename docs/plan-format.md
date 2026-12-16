@@ -71,7 +71,7 @@ Compound values use JSON's own structure, and a runner compares all of them:
 ### What a binding must do
 
 [`plan.schema.json`](plan.schema.json) is the one definition of the file. The
-Python, JavaScript, Go and JUnit runners all follow the contract below, and each runs
+Python, JavaScript and Go runners all follow the contract below, and each runs
 the same executable cases in
 [`bindings/fixtures/contract`](https://github.com/enekos/zin/blob/main/bindings/fixtures/contract/README.md). A new
 runner passes those cases before it ships.
@@ -112,7 +112,7 @@ runner passes those cases before it ships.
 **Replaying.** For each test build a fresh implementation, then for each step
 perform the call, classify the result as accepted or rejected, compare with
 `to`, and compare any observed fields with the current model state (after a
-rejection: the unchanged state). The observation may leave out whole fields,
+rejection: the unchanged state). A plan with an `observe` projection requires every named field at the initial observation and after each step. The observation may leave out other whole fields,
 but a field it reports is complete: an observed map lists every key, a record
 every member, a variant its case and all of that case's members, at every
 depth. Types compare strictly (`false` is not `0`, nothing is not `0`). An
@@ -196,7 +196,7 @@ that index on repeat forever. `up_to_symmetry` is `true` when `states` and
 `relabelings` is the size of the relabeling tables it built (0 without
 reduction). Readers of `check/1` ignore fields they do not know.
 
-With `--inductive`, a successful result also has an `inductive` object:
+With `--inductive` or `--require-inductive`, a completed induction check adds an `inductive` object. With the required flag, zero ordinary safety properties or a counterexample makes that file’s result `ok: false`, with a `violation` error and the induction details. A limit returns a `limit` error.
 
 ```json
 "inductive": {"holds": false, "properties": 1, "well_typed_states": 16, "satisfying_states": 13,
@@ -221,7 +221,7 @@ starts to repeat. `properties` lists only the properties that hold.
 guards, which `notes` also holds as text: each has `code`
 (`read.unguarded`), `read` (`left of lease`), `subject` (`lease`), `span` (the
 name that starts the read) and `message`. See
-[notes](language.md#notes).
+[notes](language/diagnostics.md#notes).
 
 `code` is a stable identifier for the diagnostic: `name.unknown`,
 `type.mismatch`, `component.field_conflict`, `component.type_conflict`,
@@ -244,4 +244,4 @@ apply one. The list is empty when no fix is known.
 
 ## Trace events
 
-Read by `zin trace`; see [conformance testing](conformance.md#checking-recorded-executions).
+Read by `zin trace`; see [checking recorded executions](guides/traces.md).

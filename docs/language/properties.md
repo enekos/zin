@@ -126,6 +126,20 @@ truer, than promising that it calls `finish`. Approval is still reachable from e
 
 A maximal execution ends when all calls are disabled or continues forever. A liveness failure reports a finite dead end or a path into a repeating loop. A safety failure includes a shortest path to the offending state.
 
+```console
+$ zin check examples/broken/stuck-job.zin
+violation: examples/broken/stuck-job.zin:10:3: 'must reach status is succeeded' fails: the system can run forever without it happening
+counterexample:
+  start: status=queued
+  then forever:
+  1. start  ->  status=running
+  2. crash  ->  status=queued
+```
+
+`succeed` is weakly fair, and a crash keeps disabling it. Declaring
+`assume each call eventually runs if enabled infinitely often` on `succeed` (a call enabled again and
+again is eventually taken) makes the property hold.
+
 ## Induction
 
 `zin check --inductive` additionally tests whether every call preserves the conjunction of the safety properties from all well-typed states satisfying them. Its counterexample may be unreachable. Ordinary verification and the optional induction report answer different questions.

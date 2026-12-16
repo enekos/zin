@@ -1,6 +1,6 @@
 [package]
 name = "zin-guard"
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.88"
 description = "The Zin runtime monitor as a WebAssembly module, for guards that run beside live code"

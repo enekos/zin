@@ -14,7 +14,8 @@ runners as a plan.
 
 This section is the long-form guide: why each construct exists, a complete
 example of each, the real `zin` output, and the mistakes you will make. The
-[one-page reference](../language.md) has the same rules in compact form.
+[executable language cases](../language-cases.md) pair each rule with a
+passing specification and a one-line change that breaks it.
 
 ## Contents
 {: .no_toc .text-delta }
@@ -54,4 +55,4 @@ specification should be reviewable by someone who has never seen Zin.
 
 A source file declares one system. It may include files that declare its components. A component owns its state and handles its part of each shared call.
 
-Use the [language reference](../language.md) for declarations and the [executable examples](../language-cases.md) for the cases the checker tests.
+The pages below cover each declaration in turn; [diagnostics](diagnostics.md#limits) lists the exploration limits.

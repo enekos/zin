@@ -107,6 +107,7 @@ type Plan struct {
 	StepBudget  *int              `json:"step_budget"`
 	PairLimit   *int              `json:"pair_limit"`
 	Defaults    *Defaults         `json:"defaults"`
+	Observe     []string          `json:"observe,omitempty"`
 	Fields      []Field           `json:"fields"`
 	Actions     []Action          `json:"actions"`
 	States      []map[string]any  `json:"states"`
@@ -769,10 +770,18 @@ func (r *runner) listing(steps [][2]int) string {
 
 func (r *runner) compare(adapter Adapter, state int, after string) string {
 	observer, ok := adapter.(Observer)
-	if !ok {
-		return ""
+	var observed map[string]any
+	if ok {
+		observed = observer.Observe()
 	}
-	observed := observer.Observe()
+	if observed == nil && len(r.plan.Observe) > 0 {
+		return "the plan requires an observe() function"
+	}
+	for _, field := range r.plan.Observe {
+		if _, present := observed[field]; !present {
+			return fmt.Sprintf("observe() omitted the planned field '%s'", field)
+		}
+	}
 	fields := make([]string, 0, len(observed))
 	for field := range observed {
 		fields = append(fields, field)

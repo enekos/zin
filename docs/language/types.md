@@ -59,7 +59,7 @@ type Job is one of
 
 ## Lists
 
-`[]` and `[ping, pong]` preserve order and duplicates. `append(m)` places one item at the end. `remove_all(m)` removes every equal item. `first()`, `last()`, and `rest()` require a nonempty list. `size()` counts items. Appending to a full list faults. Each operation returns a value, so `order.remove_all(k).append(k)` moves a key to the end.
+`[]` and `[ping, pong]` preserve order and duplicates. `append(m)` places one item at the end. `remove(m)` removes the first equal item, and `remove_all(m)` every one. `first()`, `last()`, and `rest()` require a nonempty list. `size()` counts items. Appending to a full list faults. Each operation returns a value, so `order.remove_all(k).append(k)` moves a key to the end.
 
 ## Interchangeable values
 

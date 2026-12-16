@@ -1,6 +1,6 @@
 //! Adjacent-call coverage: every feasible (state, first call, second call)
 //! obligation, chained into tours instead of replayed from a fresh setup.
-use super::{Budget, PlanStep, route_to_pending};
+use super::{Budget, PlanStep};
 use crate::explore::Graph;
 use crate::model::at;
 use crate::{Error, ErrorKind, Result};
@@ -135,8 +135,14 @@ pub(super) fn pair_tours(
             if let Some(call) = completion.or(start) {
                 walk.call(pairs, budget, call)?;
             } else {
-                let route = route_to_pending(graph, |state| pairs.waiting(state), walk.state);
-                let Some((_, last)) = route.last() else { break };
+                let from = walk.state;
+                let route = graph.shortest_path(
+                    from,
+                    |next| next != from,
+                    |next| pairs.waiting(next),
+                    true,
+                );
+                let Some(last) = route.last() else { break };
                 let destination = graph.edges[*last].to;
                 if pairs.total < initial_pending
                     && walk.steps.len() + route.len()
@@ -144,7 +150,7 @@ pub(super) fn pair_tours(
                 {
                     break;
                 }
-                for (_, index) in route {
+                for index in route {
                     walk.call(pairs, budget, graph.edges[index].call)?;
                 }
             }

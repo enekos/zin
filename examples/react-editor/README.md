@@ -36,4 +36,4 @@ steps taken:
 ```
 
 and the Playwright trace (`npx playwright show-trace`) shows the page at each
-of those steps. See [checking a web interface](../../docs/browser.md).
+of those steps. See [Playwright and components](../../docs/bindings/playwright.md).

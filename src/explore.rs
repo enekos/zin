@@ -1,7 +1,7 @@
 use crate::model::{Fault, Model, at, index32};
 use crate::symmetry::Symmetry;
 use crate::{Error, ErrorKind, Result, Trace, TraceStep};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 pub(crate) const MAX_TRANSITIONS: usize = 20_000_000;
@@ -40,6 +40,53 @@ impl Graph {
         let start = self.first_edge.get(state).copied().unwrap_or(0);
         let end = self.first_edge.get(state + 1).copied().unwrap_or(start);
         self.edges.get(start..end).unwrap_or(&[])
+    }
+
+    /// The shortest run from `from` to a state where `accept` holds, through
+    /// states where `inside` holds, as indices into the graph's edges. Empty
+    /// when no such run exists, or when `from` already qualifies and
+    /// `must_move` is false. An edge may lead back into `from` (closing a
+    /// cycle), but the search never continues from there.
+    pub(crate) fn shortest_path(
+        &self,
+        from: u32,
+        inside: impl Fn(u32) -> bool,
+        accept: impl Fn(u32) -> bool,
+        must_move: bool,
+    ) -> Vec<usize> {
+        if !must_move && accept(from) {
+            return Vec::new();
+        }
+        let mut parents: HashMap<u32, (u32, usize)> = HashMap::new();
+        let mut queue = VecDeque::from([from]);
+        let mut found = None;
+        'search: while let Some(state) = queue.pop_front() {
+            let first = self.first_edge.get(at(state)).copied().unwrap_or(0);
+            for (offset, edge) in self.out(state).iter().enumerate() {
+                if !inside(edge.to) || parents.contains_key(&edge.to) {
+                    continue;
+                }
+                parents.insert(edge.to, (state, first + offset));
+                if accept(edge.to) {
+                    found = Some(edge.to);
+                    break 'search;
+                }
+                if edge.to != from {
+                    queue.push_back(edge.to);
+                }
+            }
+        }
+        let mut path = Vec::new();
+        let mut current = found;
+        while let Some(state) = current {
+            let Some(&(previous, edge)) = parents.get(&state) else {
+                break;
+            };
+            path.push(edge);
+            current = Some(previous).filter(|previous| *previous != from);
+        }
+        path.reverse();
+        path
     }
 
     /// Whether states are representatives under symmetry, not every state.

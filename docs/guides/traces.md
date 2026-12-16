@@ -159,4 +159,6 @@ Conformance tests drive one call at a time. A trace is how you check a real conc
 explores every interleaving, and `zin trace` checks that the interleaving that actually happened is one
 of them. `examples/react-editor` clicks 150 random enabled buttons against a server that answers late
 and fails one time in four, then runs `zin trace` on the page's own log. See
-[checking a web interface](../browser.md#sessions-nobody-scripted).
+[sessions nobody scripted](../bindings/playwright.md#sessions-nobody-scripted). When calls
+overlap and the order of effect is not known, log when each started and returned and use
+[`zin linearize`](../conformance.md#checking-concurrent-histories).

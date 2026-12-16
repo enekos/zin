@@ -1,5 +1,6 @@
 use crate::ast::ActionCall;
 use crate::json::Json;
+use crate::jsonl::each_object;
 use crate::model::Model;
 use crate::monitor::{Monitor, arguments_from_json};
 use crate::{Error, ErrorKind, Result};
@@ -12,7 +13,7 @@ pub struct TraceReport {
 }
 
 fn malformed(line: usize, message: impl AsRef<str>) -> Error {
-    Error::usage(format!("trace line {line}: {}", message.as_ref()))
+    crate::jsonl::malformed("trace", line, message)
 }
 
 /// A monitor's error, placed on a line of the log.
@@ -32,38 +33,15 @@ pub fn check_trace(model: &Model, events: &str) -> Result<TraceReport> {
 /// Replays JSONL incrementally. The byte limit applies to the entire input,
 /// including blank lines. One extra byte distinguishes EOF from a truncated last event.
 pub fn check_trace_reader(model: &Model, reader: impl BufRead, limit: u64) -> Result<TraceReport> {
-    let mut reader = reader.take(limit.saturating_add(1));
-    let mut consumed = 0u64;
-    let mut line = 0;
-    let mut text = String::new();
     let mut monitor = Monitor::new(model.clone());
     let mut report = TraceReport { events: 0, runs: 1 };
-    loop {
-        line += 1;
-        text.clear();
-        let bytes = reader
-            .read_line(&mut text)
-            .map_err(|e| malformed(line, e.to_string()))?;
-        if bytes == 0 {
-            break;
-        }
-        consumed += bytes as u64;
-        if consumed > limit {
-            return Err(Error::usage(format!("trace is larger than {limit} bytes")));
-        }
-        if text.trim().is_empty() {
-            continue;
-        }
-        let event = Json::parse(&text).map_err(|message| malformed(line, message))?;
-        if !matches!(event, Json::Object(_)) {
-            return Err(malformed(line, "each line must be a JSON object"));
-        }
+    each_object(reader, limit, "trace", |line, event| {
         if event.get("reset") == Some(&Json::Bool(true)) {
             monitor.reset();
             if report.events > 0 {
                 report.runs += 1;
             }
-            continue;
+            return Ok(());
         }
         let name = event
             .get("action")
@@ -103,7 +81,8 @@ pub fn check_trace_reader(model: &Model, reader: impl BufRead, limit: u64) -> Re
                 }
             })?;
         }
-    }
+        Ok(())
+    })?;
     Ok(report)
 }
 

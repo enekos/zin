@@ -1,39 +1,12 @@
+const { inner, paired, same } = require("./match.cjs");
+
 // This function runs in the document. MutationObserver samples at mutation
 // delivery boundaries, including changes while the runner is waiting to settle.
-// A sampled field must equal the state's value as strictly as observe() must:
-// complete maps and records, lists in order, sets in any order but each once.
+// A sampled field must equal the state's value as strictly as observe() must,
+// so the page gets the runner's own matcher (match.cjs) as source text.
 function install(read, types) {
   let allowed = [];
   let failure;
-  function inner(type, key) {
-    if (type?.kind === "map") return type.value;
-    if (type?.kind === "record") return type.members?.find((member) => member.name === key)?.type;
-    if (type?.kind === "variant") {
-      const found = type.cases?.find((item) => item.name === key);
-      return found && { kind: "record", members: found.members };
-    }
-    return undefined;
-  }
-  function same(expected, value, type) {
-    if (type?.kind === "optional") type = type.value;
-    if (expected === null) return value === null || value === undefined;
-    if (Array.isArray(expected)) {
-      if (!Array.isArray(value) || value.length !== expected.length) return false;
-      if (type?.kind === "set") {
-        const key = (item) => JSON.stringify(item);
-        const wanted = new Set(expected.map(key));
-        return new Set(value.map(key)).size === value.length && value.every((item) => wanted.has(key(item)));
-      }
-      return value.every((item, index) => same(expected[index], item, type?.kind === "list" ? type.element : undefined));
-    }
-    if (typeof expected === "object") {
-      if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-      const keys = Object.keys(value);
-      return keys.length === Object.keys(expected).length &&
-        keys.every((key) => Object.hasOwn(expected, key) && same(expected[key], value[key], inner(type, key)));
-    }
-    return value === expected;
-  }
   function matches(actual, state) {
     return Object.keys(actual).every((field) =>
       Object.hasOwn(state, field) && same(state[field], actual[field], types[field]));
@@ -66,6 +39,13 @@ function install(read, types) {
   };
 }
 
+/** The expression that installs the monitor in a document, matcher included. */
+function script(read, fields = []) {
+  const types = Object.fromEntries(fields.map((field) => [field.name, field.type ?? null]));
+  const matcher = [inner, paired, same].map(String).join("\n");
+  return `(() => { ${matcher}\nreturn (${install.toString()})((${read.toString()}), ${JSON.stringify(types)}); })()`;
+}
+
 // A navigation replaces the document and with it the observer.
 const replaced = (error) => /context was destroyed|Target (page, context or browser )?(has been )?closed|navigat/i.test(String(error?.message ?? error));
 
@@ -75,8 +55,7 @@ const replaced = (error) => /context was destroyed|Target (page, context or brow
  * changes during the navigation itself are not sampled.
  */
 async function monitor(page, read, fields = []) {
-  const types = Object.fromEntries(fields.map((field) => [field.name, field.type ?? null]));
-  const source = `(${install.toString()})((${read.toString()}), ${JSON.stringify(types)})`;
+  const source = script(read, fields);
   let handle = await page.evaluateHandle(source);
   return {
     async allow(states) {
@@ -102,4 +81,4 @@ async function monitor(page, read, fields = []) {
   };
 }
 
-module.exports = { monitor };
+module.exports = { monitor, script };

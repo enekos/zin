@@ -4,6 +4,7 @@ use crate::audit::{MutantFate, audit};
 use crate::check::{Options, Verification, verify, verify_with};
 use crate::induction::{Broken, Induction, check_induction};
 use crate::json::Json;
+use crate::linearize::{DEFAULT_SEARCH_LIMIT, check_history_reader};
 use crate::mermaid::{sequence_diagram, state_diagram};
 use crate::observe::adequacy;
 use crate::plan::{Cover, Plan, PlanOptions, TestKind, state_json};
@@ -21,10 +22,11 @@ pub const USAGE: &str = "\
 zin - specifications you can prove, then run against your code
 
 usage:
-  zin check <spec>... [--format json] [--symmetry on|off] [--inductive] [--fix]
+  zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
                                         prove every property over every reachable state;
                                         --inductive also asks whether every call from any
                                         state satisfying the always/never properties keeps them;
+                                        --require-inductive requires a nonempty inductive invariant;
                                         --fix applies each fix a diagnostic is sure of
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
            [--component NAME] [--observe FIELDS] [--restore]
@@ -39,6 +41,9 @@ usage:
                                         returns those fields (none: accepted/rejected only)
   zin trace <spec> <events.jsonl|-> [--symmetry on|off]
                                         check a recorded execution against the specification
+  zin linearize <spec> <history.jsonl|-> [--search-limit N] [--symmetry on|off]
+                                        check a concurrent history (calls that overlap in time)
+                                        for an order the specification accepts
   zin audit <spec>                      mutate the specification; list changes nothing notices
   zin types <spec>                      emit TypeScript declarations for an adapter
   zin doctor <spec> --binding FILE      diagnose a Playwright adapter exported by FILE
@@ -46,7 +51,7 @@ usage:
   zin init <framework> <spec> [--url URL]
                                         print a test skeleton; --url inspects a page (playwright)
                                         (pytest, unittest, jest, vitest, node, playwright,
-                                        testing-library, go, rust, junit)
+                                        testing-library, go, rust)
   zin report <spec>                     Markdown report with Mermaid diagrams
   zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
                                         compare finite models for observable safety and call outcomes
@@ -216,21 +221,24 @@ fn error_json(error: &Error) -> Json {
     ])
 }
 
-fn check_json(path: &str, spec: Option<&Spec>, result: &Result<Checked>) -> Json {
-    match result {
-        Ok((verification, induction)) => {
-            let mut json = verification_json(path, spec, verification);
-            if let (Json::Object(entries), Some(induction)) = (&mut json, induction) {
-                entries.push(("inductive".to_string(), induction_json(spec, induction)));
-            }
-            json
-        }
+fn check_json(
+    path: &str,
+    spec: Option<&Spec>,
+    result: &Result<Verification>,
+    induction: Option<&Induction>,
+) -> Json {
+    let mut json = match result {
+        Ok(verification) => verification_json(path, spec, verification),
         Err(error) => Json::object([
             ("file", Json::str(path)),
             ("ok", Json::Bool(false)),
             ("error", error_json(error)),
         ]),
+    };
+    if let (Json::Object(entries), Some(induction)) = (&mut json, induction) {
+        entries.push(("inductive".to_string(), induction_json(spec, induction)));
     }
+    json
 }
 
 /// Each known violation, how it fails, and the run that shows it.
@@ -259,9 +267,6 @@ fn run_text(trace: &crate::Trace) -> String {
         None => calls.join(", "),
     }
 }
-
-/// A verified specification and, when asked for, whether its properties are inductive.
-type Checked = (Verification, Option<Induction>);
 
 fn verification_json(path: &str, spec: Option<&Spec>, verification: &Verification) -> Json {
     Json::object([
@@ -500,9 +505,13 @@ fn verify_options(arguments: &Arguments) -> Result<Options> {
 }
 
 fn check(args: &[String]) -> Result<Output> {
-    let arguments =
-        Arguments::parse_with_flags(args, &["format", "symmetry"], &["inductive", "fix"])?;
-    let inductive = arguments.flag("inductive");
+    let arguments = Arguments::parse_with_flags(
+        args,
+        &["format", "symmetry"],
+        &["inductive", "require-inductive", "fix"],
+    )?;
+    let require_inductive = arguments.flag("require-inductive");
+    let inductive = require_inductive || arguments.flag("inductive");
     let fix = arguments.flag("fix");
     let json = match arguments.option("format") {
         None | Some("text") => false,
@@ -524,34 +533,49 @@ fn check(args: &[String]) -> Result<Output> {
             apply_fixes(path, options, &mut output.stdout)?;
         }
         let spec = load_spec(path);
+        let mut induction = None;
         let result = spec
             .as_ref()
             .map_err(Clone::clone)
             .and_then(|spec| verify_with(spec, options))
             .and_then(|verification| {
-                let induction = inductive
-                    .then(|| check_induction(&verification))
-                    .transpose()?;
-                Ok((verification, induction))
+                if inductive {
+                    let checked = induction.insert(check_induction(&verification)?);
+                    if require_inductive && checked.properties == 0 {
+                        return Err(Error::of(
+                            ErrorKind::Violation,
+                            None,
+                            "induction requires at least one ordinary always or never property",
+                        ));
+                    }
+                    if require_inductive && !checked.holds() {
+                        return Err(Error::of(
+                            ErrorKind::Violation,
+                            None,
+                            "the safety properties hold on reachable states but are not inductive",
+                        ));
+                    }
+                }
+                Ok(verification)
             });
         if let Err(error) = &result {
             output.code = output.code.max(error.kind.exit_code());
         }
         if json {
-            results.push(check_json(path, spec.as_ref().ok(), &result));
+            results.push(check_json(
+                path,
+                spec.as_ref().ok(),
+                &result,
+                induction.as_ref(),
+            ));
             continue;
         }
-        match result {
-            Ok((verification, induction)) => {
+        match &result {
+            Ok(verification) => {
                 let _ = writeln!(output.stdout, "ok {}", verification.summary());
-                output.stdout.push_str(&known_text(&verification));
+                output.stdout.push_str(&known_text(verification));
                 for note in &verification.notes {
                     let _ = writeln!(output.stdout, "  note: {note}");
-                }
-                if let Some(induction) = &induction {
-                    output
-                        .stdout
-                        .push_str(&induction_text(spec.as_ref().ok(), induction));
                 }
             }
             Err(error)
@@ -569,6 +593,14 @@ fn check(args: &[String]) -> Result<Output> {
                     error.report()
                 );
             }
+        }
+        if let Some(induction) = &induction {
+            let stream = if result.is_ok() {
+                &mut output.stdout
+            } else {
+                &mut output.stderr
+            };
+            stream.push_str(&induction_text(spec.as_ref().ok(), induction));
         }
     }
     if json {
@@ -933,6 +965,66 @@ fn trace(args: &[String]) -> Result<Output> {
     )))
 }
 
+fn linearize(args: &[String]) -> Result<Output> {
+    let arguments = Arguments::parse(args, &["symmetry", "search-limit"])?;
+    let [spec, events] = arguments.positional.as_slice() else {
+        return Err(Error::usage(
+            "linearize needs a specification file and a history file (or - for stdin)",
+        ));
+    };
+    let search_limit = match arguments.option("search-limit") {
+        None => DEFAULT_SEARCH_LIMIT,
+        Some(raw) => raw
+            .parse::<usize>()
+            .ok()
+            .filter(|limit| *limit > 0)
+            .ok_or_else(|| Error::usage("--search-limit must be a positive integer"))?,
+    };
+    let verification = verify_with(&load_spec(spec)?, verify_options(&arguments)?)?;
+    let report = if events == "-" {
+        check_history_reader(
+            &verification.model,
+            std::io::stdin().lock(),
+            MAX_TRACE_BYTES,
+            search_limit,
+        )?
+    } else {
+        let file = std::fs::File::open(events)
+            .map_err(|e| Error::usage(format!("cannot read {events}: {e}")))?;
+        check_history_reader(
+            &verification.model,
+            std::io::BufReader::new(file),
+            MAX_TRACE_BYTES,
+            search_limit,
+        )?
+    };
+    let mut text = format!(
+        "ok {}: {} ({}, {}) agree with the specification\n",
+        verification.model.name,
+        crate::counted(report.calls, "call", "calls"),
+        crate::counted(report.overlapping, "overlapping pair", "overlapping pairs"),
+        crate::counted(report.uncertain, "uncertain call", "uncertain calls"),
+    );
+    const SHOWN: usize = 5;
+    for (key, order) in report
+        .orders
+        .iter()
+        .filter(|(_, order)| !order.is_empty())
+        .take(SHOWN)
+    {
+        let label = if key.is_empty() {
+            String::new()
+        } else {
+            format!(" for {key}")
+        };
+        let _ = writeln!(text, "  one order{label}: {}", order.join(", "));
+    }
+    if report.orders.len() > SHOWN {
+        let _ = writeln!(text, "  ({} keys in all)", report.orders.len());
+    }
+    Ok(ok(text))
+}
+
 fn run_audit(args: &[String]) -> Result<Output> {
     let arguments = Arguments::parse(args, &[])?;
     let path = arguments.one("specification file")?;
@@ -1107,6 +1199,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
         "check" => check(rest),
         "plan" => plan(rest),
         "trace" => trace(rest),
+        "linearize" => linearize(rest),
         "audit" => run_audit(rest),
         "observe" => observe(rest),
         "types" => {

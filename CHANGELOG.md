@@ -1,5 +1,40 @@
 # Changelog
 
+## 0.9.0 — 2026-12-11
+
+- Channels: `channel <name> of <type>` declares a message broker's promise
+  (`holds at most <n>`, `delivers each message exactly once | at least once |
+  at most once`, `in order | in any order`). `send <message> to <channel>`
+  publishes; `receive <message> from <channel>` is the handler. The checker
+  explores every delivery the promise allows through generated actions
+  (`deliver_<channel>`, `redeliver_<channel>`, `lose_<channel>`), so
+  duplicate, reordered and lost messages are found like any other bug.
+  Examples: `examples/ledger.zin`, `examples/status-events.zin`.
+- `l.remove(x)` removes the first item of a list equal to `x`.
+- Java support is removed: the JUnit 5 binding (`bindings/junit`), its
+  Maven pilot, `zin init junit` and `Framework::Junit` are gone. Python,
+  JavaScript/TypeScript, Go and Rust remain.
+- `zin-verify/explore` runs real async calls concurrently, pauses each at its
+  wrapped port calls, chooses the order (`random`, or `pct` with a depth),
+  and checks every run's history with `zin linearize`. A failure names the
+  seed and a replayable schedule. A call that stays busy past `stepTimeout`
+  counts as blocked (a row lock held by a paused call), so `SELECT … FOR
+  UPDATE` code is explored without deadlocking the scheduler. `crash`
+  kills one call per run at a paused port call and `recover` runs the
+  world's retries afterwards (redelivery, a cron tick), which finds
+  commit-then-publish losses.
+- `zin linearize spec.zin history.jsonl` checks a concurrent history: each
+  call is logged when it starts (`{"call":id,"action":...}`) and when it
+  returns (`{"return":id,"outcome":...}`), and the check searches for one
+  order that respects real time and that the specification accepts with the
+  reported outcomes (Wing–Gong search with Lowe's memoisation). Calls that
+  never returned, or returned with `"outcome":"unknown"`, may or may not have
+  taken effect. `"key"` splits a history into independent instances, one
+  per entity; `{"final":{...}}` lines compare the end state. On failure it
+  prints the longest order that agrees and why no remaining call fits.
+  Rust: `check_history`, `check_history_reader`, `HistoryReport`.
+- `zin check --require-inductive` exits 1 if a specification has no ordinary safety properties or their conjunction fails induction. Text and JSON include the induction result.
+
 ## 0.8.0 — 2026-12-03
 
 - Agents: actors, actor-restricted properties and a runtime guard.

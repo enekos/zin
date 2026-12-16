@@ -29,9 +29,13 @@ go get github.com/enekos/zin/bindings/go
 pip install /path/to/zin/bindings/python   # pytest / unittest, from a checkout
 ```
 
-The installer puts `zin` in `~/.local/bin` (`sh -s -- --to DIR --version vX.Y.Z`
-to change either); the archives are also on each
-[GitHub release](https://github.com/enekos/zin/releases). You need the binary to check
+The installer puts `zin` in `~/.local/bin` (`sh -s -- --to DIR --version vX.Y.Z`,
+or `ZIN_INSTALL_DIR` and `ZIN_VERSION`, to change either): a static binary on Linux (x86_64, arm64)
+and a native one on macOS (Apple silicon, Intel), checked against the release's `SHA256SUMS`. Each
+release also attaches its own `install.sh`, and the archives can be downloaded by hand from the
+[GitHub release](https://github.com/enekos/zin/releases). The crate is `zin-spec`; its library is
+`zin`. `zin-verify` is not on PyPI yet, so the Python binding installs from a checkout. The bindings
+have no runtime dependencies. You need the binary to check
 specifications; test machines can do without it if you [commit the plan](#commit-the-plan).
 
 ## 1. Describe the states
@@ -526,8 +530,7 @@ $ node --test loan.test.mjs
 ```
 
 Jest and Mocha pick up their global `describe`/`test`, so the third argument can go. See
-[JavaScript and TypeScript](bindings/javascript.md), or [Go](bindings/go.md), [Rust](bindings/rust.md)
-and [JUnit 5](bindings/junit.md).
+[JavaScript and TypeScript](bindings/javascript.md), [Go](bindings/go.md) or [Rust](bindings/rust.md).
 
 ## Commit the plan
 

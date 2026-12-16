@@ -1,6 +1,6 @@
 // Highlights ```zin blocks, which Rouge does not know and renders as plain text.
 (function () {
-  var HEADINGS = /^(system|type|state|initially|always|never|can|must|reach|whenever|may|stop|only|when|action|assume|becomes|goes|scenario|refusal|expect|include|explore|interchangeable|component|share|between|on|define)$/;
+  var HEADINGS = /^(system|type|state|initially|always|never|can|must|reach|whenever|may|stop|only|when|action|assume|becomes|goes|scenario|refusal|expect|include|explore|interchangeable|component|share|between|on|define|channel|holds|delivers|receive|send)$/;
   var WORDS = /^(is|not|and|or|implies|of|every|some|in|satisfies|count|each|where|matches|if|then|else|has|with|without|size|length|first|last|rest|plus|minus|times|divided|by|equals|different|less|than|greater|more|least|most|at|from|to)$/;
   var TYPES = /^(integer|boolean|map|record|set|list|one|a|an)$/;
   var CONSTANTS = /^(true|false|nothing)$/;

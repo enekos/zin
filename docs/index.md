@@ -23,7 +23,7 @@ calls that change them, in plain English, and the `zin` tool does three things w
    hold for all of them or you get the shortest counterexample.
 2. **Turns it into tests.** From the proven model, Zin derives a plan that tries every transition and
    every refusal, and replays it inside the test framework you already use: pytest, unittest, Jest,
-   Vitest, `node:test`, Mocha, Playwright, `go test`, `cargo test` and JUnit 5.
+   Vitest, `node:test`, Mocha, Playwright, `go test` and `cargo test`.
 3. **Keeps it honest.** `zin audit` mutates the specification to show which rules nothing checks,
    `zin observe` shows which states your tests cannot tell apart, and `zin trace` checks logs of real
    executions.
@@ -110,8 +110,7 @@ shortest reproduction:
 ```
 
 The same adapter exists for [JavaScript and TypeScript](bindings/javascript.md),
-[Playwright](bindings/playwright.md), [Go](bindings/go.md), [Rust](bindings/rust.md) and
-[JUnit 5](bindings/junit.md).
+[Playwright](bindings/playwright.md), [Go](bindings/go.md) and [Rust](bindings/rust.md).
 
 ## What a check proves
 

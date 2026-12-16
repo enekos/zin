@@ -196,3 +196,70 @@ fn check_reports_induction_on_request() {
         Some("examples/job.zin")
     );
 }
+
+#[test]
+fn required_induction_sets_each_files_verdict_and_keeps_the_witness() {
+    let output = cli(&[
+        "check",
+        "--format",
+        "json",
+        "--require-inductive",
+        "examples/account.zin",
+        "examples/job.zin",
+        "examples/pilots/ack.zin",
+    ]);
+    assert_eq!(output.code, 1);
+    let json = Json::parse(output.stdout.trim()).unwrap();
+    let Some(Json::Array(results)) = json.get("results") else {
+        panic!("{}", output.stdout)
+    };
+    assert_eq!(results.len(), 3);
+    assert_eq!(results[0].get("ok"), Some(&Json::Bool(true)));
+    assert_eq!(results[1].get("ok"), Some(&Json::Bool(false)));
+    let failed = results[1].get("inductive").unwrap();
+    assert_eq!(failed.get("holds"), Some(&Json::Bool(false)));
+    assert_eq!(
+        failed
+            .get("counterexample")
+            .unwrap()
+            .get("call")
+            .and_then(Json::as_str),
+        Some("start")
+    );
+    assert_eq!(results[2].get("ok"), Some(&Json::Bool(false)));
+    assert_eq!(
+        results[2].get("inductive").unwrap().get("properties"),
+        Some(&Json::Int(0))
+    );
+    for result in &results[1..] {
+        assert_eq!(
+            result
+                .get("error")
+                .unwrap()
+                .get("kind")
+                .and_then(Json::as_str),
+            Some("violation")
+        );
+    }
+}
+
+#[test]
+fn strict_text_reports_the_witness_and_preserves_input_error_precedence() {
+    assert_eq!(
+        cli(&["check", "--require-inductive", "examples/account.zin"]).code,
+        0
+    );
+    let output = cli(&[
+        "check",
+        "--require-inductive",
+        "missing-input.zin",
+        "examples/job.zin",
+    ]);
+    assert_eq!(output.code, 2);
+    assert!(
+        output.stderr.contains("not inductive: start faults"),
+        "{}",
+        output.stderr
+    );
+    assert!(!output.stdout.contains("ok "), "{}", output.stdout);
+}

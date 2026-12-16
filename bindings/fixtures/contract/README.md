@@ -1,6 +1,6 @@
 # Runner contract cases
 
-Every runner (Python, JavaScript, Go, JUnit) runs these files in its own test suite.
+Every runner (Python, JavaScript, Go) runs these files in its own test suite.
 They pin the behavior that [docs/plan-format.md](../../../docs/plan-format.md#what-a-binding-must-do)
 specifies, so the runners cannot drift apart. A new runner passes them first.
 

@@ -2,10 +2,10 @@
 # Install the zin binary from a GitHub release.
 #
 #   curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh -s -- --version v0.8.0 --to /usr/local/bin
+#   curl -fsSL https://raw.githubusercontent.com/enekos/zin/main/install.sh | sh -s -- --version v0.9.0 --to /usr/local/bin
 #
 # Options (or environment variables):
-#   --version VERSION   ZIN_VERSION       release tag, e.g. v0.8.0 (default: the latest release)
+#   --version VERSION   ZIN_VERSION       release tag, e.g. v0.9.0 (default: the latest release)
 #   --to DIR            ZIN_INSTALL_DIR   where to put zin (default: $HOME/.local/bin)
 #   ZIN_DOWNLOAD_URL    releases base URL (default: https://github.com/enekos/zin/releases)
 #

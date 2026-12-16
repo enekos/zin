@@ -1,0 +1,15 @@
+system "Redeem a coupon"
+
+type client is one of alice, bob
+
+state
+  redeemed: boolean initially false
+  credits: 0..2 initially 0
+
+action redeem(by: client)
+  only when not redeemed
+  redeemed becomes true
+  credits becomes credits + 1
+
+always credits <= 1
+can reach credits is 1

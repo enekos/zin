@@ -117,3 +117,20 @@ fn a_set_observation_holds_each_member_once() {
     assert!(run("[\"ben\",\"ann\"]").is_ok());
     assert!(run("[\"ann\",\"ann\"]").is_err());
 }
+
+#[test]
+fn an_observed_key_given_twice_never_matches() {
+    let src = "system \"Scores\"\ntype person is one of ann, ben\nstate\n  score: map from person to 0..2 initially map {each: 0}\n  best: record(who: person, points: 0..2) initially {who: ann, points: 0}\naction tick\n  only when true\n";
+    let checked = verify(&parse(src).unwrap()).unwrap();
+    let trace = |state: &str| {
+        check_trace(
+            &checked.model,
+            &format!("{{\"action\":\"tick\",\"state\":{state}}}"),
+        )
+    };
+    assert!(trace("{\"score\":{\"ann\":0,\"ben\":0}}").is_ok());
+    assert!(trace("{\"score\":{\"ann\":0,\"ann\":0}}").is_err());
+    assert!(trace("{\"best\":{\"who\":\"ann\",\"points\":0}}").is_ok());
+    assert!(trace("{\"best\":{\"who\":\"ann\",\"who\":\"ann\",\"points\":0}}").is_err());
+    assert!(trace("{\"best\":{\"who\":\"ann\",\"points\":0.5}}").is_err());
+}

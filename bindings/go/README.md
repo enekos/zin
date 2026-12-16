@@ -13,7 +13,7 @@ An `Adapter` implements `Call(action string, args zin.Args) error` and returns
 an error wrapping `zin.ErrRejected` when the implementation refuses; implement
 `Observe() map[string]any` to have state compared. The plan comes from the
 `zin` binary (`ZIN_BIN` or `PATH`) or from a committed `account.plan.json`. See
-[conformance testing](https://github.com/enekos/zin/blob/main/docs/conformance.md).
+[where the plan comes from](https://github.com/enekos/zin/blob/main/docs/bindings/index.md#where-the-plan-comes-from).
 
 `Observe` may return any subset of the state fields, but each field it returns
 must be complete: a map with exactly the specification's keys, a record

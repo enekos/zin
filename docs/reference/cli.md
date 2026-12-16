@@ -16,11 +16,12 @@ nav_order: 1
 ---
 
 ```text
-zin check <spec>... [--format json] [--symmetry on|off] [--inductive] [--fix]
+zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N]
          [--step-budget N] [--pair-limit N] [--component NAME] [--observe FIELDS]
 zin observe <spec> [--fields a,b] [--component NAME]
 zin trace <spec> <events.jsonl|-> [--symmetry on|off]
+zin linearize <spec> <history.jsonl|-> [--search-limit N] [--symmetry on|off]
 zin audit <spec>
 zin init <framework> <spec>
 zin report <spec>
@@ -54,6 +55,7 @@ ok Library loan: 15 states, 26 transitions, 4 properties, 2 scenarios
 | `--format json` | one [`check/1`](../plan-format.md#check1) document for all files: counts, properties with spans, notes, and for failures the error `kind`, `code`, `span`, `related`, `message`, `trace` and `fixes` |
 | `--symmetry on\|off` | reduce [interchangeable values](../language/types.md) (default `on`) |
 | `--inductive` | also ask whether the `always`/`never` properties are inductive: whether every call from any well-typed state satisfying them keeps them. A non-inductive result is a note, not a failure. See [properties](../language/properties.md) |
+| `--require-inductive` | run the same check and require at least one ordinary safety property and an inductive conjunction. Exit 1 for an empty set or a counterexample to induction, 2 for an input or exploration limit. Use on models whose invariants are intended to be closed under every enabled step. |
 | `--fix` | apply each fix a diagnostic is sure of, re-check, and repeat until the specification checks or an error has no single fix |
 
 ```console
@@ -126,6 +128,19 @@ ok Library loan: 7 events in 1 run(s) conform to the specification
 
 See [checking recorded executions](../guides/traces.md) for the format.
 
+## `zin linearize`
+
+Checks a concurrent history, in which each call has a start and a return, by searching for an order of
+effect that respects real time and that the specification accepts. `-` reads the history from
+standard input.
+
+| Flag | Default | |
+| --- | --- | --- |
+| `--search-limit N` | `1000000` | how many (calls not yet placed, model state) pairs the search may visit; exit `2` when reached |
+| `--symmetry on\|off` | `on` | reduce [interchangeable values](../language/types.md) |
+
+See [checking concurrent histories](../conformance.md#checking-concurrent-histories) for the format.
+
 ## `zin audit`
 
 Mutates the specification one rule at a time and reports the changes no property or scenario notices.
@@ -143,7 +158,6 @@ Prints a conformance test skeleton with one entry per action, for:
 | `playwright`, `testing-library` | [Playwright and components](../bindings/playwright.md) |
 | `go` | [Go](../bindings/go.md) |
 | `rust` | [Rust](../bindings/rust.md) |
-| `junit` | [JUnit 5](../bindings/junit.md) |
 
 ```console
 $ zin init pytest loan.zin > test_loan.py
@@ -213,7 +227,7 @@ limit                         Exploration stopped at a limit before it could dec
 
 | Variable | Read by | |
 | --- | --- | --- |
-| `ZIN_BIN` | the Python, JavaScript, Go and JUnit bindings | path of the `zin` binary to run `zin plan` with; otherwise `zin` on `PATH` |
+| `ZIN_BIN` | the Python, JavaScript and Go bindings | path of the `zin` binary to run `zin plan` with; otherwise `zin` on `PATH` |
 
 ## Limits
 
