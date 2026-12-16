@@ -28,6 +28,8 @@ usage:
                                         state satisfying the always/never properties keeps them;
                                         --require-inductive requires a nonempty inductive invariant;
                                         --fix applies each fix a diagnostic is sure of
+  zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
+                                        compare visible state and accepted or refused calls
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
            [--component NAME] [--observe FIELDS] [--restore]
                                         derive the conformance test plan (JSON);
@@ -53,8 +55,6 @@ usage:
                                         (pytest, unittest, jest, vitest, node, playwright,
                                         testing-library, go, rust)
   zin report <spec>                     Markdown report with Mermaid diagrams
-  zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
-                                        compare finite models for observable safety and call outcomes
   zin diagram <spec> [scenario]         Mermaid state diagram, or one scenario's sequence diagram
   zin explain [code]                    what a diagnostic code means and how to fix it;
                                         without a code, list them
@@ -1160,18 +1160,17 @@ fn refinement(args: &[String]) -> Result<Output> {
         return Err(Error::usage("only one specification can come from stdin"));
     }
     let mut options = crate::RefinementOptions::default();
+    let mut limit = None;
     for (flag, value) in &arguments.options {
         if flag == "max-pairs" {
-            options.max_pairs = value
-                .parse()
-                .ok()
-                .filter(|n| *n > 0)
-                .ok_or_else(|| Error::usage("--max-pairs needs a positive integer"))?;
+            if limit.replace(value).is_some() {
+                return Err(Error::usage("give --max-pairs only once"));
+            }
             continue;
         }
         let (from, to) = value
             .split_once('=')
-            .filter(|(a, b)| !a.is_empty() && !b.is_empty())
+            .filter(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('='))
             .ok_or_else(|| Error::usage(format!("--{flag} needs abstract=concrete")))?;
         let table = if flag == "action" {
             &mut options.actions
@@ -1184,10 +1183,21 @@ fn refinement(args: &[String]) -> Result<Output> {
             )));
         }
     }
+    if let Some(value) = limit {
+        options.max_pairs = value
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| Error::usage("--max-pairs needs a positive integer"))?;
+    }
     let checked = crate::refine(&load_spec(contract)?, &load_spec(concrete)?, &options)?;
     Ok(ok(format!(
-        "ok {concrete} refines {contract}: {} reachable state pairs\n",
-        checked.state_pairs
+        "ok {concrete} refines {contract}: {}\n",
+        crate::counted(
+            checked.state_pairs,
+            "reachable state pair",
+            "reachable state pairs"
+        )
     )))
 }
 

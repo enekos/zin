@@ -1,16 +1,21 @@
 //! Finite deterministic observational refinement over two verified models.
 use crate::ast::{ActionCall, CallArguments};
 use crate::model::{at, index32, named_values, observation_matches, resolve_call};
-use crate::{Error, ErrorKind, Result, Spec, Verification, verify};
-use std::collections::{BTreeMap, HashSet};
+use crate::{Error, ErrorKind, FieldInfo, Model, Result, Spec, Verification, verify};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::fmt::Write as _;
 
+/// Overrides for comparing an abstract contract with a concrete model.
 #[derive(Debug, Clone)]
 pub struct RefinementOptions {
-    /// Abstract to concrete names. Unlisted names match by identity.
+    /// Abstract field to concrete field. Unlisted names match by identity.
     pub fields: BTreeMap<String, String>,
+    /// Abstract action to concrete action. Unlisted names match by identity.
     pub actions: BTreeMap<String, String>,
+    /// Maximum distinct pairs, including the initial pair. Defaults to one million.
     pub max_pairs: usize,
 }
+
 impl Default for RefinementOptions {
     fn default() -> Self {
         Self {
@@ -23,7 +28,98 @@ impl Default for RefinementOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Refinement {
+    /// Number of distinct reachable pairs checked in the completed comparison.
     pub state_pairs: usize,
+}
+
+/// Match each abstract declaration once, in declaration order. An explicit
+/// rename must not capture the implicit target of another declaration.
+fn correspondence<'a, T>(
+    kind: &str,
+    contract: &'a [T],
+    concrete: &'a [T],
+    name: fn(&T) -> &str,
+    mapping: &BTreeMap<String, String>,
+) -> Result<Vec<(&'a T, &'a T)>> {
+    let available: BTreeMap<_, _> = concrete.iter().map(|item| (name(item), item)).collect();
+    let mut unused: BTreeSet<_> = mapping.keys().map(String::as_str).collect();
+    let mut used = HashSet::new();
+    let mut pairs = Vec::with_capacity(contract.len());
+    for item in contract {
+        let from = name(item);
+        unused.remove(from);
+        let target = mapping.get(from).map_or(from, String::as_str);
+        let Some(&other) = available.get(target) else {
+            return Err(Error::new(format!(
+                "abstract {kind} {from} has no matching concrete {kind} {target}"
+            )));
+        };
+        if !used.insert(name(other)) {
+            return Err(Error::new(format!(
+                "several abstract {kind}s map to {target}"
+            )));
+        }
+        pairs.push((item, other));
+    }
+    if let Some(key) = unused.first() {
+        return Err(Error::new(format!(
+            "unknown abstract {kind} in mapping: {key}"
+        )));
+    }
+    Ok(pairs)
+}
+
+struct Calls {
+    forward: Vec<u32>,
+    // None marks an action private to the concrete model.
+    reverse: Vec<Option<u32>>,
+}
+
+fn match_calls(contract: &Model, concrete: &Model, options: &RefinementOptions) -> Result<Calls> {
+    let actions = correspondence(
+        "action",
+        &contract.actions,
+        &concrete.actions,
+        |a| &a.name,
+        &options.actions,
+    )?;
+    let mut visible = HashSet::new();
+    for (action, other) in &actions {
+        if action.actor != other.actor {
+            return Err(Error::new(format!(
+                "actor differs for mapped actions {} and {}",
+                action.name, other.name
+            )));
+        }
+        visible.insert(other.name.as_str());
+    }
+
+    // Match the entire call alphabet, including calls refused in every state.
+    let mut forward = Vec::with_capacity(contract.call_count());
+    let mut reverse = vec![None; concrete.call_count()];
+    for (i, call) in contract.calls.iter().enumerate() {
+        let i = index32(i);
+        let name = &actions[call.action].1.name;
+        let args = CallArguments::Named(named_values(contract, i));
+        let target = resolve_call(concrete, &ActionCall::new(name, args)).map_err(|error| {
+            Error::new(format!(
+                "{} has no matching call in concrete action {name}: {}",
+                contract.call_text(i),
+                error.message
+            ))
+        })?;
+        forward.push(target);
+        reverse[at(target)] = Some(i);
+    }
+    for (i, mapped) in reverse.iter().enumerate() {
+        if mapped.is_none() && visible.contains(concrete.call_action(index32(i))) {
+            return Err(Error::new(format!(
+                "concrete call {} is outside the abstract action signature",
+                concrete.call_text(index32(i))
+            )));
+        }
+    }
+    Ok(Calls { forward, reverse })
 }
 
 struct Visit {
@@ -31,84 +127,160 @@ struct Visit {
     parent: Option<(usize, u32)>,
 }
 
-fn mismatch(
-    contract: &Verification,
-    concrete: &Verification,
-    reverse: &[Option<u32>],
-    seen: &[Visit],
-    mut here: usize,
-    message: String,
-) -> Error {
-    use std::fmt::Write as _;
-    let mut path = Vec::new();
-    while let Some((parent, call)) = seen[here].parent {
-        path.push((here, call));
-        here = parent;
+struct Comparison<'a> {
+    contract: &'a Verification,
+    concrete: &'a Verification,
+    fields: Vec<(&'a FieldInfo, &'a FieldInfo)>,
+    calls: Calls,
+}
+
+impl Comparison<'_> {
+    fn observation_difference(&self, (a, b): (u32, u32)) -> Option<String> {
+        let left = self.contract.graph.state(a);
+        let right = self.concrete.graph.state(b);
+        for &(field, other) in &self.fields {
+            // The two models intern symbols independently. Decode only visible
+            // fields, then compare them as observations of the abstract type.
+            let expected = self.contract.model.decode_field(field, left);
+            let actual = self.concrete.model.decode_field(other, right);
+            if !observation_matches(&field.kind, &expected, &actual) {
+                return Some(format!(
+                    "concrete {} is {}, but abstract {} is {}",
+                    other.name,
+                    actual.source(),
+                    field.name,
+                    expected.source()
+                ));
+            }
+        }
+        None
     }
-    let mut detail = format!(
-        "{message}\npaired witness (abstract | concrete):\n  initially {} | {}",
-        crate::display_state(&contract.state(0)),
-        crate::display_state(&concrete.state(0))
-    );
-    for (index, call) in path.into_iter().rev() {
-        let (a, b) = seen[index].state;
-        let left =
-            reverse[at(call)].map_or_else(|| "(stutter)".to_owned(), |id| contract.call_text(id));
-        let _ = write!(
-            detail,
-            "\n  {left} | {}  ->  {} | {}",
-            concrete.call_text(call),
-            crate::display_state(&contract.state(a)),
-            crate::display_state(&concrete.state(b))
+
+    fn mismatch(&self, seen: &[Visit], mut here: usize, message: String) -> Error {
+        let mut path = Vec::new();
+        while let Some((parent, call)) = seen[here].parent {
+            path.push((here, call));
+            here = parent;
+        }
+        let mut left = self.contract.state(0);
+        let mut right = self.concrete.state(0);
+        let mut detail = format!(
+            "{message}\npaired witness (abstract | concrete):\n  initially {} | {}",
+            crate::display_state(&left),
+            crate::display_state(&right)
         );
+        for (index, call) in path.into_iter().rev() {
+            let (a, b) = seen[index].state;
+            let abstract_call = self.calls.reverse[at(call)]
+                .map_or_else(|| "(stutter)".to_owned(), |id| self.contract.call_text(id));
+            let next_left = self.contract.state(a);
+            let next_right = self.concrete.state(b);
+            let _ = write!(
+                detail,
+                "\n  {abstract_call} | {}  ->  {} | {}",
+                self.concrete.call_text(call),
+                crate::display_changes(&left, &next_left),
+                crate::display_changes(&right, &next_right)
+            );
+            left = next_left;
+            right = next_right;
+        }
+        Error::of(ErrorKind::Violation, None, detail)
     }
-    Error::of(ErrorKind::Violation, None, detail)
+
+    fn search(&self, limit: usize) -> Result<Refinement> {
+        let mut seen = vec![Visit {
+            state: (0, 0),
+            parent: None,
+        }];
+        let mut visited = HashSet::from([(0, 0)]);
+        let mut layer = 0..1;
+        let mut exhausted = false;
+        loop {
+            // Compare all observations at depth d before asking a call at
+            // depth d+1. Otherwise a longer refusal can hide a shorter witness.
+            for here in layer.clone() {
+                if let Some(message) = self.observation_difference(seen[here].state) {
+                    return Err(self.mismatch(&seen, here, message));
+                }
+            }
+
+            // Even a partial layer can contain a counterexample. Never
+            // expand it or claim success if any of its pairs were omitted.
+            if exhausted {
+                return Err(Error::of(
+                    ErrorKind::Limit,
+                    None,
+                    format!(
+                        "refinement exceeds {} (raise --max-pairs to compare more)",
+                        crate::counted(limit, "state pair", "state pairs")
+                    ),
+                ));
+            }
+            if layer.is_empty() {
+                return Ok(Refinement {
+                    state_pairs: seen.len(),
+                });
+            }
+            let next = layer.end;
+            for here in layer {
+                let (a, b) = seen[here].state;
+                for edge in self.contract.graph.out(a) {
+                    let call = self.calls.forward[at(edge.call)];
+                    if self.concrete.graph.target(b, call).is_none() {
+                        return Err(self.mismatch(
+                            &seen,
+                            here,
+                            format!(
+                                "concrete rejects {}, but abstract accepts {}",
+                                self.concrete.call_text(call),
+                                self.contract.call_text(edge.call)
+                            ),
+                        ));
+                    }
+                }
+                for edge in self.concrete.graph.out(b) {
+                    let next_a = match self.calls.reverse[at(edge.call)] {
+                        None => a,
+                        Some(call) => self.contract.graph.target(a, call).ok_or_else(|| {
+                            self.mismatch(
+                                &seen,
+                                here,
+                                format!(
+                                    "concrete accepts {}, but abstract rejects {}",
+                                    self.concrete.call_text(edge.call),
+                                    self.contract.call_text(call)
+                                ),
+                            )
+                        })?,
+                    };
+                    let pair = (next_a, edge.to);
+                    // A refusal is already decidable at this pair. Finish
+                    // checking the layer even if another pair won't fit.
+                    if seen.len() == limit {
+                        exhausted |= !visited.contains(&pair);
+                    } else if visited.insert(pair) {
+                        seen.push(Visit {
+                            state: pair,
+                            parent: Some((here, edge.call)),
+                        });
+                    }
+                }
+            }
+            layer = next..seen.len();
+        }
+    }
 }
 
-fn correspondence<'a>(
-    kind: &str,
-    abstract_names: impl Iterator<Item = &'a str>,
-    concrete_names: impl Iterator<Item = &'a str>,
-    mapping: &'a BTreeMap<String, String>,
-) -> Result<BTreeMap<&'a str, &'a str>> {
-    let available: HashSet<_> = concrete_names.collect();
-    let mut used = HashSet::new();
-    let mut result = BTreeMap::new();
-    for name in abstract_names {
-        let wanted = mapping.get(name).map_or(name, String::as_str);
-        if !available.contains(wanted) {
-            return Err(Error::new(format!(
-                "abstract {kind} {name} has no matching concrete {kind} {wanted}"
-            )));
-        }
-        if !used.insert(wanted) {
-            return Err(Error::new(format!(
-                "several abstract {kind}s map to {wanted}"
-            )));
-        }
-        result.insert(name, wanted);
-    }
-    if let Some(key) = mapping
-        .keys()
-        .find(|key| !result.contains_key(key.as_str()))
-    {
-        return Err(Error::new(format!(
-            "unknown abstract {kind} in mapping: {key}"
-        )));
-    }
-    Ok(result)
-}
-
-/// Verify both specs, then compare reachable pairs breadth first. Each visible
-/// call must agree on acceptance and refusal; concrete-only calls are private
-/// and must preserve the abstract observations. Liveness is checked on each
-/// input independently. The simulation compares safety observations and does
-/// not establish liveness refinement.
+/// Verify both specs on their full graphs, then compare reachable pairs.
+/// Each visible call must agree on acceptance and refusal. Private concrete
+/// calls must preserve all abstract observations, including future call
+/// outcomes. Each spec's liveness properties are checked independently.
 ///
 /// # Errors
 ///
-/// Returns a mismatch with its paired path, a specification or mapping error,
-/// or a limit error when exploration cannot complete.
+/// Returns the first verification or mapping error, a shortest mismatch
+/// (counting private calls too), or a limit error if the search is incomplete.
 pub fn refine(
     abstract_spec: &Spec,
     concrete_spec: &Spec,
@@ -119,159 +291,17 @@ pub fn refine(
     }
     let contract = verify(abstract_spec)?;
     let concrete = verify(concrete_spec)?;
-    let fields = correspondence(
-        "field",
-        contract.model.fields.iter().map(|f| f.name.as_str()),
-        concrete.model.fields.iter().map(|f| f.name.as_str()),
-        &options.fields,
-    )?;
-    let observations: Vec<_> = contract
-        .model
-        .fields
-        .iter()
-        .map(|field| (field, fields[field.name.as_str()]))
-        .collect();
-    let actions = correspondence(
-        "action",
-        contract.model.actions.iter().map(|a| a.name.as_str()),
-        concrete.model.actions.iter().map(|a| a.name.as_str()),
-        &options.actions,
-    )?;
-    for action in &contract.model.actions {
-        let target = actions[action.name.as_str()];
-        let implementation = concrete
-            .model
-            .actions
-            .iter()
-            .find(|other| other.name == target)
-            .ok_or_else(|| Error::new(format!("missing concrete action {target}")))?;
-        if action.actor != implementation.actor {
-            return Err(Error::new(format!(
-                "actor differs for mapped actions {} and {target}",
-                action.name
-            )));
-        }
+    Comparison {
+        contract: &contract,
+        concrete: &concrete,
+        fields: correspondence(
+            "field",
+            &contract.model.fields,
+            &concrete.model.fields,
+            |f| &f.name,
+            &options.fields,
+        )?,
+        calls: match_calls(&contract.model, &concrete.model, options)?,
     }
-    let mut forward = Vec::with_capacity(contract.model.call_count());
-    let mut reverse = vec![None; concrete.model.call_count()];
-    for i in 0..contract.model.call_count() {
-        let i = index32(i);
-        let name = actions[contract.model.call_action(i)];
-        let call = resolve_call(
-            &concrete.model,
-            &ActionCall::new(name, CallArguments::Named(named_values(&contract.model, i))),
-        )
-        .map_err(|_| {
-            Error::new(format!(
-                "{} has no matching call in concrete action {name}",
-                contract.call_text(i)
-            ))
-        })?;
-        forward.push(call);
-        reverse[at(call)] = Some(i);
-    }
-    let visible: HashSet<_> = actions.values().copied().collect();
-    for (i, mapped) in reverse.iter().enumerate() {
-        if mapped.is_none() && visible.contains(concrete.model.call_action(index32(i))) {
-            return Err(Error::new(format!(
-                "concrete call {} is outside the abstract action signature",
-                concrete.call_text(index32(i))
-            )));
-        }
-    }
-
-    let mut seen = vec![Visit {
-        state: (0, 0),
-        parent: None,
-    }];
-    let mut visited = HashSet::from([(0, 0)]);
-    let mut here = 0;
-    while here < seen.len() {
-        let (a, b) = seen[here].state;
-        let expected = contract.state(a);
-        let actual = concrete.state(b);
-        for &(field, concrete_name) in &observations {
-            let abstract_name = field.name.as_str();
-            if !observation_matches(
-                &field.kind,
-                &expected[abstract_name],
-                &actual[concrete_name],
-            ) {
-                return Err(mismatch(
-                    &contract,
-                    &concrete,
-                    &reverse,
-                    &seen,
-                    here,
-                    format!(
-                        "concrete {concrete_name} is {}, but abstract {abstract_name} is {}",
-                        actual[concrete_name], expected[abstract_name]
-                    ),
-                ));
-            }
-        }
-        let abstract_edges = contract.graph.out(a);
-        let concrete_edges = concrete.graph.out(b);
-        for edge in abstract_edges {
-            let call = forward[at(edge.call)];
-            if concrete_edges
-                .binary_search_by_key(&call, |e| e.call)
-                .is_err()
-            {
-                return Err(mismatch(
-                    &contract,
-                    &concrete,
-                    &reverse,
-                    &seen,
-                    here,
-                    format!(
-                        "concrete rejects {}, but abstract accepts {}",
-                        concrete.call_text(call),
-                        contract.call_text(edge.call)
-                    ),
-                ));
-            }
-        }
-        for edge in concrete_edges {
-            let next_a = match reverse[at(edge.call)] {
-                None => a,
-                Some(call) => abstract_edges
-                    .binary_search_by_key(&call, |e| e.call)
-                    .ok()
-                    .map(|i| abstract_edges[i].to)
-                    .ok_or_else(|| {
-                        mismatch(
-                            &contract,
-                            &concrete,
-                            &reverse,
-                            &seen,
-                            here,
-                            format!(
-                                "concrete accepts {}, but abstract rejects {}",
-                                concrete.call_text(edge.call),
-                                contract.call_text(call)
-                            ),
-                        )
-                    })?,
-            };
-            let pair = (next_a, edge.to);
-            if visited.insert(pair) {
-                if seen.len() >= options.max_pairs {
-                    return Err(Error::of(
-                        ErrorKind::Limit,
-                        None,
-                        format!("refinement exceeds {} state pairs", options.max_pairs),
-                    ));
-                }
-                seen.push(Visit {
-                    state: pair,
-                    parent: Some((here, edge.call)),
-                });
-            }
-        }
-        here += 1;
-    }
-    Ok(Refinement {
-        state_pairs: seen.len(),
-    })
+    .search(options.max_pairs)
 }

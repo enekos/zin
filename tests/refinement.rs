@@ -1,4 +1,4 @@
-use zin::{ErrorKind, RefinementOptions, parse, refine};
+use zin::{ErrorKind, RefinementOptions, parse, refine, verify};
 
 const CONTRACT: &str = "system \"Contract\"\nstate\n  on: boolean initially false\naction light\n  only when not on\n  on becomes true\n";
 const CONCRETE: &str = "system \"Concrete\"\nstate\n  lit: boolean initially false\n  phase: boolean initially false\naction flip\n  only when not lit\n  lit becomes true\naction poll\n  phase becomes not phase\n";
@@ -17,6 +17,104 @@ fn compare(concrete: &str, max_pairs: usize) -> zin::Result<zin::Refinement> {
 fn accepts_renaming_and_hidden_steps() {
     assert_eq!(compare(CONCRETE, 4).unwrap().state_pairs, 4);
     assert_eq!(compare(CONCRETE, 3).unwrap_err().kind, ErrorKind::Limit);
+}
+
+#[test]
+fn a_private_step_can_change_a_later_refusal_without_changing_visible_state() {
+    let changed = CONCRETE.replace("not lit", "not lit and not phase");
+    let err = compare(&changed, 4).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Violation);
+    assert!(err.message.contains("(stutter) | poll"), "{err}");
+    assert!(
+        err.message
+            .contains("concrete rejects flip, but abstract accepts light"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_one_step_observation_beats_a_two_step_refusal() {
+    let old = format!("{CONTRACT}action pulse\n  on becomes false\n");
+    let new = old
+        .replace("  only when not on\n", "")
+        .replace("on becomes false", "on becomes true");
+    let err = refine(
+        &parse(&old).unwrap(),
+        &parse(&new).unwrap(),
+        &Default::default(),
+    )
+    .unwrap_err();
+    // light, light distinguishes the two too, but pulse alone is enough.
+    assert_eq!(err.kind, ErrorKind::Violation);
+    assert!(err.message.contains("pulse | pulse"), "{err}");
+    assert!(!err.message.contains("light | light"), "{err}");
+}
+
+#[test]
+fn an_initial_refusal_needs_no_second_pair_in_either_direction() {
+    let old = parse(&format!(
+        "{CONTRACT}action pulse\n  only when on\n  on becomes false\n"
+    ))
+    .unwrap();
+    let new = parse(&format!("{CONTRACT}action pulse\n  on becomes false\n")).unwrap();
+    let options = RefinementOptions {
+        max_pairs: 1,
+        ..Default::default()
+    };
+    for (a, b) in [(&old, &new), (&new, &old)] {
+        let err = refine(a, b, &options).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+        assert!(err.message.contains("pulse"), "{err}");
+    }
+}
+
+#[test]
+fn check_observations_already_in_budget_before_reporting_the_limit() {
+    // The pair reached by flip fits, but the pair reached by poll does not.
+    let broken = CONCRETE.replace("lit becomes true", "lit becomes false");
+    let err = compare(&broken, 2).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+    assert!(err.message.contains("light | flip"), "{err}");
+    assert_eq!(compare(&broken, 1).unwrap_err().kind, ErrorKind::Limit);
+}
+
+#[test]
+fn passing_properties_and_scenarios_can_still_hide_a_breaking_change() {
+    let account = include_str!("../examples/account.zin");
+    let ledger = include_str!("../examples/ledger.zin");
+    for (source, changed, prefix, refused) in [
+        (
+            account,
+            account.replacen(
+                "only when status is open",
+                "only when status is open\n  only when not (balance is 1 and amount is 2)",
+                1,
+            ),
+            "deposit(1)",
+            "deposit(2)",
+        ),
+        (
+            ledger,
+            ledger.replace("holds at most 2", "holds at most 1"),
+            "pay(p1)",
+            "pay(p2)",
+        ),
+    ] {
+        let baseline = parse(source).unwrap();
+        let candidate = parse(&changed).unwrap();
+        verify(&baseline).unwrap();
+        verify(&candidate).unwrap();
+        let err = refine(&baseline, &candidate, &Default::default()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Violation);
+        assert!(
+            err.message.contains(&format!("{prefix} | {prefix}")),
+            "{err}"
+        );
+        assert!(
+            err.message.contains(&format!("concrete rejects {refused}")),
+            "{err}"
+        );
+    }
 }
 
 #[test]
@@ -56,9 +154,41 @@ fn cli_compares_same_spec_and_rejects_bad_mapping() {
         args.extend_from_slice(extra);
         zin::cli::run(&args.into_iter().map(str::to_owned).collect::<Vec<_>>())
     };
-    assert_eq!(run(&[]).code, 0);
+    let same = run(&["--max-pairs", "22"]);
+    assert_eq!(same.code, 0, "{}", same.stderr);
+    assert!(same.stdout.contains("22 reachable state pairs"));
     assert_eq!(run(&["--field", "typo=balance"]).code, 2);
-    assert_eq!(run(&["--max-pairs", "1"]).code, 2);
+    for limit in ["0", "1", "21", "-1", "many"] {
+        let out = run(&["--max-pairs", limit]);
+        assert_eq!(out.code, 2, "{limit}");
+        assert!(out.stdout.is_empty());
+    }
+    assert_eq!(run(&["--max-pairs", "1", "--max-pairs", "100"]).code, 2);
+    assert_eq!(run(&["--field", "balance=status"]).code, 2);
+    assert_eq!(run(&["--action", "close=reopen"]).code, 2);
+    assert_eq!(
+        run(&["--action", "close=close", "--action", "close=close"]).code,
+        2
+    );
+}
+
+#[test]
+fn actors_and_complete_signatures_must_match_even_for_disabled_actions() {
+    let old = "system \"A\"\nstate\n  on: boolean initially false\naction pulse(n: 1..2) by worker\n  only when on\n  on becomes false\n";
+    let a = parse(old).unwrap();
+    for change in [
+        old.replace("worker", "admin"),
+        old.replace(" by worker", ""),
+        old.replace("n: 1..2", "m: 1..2"),
+        old.replace("1..2", "1..1"),
+        old.replace("1..2", "1..3"),
+    ] {
+        let b = parse(&change).unwrap();
+        verify(&b).unwrap();
+        let err = refine(&a, &b, &Default::default()).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Spec, "{err}");
+        assert!(err.message.contains("pulse"), "{err}");
+    }
 }
 
 #[test]
@@ -114,13 +244,18 @@ action paint
 /// of the checker's graph and product search.
 #[test]
 fn refinement_agrees_with_observing_every_short_word() {
-    fn outcomes(table: &[[usize; 2]; 2], state: usize, depth: usize, out: &mut Vec<usize>) {
-        if depth == 0 {
+    fn outcomes(
+        table: &[[usize; 2]; 2],
+        state: usize,
+        depth: usize,
+        out: &mut Vec<(usize, usize)>,
+    ) {
+        if depth == 4 {
             return;
         }
         for &next in &table[state] {
-            out.push(next);
-            outcomes(table, if next == 2 { state } else { next }, depth - 1, out);
+            out.push((depth + 1, next));
+            outcomes(table, if next == 2 { state } else { next }, depth + 1, out);
         }
     }
 
@@ -141,20 +276,32 @@ fn refinement_agrees_with_observing_every_short_word() {
             source.push_str(&format!("action {name}\n  only when if q is 0 then {} else {}\n  q becomes if q is 0 then {} else {}\n", a != 2, b != 2, a.min(1), b.min(1)));
         }
         let mut signature = Vec::new();
-        outcomes(&table, 0, 4, &mut signature);
+        outcomes(&table, 0, 0, &mut signature);
         models.push((parse(&source).unwrap(), signature));
     }
     for (a, (contract, expected)) in models.iter().enumerate() {
         for (b, (concrete, actual)) in models.iter().enumerate() {
             let result = refine(contract, concrete, &Default::default());
-            if actual == expected {
-                assert!(result.is_ok(), "tables {a}, {b}: {result:?}");
-            } else {
+            let shortest = expected
+                .iter()
+                .zip(actual)
+                .filter(|(left, right)| left != right)
+                .map(|((depth, _), _)| *depth)
+                .min();
+            if let Some(length) = shortest {
+                let err = result.unwrap_err();
+                assert_eq!(err.kind, ErrorKind::Violation, "tables {a}, {b}");
+                // Every agreed call produces a step. A refusal mismatch
+                // names the final attempted call in the diagnostic instead.
+                let steps = err.message.matches("  ->  ").count();
+                let refusal = err.message.contains(" rejects ");
                 assert_eq!(
-                    result.unwrap_err().kind,
-                    ErrorKind::Violation,
-                    "tables {a}, {b}"
+                    steps + usize::from(refusal),
+                    length,
+                    "tables {a}, {b}: {err}"
                 );
+            } else {
+                assert!(result.is_ok(), "tables {a}, {b}: {result:?}");
             }
         }
     }
