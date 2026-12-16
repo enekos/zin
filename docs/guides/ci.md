@@ -52,6 +52,20 @@ binary at all.
 
 `zin check` takes several files and checks each. `zin audit` takes one specification per run.
 
+## Check a contract change
+
+When existing callers must keep working, compare the proposed specification with the
+one on the base branch. Build a version of Zin that includes [`refine`](../reference/cli.md#zin-refine)
+and fetch the base revision. For a self-contained specification, run from the repository root.
+
+```sh
+git show origin/main:examples/account.zin | zin refine - examples/account.zin
+```
+
+For specifications with includes, check out the base revision in a separate directory and
+pass both file paths so each version loads its own included files. Treat both a mismatch
+(exit `1`) and an incomplete comparison (exit `2`) as a failed check.
+
 ## Machine-readable results
 
 `zin check --format json` prints one result per file in the

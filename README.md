@@ -91,7 +91,11 @@ any [binding](docs/bindings/index.md).
 
 ## Commands
 
-`zin check`, `plan`, `observe`, `trace`, `linearize`, `audit`, `init`,
+Changing a specification? Run [`zin refine old.zin new.zin`](docs/reference/cli.md#zin-refine)
+to find the shortest sequence that changes a visible field or a call's outcome,
+even when both versions pass their own checks.
+
+`zin check`, `refine`, `plan`, `observe`, `trace`, `linearize`, `audit`, `init`,
 `report`, `diagram` and `explain`. Every command, flag and exit code is in the
 [command-line reference](docs/reference/cli.md).
 
