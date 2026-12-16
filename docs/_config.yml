@@ -91,3 +91,5 @@ defaults:
     values: { title: component.type_conflict, nav_order: 11, parent: Diagnostic codes, grand_parent: Reference }
   - scope: { path: "errors/component.parameter_conflict.md" }
     values: { title: component.parameter_conflict, nav_order: 12, parent: Diagnostic codes, grand_parent: Reference }
+  - scope: { path: "errors/actor.unknown.md" }
+    values: { title: actor.unknown, parent: Diagnostic codes, grand_parent: Reference, nav_exclude: true }
