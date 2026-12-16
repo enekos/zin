@@ -456,14 +456,17 @@ impl Model {
     }
 
     pub(crate) fn decode(&self, state: &[i64]) -> State {
-        let mut decoded = State::new();
-        for field in &self.fields {
-            let slots = state
-                .get(field.offset..field.offset + field.kind.width())
-                .unwrap_or_default();
-            decoded.insert(field.name.clone(), self.decode_value(&field.kind, slots));
-        }
-        decoded
+        self.fields
+            .iter()
+            .map(|field| (field.name.clone(), self.decode_field(field, state)))
+            .collect()
+    }
+
+    pub(crate) fn decode_field(&self, field: &FieldInfo, state: &[i64]) -> Value {
+        let slots = state
+            .get(field.offset..field.offset + field.kind.width())
+            .unwrap_or_default();
+        self.decode_value(&field.kind, slots)
     }
 
     /// The value held in `slots`, laid out as `kind` lays it out.

@@ -17,6 +17,7 @@ nav_order: 1
 
 ```text
 zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
+zin refine <abstract> <concrete> [--field old=new] [--action old=new] [--max-pairs N]
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N]
          [--step-budget N] [--pair-limit N] [--component NAME] [--observe FIELDS]
 zin observe <spec> [--fields a,b] [--component NAME]
@@ -35,7 +36,7 @@ zin --version
 | Code | Meaning |
 | --- | --- |
 | `0` | ok |
-| `1` | the specification or the implementation is wrong: a property fails, a mutant survives, a trace diverges, states are blind |
+| `1` | the specification or the implementation is wrong: a property fails, a mutant survives, a trace diverges, two models disagree, states are blind |
 | `2` | the input could not be used: a syntax or type error, a missing file, a bad flag, a limit |
 
 Every command that takes a specification reads it with its `include` files. `-` in place of a path
@@ -75,6 +76,45 @@ ok Library loan: 15 states, 26 transitions, 4 properties, 2 scenarios
 After a successful check, `zin check` also prints notes: actions never enabled in any reachable state,
 reads that can find no value and that nothing guards, and why symmetry reduction was not used. See
 [diagnostics](../language/diagnostics.md).
+
+## `zin refine`
+
+Use `zin refine old.zin new.zin` to check a model change against an existing contract.
+Both specifications can pass `zin check` even when the new one refuses a call that used to work.
+
+For example, reduce the channel capacity in the ledger example from two payments to one.
+Both versions pass their properties and scenarios. After the first payment, the second is
+now refused. From the repository root, try the change without editing the file.
+
+```console
+$ sed 's/holds at most 2/holds at most 1/' examples/ledger.zin | zin refine examples/ledger.zin -
+violation: concrete rejects pay(p2), but abstract accepts pay(p2)
+paired witness (abstract | concrete):
+  initially credited=0, paid=[], payments=[], retried=[], seen=[] | credited=0, paid=[], payments=[], retried=[], seen=[]
+  pay(p1) | pay(p1)  ->  paid=[p1], payments=[p1] | paid=[p1], payments=[p1]
+```
+
+The left side is the old (abstract) contract. The right side is the new (concrete) model.
+Zin checks each model independently, then compares their full graphs starting at the initial states.
+
+| Flag | Meaning |
+| --- | --- |
+| `--field balance=credit` | Read the new field `credit` as the old `balance`. |
+| `--action deposit=add` | Compare `deposit` with `add`. Both must have the same actor and accept the same argument names and domains. Parameter order may differ. |
+| `--max-pairs N` | Compare up to `N` distinct reachable state pairs, including the initial pair. The default is 1,000,000. Each model's own exploration limits still apply. |
+
+Repeat a mapping flag for each rename. All other names match by identity. Every old field
+and action needs its own distinct target. At each pair, the old fields must agree, with sets
+compared by membership and lists by position. Both models must accept and refuse the same
+mapped calls. Extra fields are hidden. Extra actions can change hidden state, but must preserve
+the visible fields and all future call outcomes. The witness marks these private steps as `(stutter)`
+on the left.
+
+A mismatch exits `1` with a shortest distinguishing sequence, counting private steps.
+The first line names the difference. For a refusal, the paired steps show how to reach the
+state where the call differs. An invalid mapping or an exhausted limit exits `2`.
+A pass establishes agreement for finite observations. It gives no guarantee that a private
+action cannot run forever or that the new model preserves fairness or liveness.
 
 ## `zin plan`
 

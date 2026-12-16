@@ -28,6 +28,8 @@ usage:
                                         state satisfying the always/never properties keeps them;
                                         --require-inductive requires a nonempty inductive invariant;
                                         --fix applies each fix a diagnostic is sure of
+  zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
+                                        compare visible state and accepted or refused calls
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
            [--component NAME] [--observe FIELDS] [--restore]
                                         derive the conformance test plan (JSON);
@@ -1147,6 +1149,58 @@ fn diagram(args: &[String]) -> Result<Output> {
     Ok(ok(sequence_diagram(&verification, run)))
 }
 
+fn refinement(args: &[String]) -> Result<Output> {
+    let arguments = Arguments::parse(args, &["field", "action", "max-pairs"])?;
+    let [contract, concrete] = arguments.positional.as_slice() else {
+        return Err(Error::usage(
+            "refine needs an abstract and a concrete specification",
+        ));
+    };
+    if contract == "-" && concrete == "-" {
+        return Err(Error::usage("only one specification can come from stdin"));
+    }
+    let mut options = crate::RefinementOptions::default();
+    let mut limit = None;
+    for (flag, value) in &arguments.options {
+        if flag == "max-pairs" {
+            if limit.replace(value).is_some() {
+                return Err(Error::usage("give --max-pairs only once"));
+            }
+            continue;
+        }
+        let (from, to) = value
+            .split_once('=')
+            .filter(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('='))
+            .ok_or_else(|| Error::usage(format!("--{flag} needs abstract=concrete")))?;
+        let table = if flag == "action" {
+            &mut options.actions
+        } else {
+            &mut options.fields
+        };
+        if table.insert(from.to_owned(), to.to_owned()).is_some() {
+            return Err(Error::usage(format!(
+                "duplicate --{flag} mapping for {from}"
+            )));
+        }
+    }
+    if let Some(value) = limit {
+        options.max_pairs = value
+            .parse()
+            .ok()
+            .filter(|n| *n > 0)
+            .ok_or_else(|| Error::usage("--max-pairs needs a positive integer"))?;
+    }
+    let checked = crate::refine(&load_spec(contract)?, &load_spec(concrete)?, &options)?;
+    Ok(ok(format!(
+        "ok {concrete} refines {contract}: {}\n",
+        crate::counted(
+            checked.state_pairs,
+            "reachable state pair",
+            "reachable state pairs"
+        )
+    )))
+}
+
 fn dispatch(args: &[String]) -> Result<Output> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Error::usage(USAGE));
@@ -1178,6 +1232,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
                 arguments.one("specification file")?,
             )?)))
         }
+        "refine" => refinement(rest),
         "diagram" => diagram(rest),
         "explain" => explain(rest),
         "--version" | "-V" | "version" => Ok(ok(format!("zin {}\n", env!("CARGO_PKG_VERSION")))),
