@@ -10,6 +10,17 @@
   million values in all. Nested quantifiers may visit at most 10 million
   combinations of values.
 
+- JSON input is read strictly: repeated object keys, leading zeros, bare
+  decimal points and raw control characters are errors. Whole numbers written
+  as `1.0` or `1e3` are integers. A trace or history line may hold 16 MiB.
+- A declared type may hold at most 4096 values and nest 64 levels deep.
+- `zin init` refuses action and parameter names it cannot write as code,
+  escapes the specification's file name in every framework and renames
+  JavaScript reserved words in generated adapters.
+- `zin check --fix --format json` keeps standard output to one JSON document.
+- A field or parameter may be named `include`. Diagrams and reports escape
+  `;`, `#`, backticks and line breaks in names.
+
 - `zin verify SPEC FILE --against REVISION` checks changed obligations against
   a verified state set. `--out` issues a standalone certificate for the revision.
   `--format json` reports work per claim and action as `safety-report/1`.

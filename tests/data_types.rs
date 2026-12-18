@@ -731,3 +731,24 @@ fn a_value_with_members_compares_with_the_enum_value_held_not_its_type() {
     assert_eq!(agree.trace.unwrap().steps.len(), 2);
     assert!(verify(&parse(&source("t is c and t is red")).unwrap()).is_ok());
 }
+
+#[test]
+fn declared_types_are_bounded_before_they_are_copied() {
+    // Each record names the one before twice, or wraps it once. Unbounded,
+    // the first takes gigabytes and the second overflows the stack.
+    let wrap = |members: &str, count: usize| {
+        let mut source = String::from("system \"Types\"\ntype t0 is 0..1\n");
+        for i in 1..=count {
+            let members = members.replace('T', &format!("t{}", i - 1));
+            source.push_str(&format!("type t{i} is a record\n{members}"));
+        }
+        source.push_str("state\n  n: 0..1 initially 0\naction step\n  n becomes 1\n");
+        source
+    };
+    let wide = error(&wrap("  a: T\n  b: T\n", 40));
+    assert!(wide.message.contains("at most 4096 values"), "{wide}");
+    let deep = error(&wrap("  a: T\n", 5_000));
+    assert!(deep.message.contains("nest at most 64 levels"), "{deep}");
+    assert!(verify(&parse(&wrap("  a: T\n  b: T\n", 11)).unwrap()).is_ok());
+    assert!(verify(&parse(&wrap("  a: T\n", 60)).unwrap()).is_ok());
+}

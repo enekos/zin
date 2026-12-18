@@ -219,3 +219,14 @@ fn fairness_audit_locates_each_clause_in_its_own_file() {
     );
     assert!(result.stdout.contains("demo.zin:3"), "{}", result.stdout);
 }
+
+#[test]
+fn an_indented_include_is_a_name_whether_read_from_a_file_or_from_text() {
+    let source = "system \"Kw\"\nstate\n  include: 0..2 initially 0\naction bump\n  only when include < 2\n  include becomes include + 1\n";
+    let p = Project::new();
+    let entry = p.write("kw.zin", source);
+    let from_file = verify(&parse_file(file(&entry)).unwrap()).unwrap();
+    let from_text = verify(&parse(source).unwrap()).unwrap();
+    assert_eq!(from_file.graph.state_count(), 3);
+    assert_eq!(from_text.graph.state_count(), 3);
+}

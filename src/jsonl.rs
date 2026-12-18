@@ -3,7 +3,10 @@
 
 use crate::json::Json;
 use crate::{Error, Result};
-use std::io::BufRead;
+use std::io::{BufRead, Read as _};
+
+/// One event or call. Without it a log with no line breaks is buffered whole.
+const MAX_LINE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// A usage error on line `line` of a log named `what` ("trace", "history").
 pub(crate) fn malformed(what: &str, line: usize, message: impl AsRef<str>) -> Error {
@@ -26,11 +29,19 @@ pub(crate) fn each_object(
     loop {
         line += 1;
         text.clear();
-        let bytes = reader
+        let bytes = (&mut reader)
+            .take(MAX_LINE_BYTES + 1)
             .read_line(&mut text)
             .map_err(|e| malformed(what, line, e.to_string()))?;
         if bytes == 0 {
             return Ok(());
+        }
+        if bytes as u64 > MAX_LINE_BYTES {
+            return Err(malformed(
+                what,
+                line,
+                format!("longer than {MAX_LINE_BYTES} bytes"),
+            ));
         }
         consumed += bytes as u64;
         if consumed > limit {

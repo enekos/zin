@@ -1,5 +1,13 @@
 name: Conformance pilots
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: pilots-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   pilots:
@@ -9,7 +17,9 @@ jobs:
       ZIN_BIN: ${{ github.workspace }}/target/debug/zin
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
       - run: cargo build --locked
       - uses: actions/setup-node@v4
         with:

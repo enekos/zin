@@ -10,6 +10,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 pub(crate) const MAX_ARGUMENT_COMBINATIONS: usize = 10_000;
 const MAX_CALLS: usize = 100_000;
 const MAX_SLOTS: usize = 4_096;
+const MAX_TYPE_DEPTH: usize = 64;
+
+/// The running width of a record or variant after one more member, refused
+/// once no state could hold it. Stops a short declaration that multiplies
+/// wide members before the whole type is built.
+fn too_wide(width: usize, member: &FieldType, line: usize) -> Result<usize> {
+    let width = width.saturating_add(member.width());
+    if width > MAX_SLOTS {
+        return Err(Error::at(
+            line,
+            format!("a type may hold at most {MAX_SLOTS} values"),
+        ));
+    }
+    Ok(width)
+}
 const MAX_QUANTIFIER_VALUES: usize = 10_000;
 const MAX_NESTED_QUANTIFIER_VALUES: usize = 10_000_000;
 
@@ -115,6 +130,28 @@ impl FieldType {
                 .iter()
                 .flat_map(|(_, members)| members)
                 .fold(1, |width, (_, kind)| width.saturating_add(kind.width())),
+        }
+    }
+
+    /// How many types deep this one nests, itself included.
+    fn depth(&self) -> usize {
+        let deepest = |members: &[(String, Self)]| {
+            members
+                .iter()
+                .map(|(_, kind)| kind.depth())
+                .max()
+                .unwrap_or(0)
+        };
+        1 + match self {
+            Self::Scalar(_) | Self::Set { .. } => 0,
+            Self::Map { value, .. } | Self::Optional(value) => value.depth(),
+            Self::List { element, .. } => element.depth(),
+            Self::Record(members) => deepest(members),
+            Self::Variant { cases, .. } => cases
+                .iter()
+                .map(|(_, members)| deepest(members))
+                .max()
+                .unwrap_or(0),
         }
     }
 
@@ -2035,6 +2072,7 @@ impl<'a> Compiler<'a> {
             TypeExpr::Variant(cases) => {
                 let mut ids = Vec::with_capacity(cases.len());
                 let mut resolved = Vec::with_capacity(cases.len());
+                let mut width = 1usize;
                 for (name, members) in cases {
                     let id = self.intern(name);
                     if ids.contains(&id) {
@@ -2043,11 +2081,11 @@ impl<'a> Compiler<'a> {
                     ids.push(id);
                     let mut fields = Vec::with_capacity(members.len());
                     for member in members {
-                        fields.push((
-                            member.name.clone(),
-                            self.resolve(&member.kind, member.line)
-                                .map_err(|e| e.within(member.span))?,
-                        ));
+                        let kind = self
+                            .resolve(&member.kind, member.line)
+                            .map_err(|e| e.within(member.span))?;
+                        width = too_wide(width, &kind, member.line)?;
+                        fields.push((member.name.clone(), kind));
                     }
                     resolved.push((name.clone(), fields));
                 }
@@ -2105,12 +2143,13 @@ impl<'a> Compiler<'a> {
             }
             TypeExpr::Record(members) => {
                 let mut resolved = Vec::with_capacity(members.len());
+                let mut width = 0usize;
                 for member in members {
-                    resolved.push((
-                        member.name.clone(),
-                        self.resolve(&member.kind, member.line)
-                            .map_err(|e| e.within(member.span))?,
-                    ));
+                    let kind = self
+                        .resolve(&member.kind, member.line)
+                        .map_err(|e| e.within(member.span))?;
+                    width = too_wide(width, &kind, member.line)?;
+                    resolved.push((member.name.clone(), kind));
                 }
                 return Ok(FieldType::Record(resolved));
             }
@@ -2254,6 +2293,20 @@ impl<'a> Compiler<'a> {
 
     fn declare_type(&mut self, declaration: &TypeDecl) -> Result<()> {
         let domain = self.resolve(&declaration.kind, declaration.line)?;
+        // Each use of a name copies the type it stands for. Declarations
+        // resolve in order, so bounding every one bounds the copies too.
+        if domain.width() > MAX_SLOTS {
+            return Err(Error::at(
+                declaration.line,
+                format!("a type may hold at most {MAX_SLOTS} values"),
+            ));
+        }
+        if domain.depth() > MAX_TYPE_DEPTH {
+            return Err(Error::at(
+                declaration.line,
+                format!("types may nest at most {MAX_TYPE_DEPTH} levels deep"),
+            ));
+        }
         if matches!(domain, FieldType::Map { .. }) {
             return Err(Error::at(
                 declaration.line,

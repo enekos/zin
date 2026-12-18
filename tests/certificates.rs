@@ -117,7 +117,7 @@ fn a_rejected_header_says_what_disagrees_without_echoing_the_file() {
     );
     assert!(stale.stderr.contains("--against"));
     let (header, rows) = text.split_once('\n').unwrap();
-    let hostile = "\u{1b}[2J".repeat(4);
+    let hostile = "\\u001b[2J".repeat(4);
     for (bad, why) in [
         (
             text.replace("safety/1", "safety/2"),
