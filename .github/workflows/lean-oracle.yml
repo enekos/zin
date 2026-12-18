@@ -31,3 +31,5 @@ jobs:
         run: |
           "$RUNNER_TEMP/lean-4.36.0-linux/bin/lean" -DwarningAsError=true --run tests/oracles/ThreeStates.lean > "$RUNNER_TEMP/three-states.csv"
           diff -u tests/oracles/three-states.csv "$RUNNER_TEMP/three-states.csv"
+          "$RUNNER_TEMP/lean-4.36.0-linux/bin/lean" -DwarningAsError=true --run tests/oracles/Fairness.lean > "$RUNNER_TEMP/fairness.csv"
+          diff -u tests/oracles/fairness.csv "$RUNNER_TEMP/fairness.csv"
