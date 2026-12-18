@@ -7,8 +7,13 @@ fn run(args: &[&str]) -> zin::cli::Output {
 }
 
 fn audit(source: &str, code: i32) -> Json {
+    audit_with(source, &[], code)
+}
+
+fn audit_with(source: &str, options: &[&str], code: i32) -> Json {
     let mut child = Command::new(env!("CARGO_BIN_EXE_zin"))
         .args(["audit", "-", "--assumptions", "--format", "json"])
+        .args(options)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -138,13 +143,26 @@ fn all_twenty_example_configurations_match_reparsing_without_the_clauses() {
                 if row.get("kind").unwrap().as_str() != Some("progress") || removed == 0 {
                     continue;
                 }
-                let trials = rows(row.get("comparison").unwrap(), "trials");
-                assert_eq!(trials.len(), count - 1);
-                let trial = trials.iter().find(|t| rows(t, "removed") == ids).unwrap();
+                // A complete comparison decides every subset: the property
+                // holds exactly when the kept clauses include a minimal set.
+                let comparison = row.get("comparison").unwrap();
+                expect(comparison, "complete", "true");
+                let holds = rows(comparison, "minimal_sets").iter().any(|set| {
+                    let Json::Array(set) = set else {
+                        panic!("{set:?}")
+                    };
+                    set.iter().all(|id| !ids.contains(id))
+                });
+                // A subset that was tried must agree with that verdict.
+                let trials = rows(comparison, "trials");
+                assert!(trials.len() < count);
+                if let Some(trial) = trials.iter().find(|t| rows(t, "removed") == ids) {
+                    expect(trial, "holds", if holds { "true" } else { "false" });
+                    assert_eq!(trial.get("trace") == Some(&Json::Null), holds);
+                }
                 // An earlier failure must not mask a wrong verdict on a later property.
                 let mut single = spec.clone();
                 single.properties = vec![claim.clone()];
-                let holds = trial.get("holds") == Some(&Json::Bool(true));
                 assert_eq!(
                     verify(&single).is_ok(),
                     holds,
@@ -257,23 +275,95 @@ fn known_failures_vacuous_checks_and_limits_are_never_reported_as_independence()
     assert_eq!(comparison(&r, 0), &Json::Null);
     let err = audit(&format!("{RACE}explore at most 1 states\n"), 2);
     expect(err.get("error").unwrap(), "kind", r#""limit""#);
-    let limited = run(&[
-        "audit",
-        "examples/request-reply.zin",
-        "--assumptions",
-        "--max-subsets",
-        "1",
-        "--format",
-        "json",
-    ]);
-    assert_eq!(limited.code, 2);
-    let report = Json::parse(&limited.stdout).unwrap();
+    // One passing trial without any clause settles every subset.
+    let settled = audit_with(
+        include_str!("../examples/request-reply.zin"),
+        &["--max-subsets", "1"],
+        0,
+    );
+    expect(comparison(&settled, 2), "minimal_sets", "[[]]");
+    assert_eq!(rows(comparison(&settled, 2), "trials").len(), 1);
+    // A failing one leaves the single omissions open.
+    let report = audit_with(RACE, &["--max-subsets", "1"], 2);
     expect(&report, "complete", "false");
-    let progress = comparison(&report, 2);
-    expect(progress, "minimal_sets", "null");
-    expect(progress, "untested", "2");
-    expect(progress, "untested_omissions", "[1,2]");
-    assert_eq!(rows(progress, "trials").len(), 1);
+    for (i, complete) in [(0, false), (1, false), (2, false), (3, false)] {
+        let progress = comparison(&report, i);
+        expect(
+            progress,
+            "complete",
+            if complete { "true" } else { "false" },
+        );
+        expect(progress, "stopped", r#""max-subsets""#);
+        expect(progress, "minimal_sets", "null");
+        expect(progress, "untested_omissions", "[1,2]");
+        assert_eq!(rows(progress, "trials").len(), 1);
+    }
+    let report = audit_with(RACE, &["--max-subsets", "2"], 2);
+    expect(comparison(&report, 0), "required", "[1]");
+    expect(comparison(&report, 0), "untested_omissions", "[2]");
+    let file = std::env::temp_dir().join(format!("zin-race-{}.zin", std::process::id()));
+    std::fs::write(&file, RACE).unwrap();
+    let path = file.to_str().unwrap();
+    let text = run(&["audit", path, "--assumptions", "--max-subsets", "2"]);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(text.code, 2);
+    assert!(
+        text.stdout
+            .contains("inconclusive: --max-subsets 2 reached after 2 trials\n  single omissions not checked: #2 right\n  required: #1 left"),
+        "{}",
+        text.stdout
+    );
+}
+
+#[test]
+fn many_clauses_are_decided_within_the_default_budget() {
+    // Twelve clauses have 4095 proper subsets. Monotonicity decides them all
+    // in at most three trials per clause, and the text shows one loop per
+    // smallest removal that breaks the property.
+    let mut source = String::from("system \"Many\"\nstate\n");
+    for i in 0..12 {
+        source += &format!("  f{i}: boolean initially false\n");
+    }
+    source += "action tick\n  f0 becomes f0\n";
+    for i in 0..12 {
+        source += &format!(
+            "action a{i}\n  assume each call eventually runs if it stays enabled\n  f{i} becomes true\n"
+        );
+    }
+    source += "must reach f0 or not f0\nmust reach f3\nmust reach f1 and f2\nmust reach f4 or f5\n";
+    let r = audit(&source, 0);
+    expect(&r, "complete", "true");
+    for (i, required, sets, trials) in [
+        (0, "[]", "[[]]", 1),
+        (1, "[4]", "[[4]]", 36),
+        (2, "[2,3]", "[[2,3]]", 36),
+        (3, "[]", "[[5],[6]]", 36),
+    ] {
+        expect(comparison(&r, i), "required", required);
+        expect(comparison(&r, i), "minimal_sets", sets);
+        expect(comparison(&r, i), "stopped", "null");
+        expect(comparison(&r, i), "untested_omissions", "[]");
+        assert!(rows(comparison(&r, i), "trials").len() <= trials, "{i}");
+    }
+    let file = std::env::temp_dir().join(format!("zin-many-{}.zin", std::process::id()));
+    std::fs::write(&file, &source).unwrap();
+    let text = run(&["audit", file.to_str().unwrap(), "--assumptions"]);
+    std::fs::remove_file(&file).unwrap();
+    assert_eq!(text.code, 0);
+    let fails: Vec<_> = text
+        .stdout
+        .lines()
+        .filter(|l| l.starts_with("  fails without"))
+        .collect();
+    assert_eq!(
+        fails,
+        [
+            "  fails without #4 a3",
+            "  fails without #2 a1",
+            "  fails without #3 a2",
+            "  fails without #5 a4 + #6 a5",
+        ]
+    );
 }
 
 #[test]

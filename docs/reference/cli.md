@@ -196,10 +196,21 @@ Each trial changes only which infinite paths count as fair. Guards, terminal sta
 implicit broker delivery promises stay fixed. See the [editor example](../guides/audit-and-observe.md#which-fairness-promises-does-a-property-need).
 
 `--max-subsets N` allows 1 to 4096 trials **per progress property** (default 256). The
-baseline already covers the full set. Zin tries the empty set, each single omission in
-source order, then the remaining subsets, skipping duplicates. With `n` explicit clauses
-a complete comparison takes `2^n - 1` trials. The audit supports up to 62 explicit clauses
-and 100,000 total trace steps. The model's state limit still applies.
+baseline already covers the full set. Keeping more promises never breaks progress, so a
+set that contains a sufficient set is sufficient and a set inside a failing set fails.
+Zin tries the empty set, then each single omission in source order. After that it picks
+a subset no trial has settled, shrinks it to a minimal sufficient set or grows it to a
+largest failing set, and repeats until every subset is settled. A property that needs no
+explicit fairness takes one trial. Otherwise expect about `n` trials for the omissions
+plus up to `n` for each minimal sufficient set and each largest failing set, where `n`
+is the number of explicit clauses.
+
+The audit supports up to 62 explicit clauses. A comparison is incomplete when it runs
+out of trials, when the report's 100,000 trace steps are used up, or when a property
+has too many alternative sets to enumerate. The model's state limit still applies.
+Before reporting a loop, Zin replays it on the graph: every step is a real transition,
+the loop closes, the goal is never reached after the trigger, and the loop honors every
+promise that remains.
 
 | Exit | Meaning with `--assumptions` |
 | --- | --- |
@@ -220,14 +231,19 @@ expected violations. A failed baseline stops the audit. On a check or audit erro
 - `properties` gives each passing property's text, span and kind. Safety, reachability
   and vacuous claims have `comparison: null`. Known violations stay in `baseline`.
 - For progress, `comparison.required` lists IDs whose individual omission caused a
-  failure. `minimal_sets` lists all inclusion-minimal sufficient sets. `[[1],[2]]` means
-  either clause alone suffices. `[[]]` means no explicit clause is needed.
-- Each entry in `trials` records `kept`, `removed`, `holds` and `trace`. A failing trace
-  gives the initial state, calls and resulting states. `loop_from` is the zero-based
-  index of the first repeating step.
-- If the trial budget runs out, `complete` is false for the comparison and report.
-  `untested` counts remaining subsets, `untested_omissions` names unchecked single
-  omissions and `minimal_sets` is `null`. The tested trials remain available.
+  failure. `minimal_sets` lists all inclusion-minimal sufficient sets, smallest first.
+  `[[1],[2]]` means either clause alone suffices. `[[]]` means no explicit clause is
+  needed. In a complete comparison a subset holds exactly when it contains one of them.
+- `trials` lists only the subsets Zin checked, in the order it tried them. Each entry
+  records `kept`, `removed`, `holds` and `trace`. A failing trace gives the initial
+  state, calls and resulting states. `loop_from` is the zero-based index of the first
+  repeating step. The text report prints a loop only for failing trials whose `removed`
+  set contains no smaller failing removal. In a complete comparison those are all the
+  smallest removals that break the property.
+- If a comparison stops early, `complete` is false for the comparison and the report.
+  `stopped` is `max-subsets`, `trace-steps` or `search-space` (`null` when complete),
+  `untested_omissions` names single omissions that were not reached and `minimal_sets`
+  is `null`. The tested trials remain available.
 
 ## `zin init`
 

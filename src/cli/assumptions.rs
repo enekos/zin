@@ -2,7 +2,9 @@ use super::{
     Arguments, Output, error_json, known_text, load_spec, span_json, trace_json, verification_json,
 };
 use crate::ast::Fairness;
-use crate::properties::assumptions::{Catalog, Clause, Finding, Report, Scope, audit};
+use crate::properties::assumptions::{
+    Catalog, Clause, Finding, MAX_TRACE_STEPS, Progress, Report, Scope, Stop, audit,
+};
 use crate::{Error, Json, Result, Spec, Verification};
 use std::fmt::Write as _;
 
@@ -95,6 +97,14 @@ fn classification(finding: &Finding) -> &'static str {
     }
 }
 
+fn stop(result: &Progress) -> Option<&'static str> {
+    result.stopped.map(|stop| match stop {
+        Stop::Trials => "max-subsets",
+        Stop::SearchSpace => "search-space",
+        Stop::TraceSteps => "trace-steps",
+    })
+}
+
 fn text(spec: &Spec, verified: &Verification, report: &Report, budget: usize) -> String {
     let mut out = format!(
         "baseline ok {}\n{}",
@@ -146,7 +156,7 @@ fn text(spec: &Spec, verified: &Verification, report: &Report, budget: usize) ->
             Finding::Progress(result) => {
                 if result.minimal == [0] {
                     out.push_str("  holds without explicit fairness\n");
-                } else if result.complete {
+                } else if result.complete() {
                     let sets = result
                         .minimal
                         .iter()
@@ -155,10 +165,19 @@ fn text(spec: &Spec, verified: &Verification, report: &Report, budget: usize) ->
                         .join(" or ");
                     let _ = writeln!(out, "  minimal sufficient sets: {sets}");
                 } else {
+                    let reason = match result.stopped {
+                        Some(Stop::SearchSpace) => {
+                            "too many alternative sets to enumerate".to_string()
+                        }
+                        Some(Stop::TraceSteps) => {
+                            format!("the report's {MAX_TRACE_STEPS} trace steps are used up")
+                        }
+                        Some(Stop::Trials) | None => format!("--max-subsets {budget} reached"),
+                    };
                     let _ = writeln!(
                         out,
-                        "  inconclusive: --max-subsets {budget} reached, {} subsets untested",
-                        catalog.full() - result.trials.len() as u64
+                        "  inconclusive: {reason} after {}",
+                        crate::counted(result.trials.len(), "trial", "trials")
                     );
                 }
                 if result.untested_omissions != 0 {
@@ -171,7 +190,9 @@ fn text(spec: &Spec, verified: &Verification, report: &Report, budget: usize) ->
                 if result.required != 0 {
                     let _ = writeln!(out, "  required: {}", names(result.required, ", "));
                 }
-                for trial in &result.trials {
+                // A larger removal that contains one of these fails for the
+                // same reason. Its trace stays in the JSON report.
+                for trial in result.smallest_regressions() {
                     if let Some(trace) = &trial.regression {
                         let _ = writeln!(
                             out,
@@ -234,16 +255,13 @@ fn comparison(catalog: &Catalog, finding: &Finding) -> Json {
         })
         .collect();
     Json::object([
-        ("complete", Json::Bool(result.complete)),
-        (
-            "untested",
-            Json::Int((catalog.full() - result.trials.len() as u64) as i64),
-        ),
+        ("complete", Json::Bool(result.complete())),
+        ("stopped", stop(result).map_or(Json::Null, Json::str)),
         ("required", ids(result.required)),
         ("untested_omissions", ids(result.untested_omissions)),
         (
             "minimal_sets",
-            if result.complete {
+            if result.complete() {
                 Json::Array(result.minimal.iter().copied().map(ids).collect())
             } else {
                 Json::Null

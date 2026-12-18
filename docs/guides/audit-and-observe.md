@@ -136,13 +136,15 @@ too. The audit shows what the proof relies on. The service still has to deliver 
 
 A property can also have alternatives. If the report says `#1 left or #2 right`, either
 promise suffices on its own. Dropping both can break progress even though neither is
-individually required. For shared actions the strongest remaining promise applies. For
-channels, removing an explicit receive promise leaves the broker's default weak delivery
-promise in place.
+individually required, and the report then shows the loop under `fails without #1 left +
+#2 right`. Each `fails without` entry is a smallest removal that breaks the property.
+For shared actions the strongest remaining promise applies. For channels, removing an
+explicit receive promise leaves the broker's default weak delivery promise in place.
 
 Try `zin audit examples/job.zin --assumptions` for two properties that hold without
-explicit fairness. Run `zin audit examples/request-reply.zin --assumptions --max-subsets 1`
-to see an incomplete comparison. It exits `2` with two subsets still untested.
+explicit fairness. One trial with every clause removed settles those. A comparison that
+runs out of trials says `inconclusive`, names the single omissions it did not reach and
+exits `2`. Raise `--max-subsets` to finish it.
 See the [CLI reference](../reference/cli.md#fairness-assumptions) for limits and JSON output.
 
 ## `zin observe`: can the tests see the state?
