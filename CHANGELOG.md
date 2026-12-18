@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- JSON input is read strictly: repeated object keys, leading zeros, bare
+  decimal points and raw control characters are errors. Whole numbers written
+  as `1.0` or `1e3` are integers. A trace or history line may hold 16 MiB.
+- A declared type may hold at most 4096 values and nest 64 levels deep.
+- `zin init` refuses action, parameter and file names it cannot write as
+  code, and renames JavaScript reserved words in generated adapters.
+- `zin check --fix --format json` keeps standard output to one JSON document.
+- A field or parameter may be named `include`. Diagrams and reports escape
+  `;`, `#`, backticks and line breaks in names.
+
 - `zin audit <spec> --assumptions` shows which fairness promises each progress
   property needs, including alternative sufficient sets and the loops that
   appear when promises are removed. Use `--format json` for `assumptions/1`.

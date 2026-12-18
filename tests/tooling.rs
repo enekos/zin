@@ -706,3 +706,36 @@ fn browser_tools_report_setup_problems_apart_from_findings() {
         );
     }
 }
+
+#[test]
+fn init_never_writes_code_that_cannot_spell_the_model() {
+    let dir = std::env::temp_dir().join(format!("zin-init-names-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let quoted = dir.join("quoted.zin");
+    std::fs::write(
+        &quoted,
+        "system \"Q\"\nstate\n  n: 0..1 initially 0\naction \"a b\"\n  n becomes 1\naction a_b\n  n becomes 0\n",
+    )
+    .unwrap();
+    let reserved = dir.join("reserved.zin");
+    std::fs::write(
+        &reserved,
+        "system \"R\"\nstate\n  n: 0..1 initially 0\naction delete(new: 0..1, class: boolean, plain: 0..1)\n  n becomes new\n",
+    )
+    .unwrap();
+    for framework in ["pytest", "jest", "go", "rust", "playwright"] {
+        let refused = cli(&["init", framework, quoted.to_str().unwrap()]);
+        assert_eq!(refused.code, 2, "{framework}");
+        assert!(refused.stderr.contains("\"a b\""), "{}", refused.stderr);
+        assert!(refused.stdout.is_empty());
+    }
+    let node = cli(&["init", "node", reserved.to_str().unwrap()]);
+    assert_eq!(node.code, 0, "{}", node.stderr);
+    assert!(
+        node.stdout
+            .contains("delete({ new: new_, class: class_, plain }) {"),
+        "{}",
+        node.stdout
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}

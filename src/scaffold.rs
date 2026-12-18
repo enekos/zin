@@ -73,12 +73,106 @@ fn pascal(name: &str) -> String {
         .collect()
 }
 
+/// The bindings of a JavaScript destructuring pattern. A reserved word
+/// cannot be a binding, so it is renamed as it is taken out.
 fn params(action: &ActionInfo) -> Vec<String> {
+    const RESERVED: &[&str] = &[
+        "arguments",
+        "await",
+        "break",
+        "case",
+        "catch",
+        "class",
+        "const",
+        "continue",
+        "debugger",
+        "default",
+        "delete",
+        "do",
+        "else",
+        "enum",
+        "eval",
+        "export",
+        "extends",
+        "false",
+        "finally",
+        "for",
+        "function",
+        "if",
+        "implements",
+        "import",
+        "in",
+        "instanceof",
+        "interface",
+        "let",
+        "new",
+        "null",
+        "package",
+        "private",
+        "protected",
+        "public",
+        "return",
+        "static",
+        "super",
+        "switch",
+        "this",
+        "throw",
+        "true",
+        "try",
+        "typeof",
+        "var",
+        "void",
+        "while",
+        "with",
+        "yield",
+    ];
     action
         .params
         .iter()
-        .map(|param| identifier(&param.name))
+        .map(|param| {
+            if RESERVED.contains(&param.name.as_str()) {
+                format!("{0}: {0}_", param.name)
+            } else {
+                identifier(&param.name)
+            }
+        })
         .collect()
+}
+
+/// Whether a scaffold can spell this model's names. Every framework turns
+/// an action into a method, a key or a match arm and writes the file name
+/// into a string, so a name that is not an identifier would produce code
+/// that does not compile or that answers to a different action.
+pub(crate) fn check(model: &Model, spec_path: &str) -> Result<()> {
+    let plain = |name: &str| {
+        name.chars()
+            .next()
+            .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+            && name
+                .chars()
+                .all(|character| character.is_ascii_alphanumeric() || character == '_')
+    };
+    for action in &model.actions {
+        let names = std::iter::once(&action.name).chain(action.params.iter().map(|p| &p.name));
+        if let Some(name) = names.into_iter().find(|name| !plain(name)) {
+            return Err(Error::usage(format!(
+                "init writes each action and parameter as code, and {} of action {} is not \
+                 a plain name; rename it or write the adapter by hand",
+                crate::Json::str(name.as_str()).to_compact(),
+                crate::Json::str(action.name.as_str()).to_compact()
+            )));
+        }
+    }
+    if spec_path
+        .chars()
+        .any(|character| matches!(character, '"' | '\\' | '{' | '}') || character.is_control())
+    {
+        return Err(Error::usage(
+            "init writes the specification's file name into the test, and this one needs \
+             escaping; rename the file",
+        ));
+    }
+    Ok(())
 }
 
 fn field_names(model: &Model) -> String {
