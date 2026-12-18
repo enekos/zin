@@ -5,8 +5,20 @@ use std::fmt::Write as _;
 
 pub const MAX_DIAGRAM_STATES: usize = 60;
 
-fn label(text: &str) -> String {
-    text.replace('"', "'").replace(['\n', '\r'], " ")
+/// Text Mermaid will show as written. `#` starts an entity and `;` ends a
+/// statement, so both go out as entities.
+pub(crate) fn label(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for character in text.chars() {
+        match character {
+            '"' => out.push('\''),
+            '\n' | '\r' => out.push(' '),
+            '#' => out.push_str("#35;"),
+            ';' => out.push_str("#59;"),
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 /// A Mermaid state diagram of the reachable states, in discovery order.
@@ -98,4 +110,15 @@ pub fn sequence_diagram(verification: &Verification, scenario: &ScenarioRun) -> 
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::label;
+
+    #[test]
+    fn labels_cannot_end_a_statement_or_start_an_entity() {
+        assert_eq!(label("a;b#c \"d\"\ne"), "a#59;b#35;c 'd' e");
+        assert_eq!(label("x#35;"), "x#35;35#59;");
+    }
 }

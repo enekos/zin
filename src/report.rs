@@ -9,7 +9,7 @@ pub fn render_markdown(verification: &Verification) -> String {
     let model = &verification.model;
     let graph = &verification.graph;
     let mut out = String::new();
-    let _ = writeln!(out, "# {}\n", model.name);
+    let _ = writeln!(out, "# {}\n", heading(&model.name));
     let _ = writeln!(
         out,
         "Every reachable state was explored: **{} states**, **{} transitions**, {} terminal.\n",
@@ -63,9 +63,15 @@ pub fn render_markdown(verification: &Verification) -> String {
         let _ = writeln!(
             out,
             "## Scenario: {}\n\n```mermaid\n{}```\n",
-            scenario.name,
+            heading(&scenario.name),
             sequence_diagram(verification, scenario)
         );
     }
     out
+}
+
+/// A name as one line of heading text: no line break to start a new block
+/// and no backtick to open a code span or fence.
+fn heading(name: &str) -> String {
+    name.replace(['\n', '\r'], " ").replace('`', "'")
 }
