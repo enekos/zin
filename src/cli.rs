@@ -34,7 +34,8 @@ usage:
   zin check <spec> --certificate FILE   create a new safety/1 proof of ordinary always/never claims
   zin prove <spec> --backend lean [--format text|lean]
                                         prove integer invariants with all numeric bounds removed
-  zin verify <spec> <certificate>       check a finite safety proof without exploration
+  zin verify <spec> <certificate> [--against REVISION]... [--out FILE] [--format text|json]
+                                        check a finite proof and reuse unchanged safety obligations
   zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
                                         compare visible state and accepted or refused calls
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]

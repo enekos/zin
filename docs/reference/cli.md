@@ -18,7 +18,7 @@ nav_order: 1
 ```text
 zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
 zin check <spec> --certificate FILE
-zin verify <spec> <certificate>
+zin verify <spec> <certificate> [--against REVISION]... [--out FILE] [--format text|json]
 zin prove <spec> --backend lean [--format text|lean]
 zin refine <abstract> <concrete> [--field old=new] [--action old=new] [--max-pairs N]
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N]
@@ -91,6 +91,17 @@ refuses existing paths and cannot be combined with `--fix` or `--symmetry on`.
 claims. One input may be `-` for standard input. Exit 0 means the cover proves these
 state invariants. Exit 1 means an obligation failed. Invalid artifacts, unsupported
 features and limits exit 2.
+
+Use `--against REVISION` to [check a change](../guides/certificates.md#rechecking-a-change).
+Each revision is compared with the same freshly verified baseline. The first
+failure stops the batch. With exactly one revision, `--out FILE` issues a new
+standalone certificate after success, with the same file creation rules.
+
+`--format json` returns `safety-report/1` with `ok` and `results` in input order,
+starting with the baseline. Each result names the file, fingerprint, scope and
+cover size. It reports `checked_calls` and `reused_calls`, with a `reused` flag
+on each invariant and action. On verification failure `ok` is false and `file`
+and `error` identify the failing input. Invalid command options go to stderr.
 
 ## `zin prove`
 

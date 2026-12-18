@@ -1,5 +1,5 @@
 use super::{Arguments, Output, load_spec, ok, read};
-use crate::{Error, Result, certificate};
+use crate::{Error, Json, Result, certificate};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -27,20 +27,107 @@ pub(super) fn save(path: &str, data: &str) -> Result<()> {
 }
 
 pub(super) fn verify(args: &[String]) -> Result<Output> {
-    let arguments = Arguments::parse(args, &[])?;
+    let arguments = Arguments::parse(args, &["against", "format", "out"])?;
     let [path, proof] = arguments.positional.as_slice() else {
         return Err(Error::usage(
             "verify needs a specification and a safety certificate",
         ));
     };
-    if path == "-" && proof == "-" {
+    let revisions = arguments
+        .options
+        .iter()
+        .filter(|(k, _)| k == "against")
+        .map(|(_, v)| v)
+        .collect::<Vec<_>>();
+    let out = arguments.option("out");
+    if let Some(output) = out
+        && (output.is_empty()
+            || output == "-"
+            || revisions.len() != 1
+            || arguments.options.iter().filter(|(k, _)| k == "out").count() != 1)
+    {
         return Err(Error::usage(
-            "the specification and certificate cannot both use standard input",
+            "--out needs one new file and exactly one --against revision",
         ));
     }
-    let spec = load_spec(path)?;
-    let text = read(proof, certificate::MAX_BYTES)?;
-    Ok(ok(certificate::verify(&spec, &text)?))
+    if [path, proof]
+        .into_iter()
+        .chain(revisions.iter().copied())
+        .filter(|p| p.as_str() == "-")
+        .count()
+        > 1
+    {
+        return Err(Error::usage("only one input may use standard input"));
+    }
+    let json = match arguments.option("format") {
+        Some("json") => true,
+        Some("text") | None => false,
+        _ => {
+            return Err(Error::usage(
+                "verify supports --format text or --format json",
+            ));
+        }
+    };
+    let mut current = path;
+    let result: Result<Output> = (|| {
+        let spec = load_spec(path)?;
+        let text = read(proof, certificate::MAX_BYTES)?;
+        let session = certificate::verify(&spec, &text)?;
+        let mut stdout = String::new();
+        let mut results = Vec::new();
+        let mut record = |file: &str, summary: certificate::Summary<'_>| {
+            if json {
+                results.push(summary.json(file));
+            } else {
+                stdout.push_str(&summary.text());
+            }
+        };
+        record(path, session.summary());
+        for revision in revisions {
+            current = revision;
+            let candidate = load_spec(revision)?;
+            let (summary, updated) = session.compare(&candidate, out.is_some()).map_err(|mut err| {
+                if err.kind == crate::ErrorKind::Violation {
+                    err.message = format!(
+                        "the baseline cover cannot certify {revision}: {}. Run zin check on the revision to test reachability",
+                        err.message
+                    );
+                }
+                err
+            })?;
+            if let (Some(destination), Some(data)) = (out, updated) {
+                save(destination, &data)?;
+            }
+            record(revision, summary);
+        }
+        if json {
+            stdout = Json::object([
+                ("zin", Json::str("safety-report/1")),
+                ("ok", Json::Bool(true)),
+                ("results", Json::Array(results)),
+            ])
+            .to_compact()
+                + "\n";
+        } else {
+            stdout.push_str("Only state invariants are certified. Other properties and scenarios are outside this proof.\n");
+        }
+        Ok(ok(stdout))
+    })();
+    match result {
+        Err(err) if json => Ok(Output {
+            code: err.kind.exit_code(),
+            stdout: Json::object([
+                ("zin", Json::str("safety-report/1")),
+                ("ok", Json::Bool(false)),
+                ("file", Json::str(current)),
+                ("error", super::error_json(&err)),
+            ])
+            .to_compact()
+                + "\n",
+            stderr: String::new(),
+        }),
+        other => other,
+    }
 }
 
 pub(super) fn prove(args: &[String]) -> Result<Output> {

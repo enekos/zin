@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `zin verify SPEC FILE --against REVISION` checks changed obligations against
+  a verified state set. `--out` issues a standalone certificate for the revision.
+  `--format json` reports work per claim and action as `safety-report/1`.
 - `zin prove SPEC --backend lean` checks state invariants over mathematical
   integers. Use `--format lean` to inspect and recheck the resulting theorems.
 - `zin check SPEC --certificate FILE` and `zin verify SPEC FILE` produce
