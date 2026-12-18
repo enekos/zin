@@ -1138,7 +1138,7 @@ fn init(args: &[String]) -> Result<Output> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(spec);
-    crate::scaffold::check(&verification.model, file)?;
+    crate::scaffold::check(&verification.model)?;
     Ok(ok(scaffold(&verification.model, file, framework)))
 }
 

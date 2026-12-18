@@ -140,10 +140,9 @@ fn params(action: &ActionInfo) -> Vec<String> {
 }
 
 /// Whether a scaffold can spell this model's names. Every framework turns
-/// an action into a method, a key or a match arm and writes the file name
-/// into a string, so a name that is not an identifier would produce code
+/// an action into a method, a key or a match arm, so a name that is not an identifier would produce code
 /// that does not compile or that answers to a different action.
-pub(crate) fn check(model: &Model, spec_path: &str) -> Result<()> {
+pub(crate) fn check(model: &Model) -> Result<()> {
     let plain = |name: &str| {
         name.chars()
             .next()
@@ -162,15 +161,6 @@ pub(crate) fn check(model: &Model, spec_path: &str) -> Result<()> {
                 crate::Json::str(action.name.as_str()).to_compact()
             )));
         }
-    }
-    if spec_path
-        .chars()
-        .any(|character| matches!(character, '"' | '\\' | '{' | '}') || character.is_control())
-    {
-        return Err(Error::usage(
-            "init writes the specification's file name into the test, and this one needs \
-             escaping; rename the file",
-        ));
     }
     Ok(())
 }
@@ -290,7 +280,8 @@ fn javascript(model: &Model, spec_path: &str, framework: Framework) -> String {
     out.push_str("import { verify } from \"zin-verify\";\n\n");
     let _ = writeln!(
         out,
-        "verify(new URL(\"./{spec_path}\", import.meta.url), () => {{"
+        "verify(new URL({}, import.meta.url), () => {{",
+        crate::Json::str(format!("./{spec_path}")).to_compact()
     );
     out.push_str("  // Runs before every generated test: build a fresh implementation.\n  const impl = null;\n  return {\n    actions: {\n");
     javascript_actions(&mut out, model, false, "on impl");
@@ -327,7 +318,8 @@ fn playwright(model: &Model, spec_path: &str) -> String {
     );
     let _ = writeln!(
         out,
-        "verify(new URL(\"./{spec_path}\", import.meta.url), async ({{ page }}) => {{"
+        "verify(new URL({}, import.meta.url), async ({{ page }}) => {{",
+        crate::Json::str(format!("./{spec_path}")).to_compact()
     );
     out.push_str(
         "  // Runs before every generated test, and again to replay a failure:\n  // start the application from scratch.\n  await page.goto(\"/\");\n  // For actions that are the server's answer, hold the requests (import gate):\n  //   const server = await gate(page, \"**/api/...\");\n  //   save: () => server.request(() => click(...)),\n  //   server_ok: () => server.fulfill({ status: 200 }),\n  return {\n    actions: {\n      // click(locator) and fill(locator, value) refuse the action when the\n      // control is missing, hidden or disabled.\n",
@@ -352,7 +344,8 @@ fn testing_library(model: &Model, spec_path: &str) -> String {
     );
     let _ = writeln!(
         out,
-        "verify(join(import.meta.dirname, \"{spec_path}\"), () => {{"
+        "verify(join(import.meta.dirname, {}), () => {{",
+        crate::Json::str(spec_path).to_compact()
     );
     out.push_str(
         "  // Runs before every generated test: render a fresh component.\n  // render(<Component />);\n  return {\n    actions: {\n",
@@ -389,8 +382,9 @@ fn go(model: &Model, spec_path: &str) -> String {
     }
     let _ = writeln!(
         out,
-        "\t}}\n\treturn fmt.Errorf(\"unknown action %s\", action)\n}}\n\n// Observe returns any subset of the specification's state: {}\nfunc (a *adapter) Observe() map[string]any {{\n\treturn nil\n}}\n\nfunc TestConformance(t *testing.T) {{\n\tzin.Verify(t, \"{spec_path}\", func() zin.Adapter {{ return &adapter{{}} }})\n}}",
-        field_names(model)
+        "\t}}\n\treturn fmt.Errorf(\"unknown action %s\", action)\n}}\n\n// Observe returns any subset of the specification's state: {}\nfunc (a *adapter) Observe() map[string]any {{\n\treturn nil\n}}\n\nfunc TestConformance(t *testing.T) {{\n\tzin.Verify(t, {}, func() zin.Adapter {{ return &adapter{{}} }})\n}}",
+        field_names(model),
+        crate::Json::str(spec_path).to_compact()
     );
     out
 }
@@ -408,8 +402,9 @@ fn rust(model: &Model, spec_path: &str) -> String {
     }
     let _ = writeln!(
         out,
-        "            other => panic!(\"unknown action {{other}}\"),\n        }}\n    }}\n\n    // Optionally expose any subset of the specification's state: {}\n    // fn observe(&self) -> Option<zin::State> {{ None }}\n}}\n\n#[test]\nfn conforms_to_specification() {{\n    // The specification and any files it includes, beside this file in tests/.\n    assert_conforms_file(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/tests/{spec_path}\"), || Harness {{}});\n}}",
-        field_names(model)
+        "            other => panic!(\"unknown action {{other}}\"),\n        }}\n    }}\n\n    // Optionally expose any subset of the specification's state: {}\n    // fn observe(&self) -> Option<zin::State> {{ None }}\n}}\n\n#[test]\nfn conforms_to_specification() {{\n    // The specification and any files it includes, beside this file in tests/.\n    assert_conforms_file(concat!(env!(\"CARGO_MANIFEST_DIR\"), {:?}), || Harness {{}});\n}}",
+        field_names(model),
+        format!("/tests/{spec_path}")
     );
     out
 }
