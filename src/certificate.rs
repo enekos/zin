@@ -1,6 +1,7 @@
 //! A finite safety certificate is a closed set, not a trusted search log.
 //! The header binds metadata. None of its fields authorize skipping a check.
 mod kernel;
+pub(crate) mod lean;
 mod program;
 
 use crate::ast::PropertyKind;

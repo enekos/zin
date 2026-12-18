@@ -32,6 +32,8 @@ usage:
                                         --require-inductive requires a nonempty inductive invariant;
                                         --fix applies each fix a diagnostic is sure of
   zin check <spec> --certificate FILE   create a new safety/1 proof of ordinary always/never claims
+  zin prove <spec> --backend lean [--format text|lean]
+                                        prove integer invariants with all numeric bounds removed
   zin verify <spec> <certificate>       check a finite safety proof without exploration
   zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
                                         compare visible state and accepted or refused calls
@@ -1245,6 +1247,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
     match command.as_str() {
         "check" => check(rest),
         "verify" => certificate::verify(rest),
+        "prove" => certificate::prove(rest),
         "plan" => plan(rest),
         "trace" => trace(rest),
         "linearize" => linearize(rest),

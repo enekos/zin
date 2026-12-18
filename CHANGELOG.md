@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `zin prove SPEC --backend lean` checks state invariants over mathematical
+  integers. Use `--format lean` to inspect and recheck the resulting theorems.
 - `zin check SPEC --certificate FILE` and `zin verify SPEC FILE` produce
   and check finite safety certificates for scalar state invariants.
 

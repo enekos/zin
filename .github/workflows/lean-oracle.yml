@@ -4,12 +4,22 @@ on:
     paths:
       - tests/oracles/**
       - tests/semantic_oracle.rs
+      - tests/integer_proofs.rs
+      - src/certificate.rs
+      - src/certificate/**
+      - src/cli/certificate.rs
+      - examples/proofs/**
       - .github/workflows/lean-oracle.yml
   push:
     branches: [main]
     paths:
       - tests/oracles/**
       - tests/semantic_oracle.rs
+      - tests/integer_proofs.rs
+      - src/certificate.rs
+      - src/certificate/**
+      - src/cli/certificate.rs
+      - examples/proofs/**
       - .github/workflows/lean-oracle.yml
 
 permissions:
@@ -34,3 +44,13 @@ jobs:
           "$RUNNER_TEMP/lean-4.36.0-linux/bin/lean" -DwarningAsError=true --run tests/oracles/Fairness.lean > "$RUNNER_TEMP/fairness.csv"
           diff -u tests/oracles/fairness.csv "$RUNNER_TEMP/fairness.csv"
           "$RUNNER_TEMP/lean-4.36.0-linux/bin/lean" -DwarningAsError=true tests/oracles/Cover.lean
+          "$RUNNER_TEMP/lean-4.36.0-linux/bin/lean" -DwarningAsError=true tests/oracles/Transfer.lean
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - name: Check generated arithmetic proofs and negative controls
+        env:
+          ZIN_TEST_LEAN: "1"
+        run: |
+          export PATH="$RUNNER_TEMP/lean-4.36.0-linux/bin:$PATH"
+          cargo test --locked --test integer_proofs

@@ -73,3 +73,44 @@ exits 2. A larger state space may be better served by an inductive argument.
 
 A file contains model state and invariant text. Treat it as sensitive whenever
 the underlying specification is sensitive.
+
+## Proofs over mathematical integers
+
+The [transfer example](https://github.com/enekos/zin/blob/main/examples/proofs/transfer.zin)
+moves funds between two balances. Zin checks the finite version with transfers of
+one to four units. Lean can also check conservation for **any** integer amount
+meeting the guards, starting from any nonnegative balances with the stated total.
+
+With a trusted `lean` executable on PATH (CI uses Lean 4.36.0 and its standard library),
+run both checks. The last two commands produce a source file and recheck it separately.
+
+```sh
+zin check examples/proofs/transfer.zin
+zin prove examples/proofs/transfer.zin --backend lean
+zin prove examples/proofs/transfer.zin --backend lean --format lean > Transfer.lean
+lean -DwarningAsError=true Transfer.lean
+```
+
+Read the generated `Invariant` and `Run` definitions. The fields `x0`, `x1`, `x2`
+are the left balance, right balance and total. `step0` models send, `step1` models
+refund, and `p0` is the amount. Names are assigned by declaration order. The
+`preserves` theorem covers any finite run from an invariant state. `safety` also
+checks the specified initial state. The proof uses induction and Lean's `omega`
+tactic. Zin's translation of the model into those definitions remains trusted.
+
+### Why run both checks?
+
+- Remove the sign guards. The bounded check still passes because the declared
+  parameter range excludes negative amounts. In the unbounded interpretation a
+  negative transfer can overdraw the destination.
+- A counter starting at zero and incrementing forever stays nonnegative over
+  mathematical integers. With a declared range of `0..1`, the second increment
+  is a model fault. The Lean proof does not check finite ranges or overflow.
+
+The input must pass Zin's static checks, including the finite call-domain limits.
+Use integer state fields and parameters, linear arithmetic, comparisons and
+logical connectives. Multiplication requires an integer literal on one side.
+Division, conditionals, compound values and quantifiers are unsupported. The
+backend limits generated source to 256 KiB and runs Lean with a 1 GiB memory
+limit and a per-task allocation budget. Solver limits and unsuccessful induction
+leave the property unproved. Strengthening the invariant may help.
