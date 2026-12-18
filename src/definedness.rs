@@ -116,6 +116,10 @@ struct Analysis<'a> {
     /// How many `or else` reads enclose the expression: an absent value
     /// there is no fault.
     recovering: usize,
+    /// `recovering` where the innermost enclosing quantifier began.
+    floor: usize,
+    /// An absence inside that quantifier is handled by an `or else` outside it.
+    escaped: bool,
 }
 
 impl Analysis<'_> {
@@ -176,11 +180,16 @@ impl Analysis<'_> {
                 can_fault: true,
                 order_sensitive: false,
             },
-            Ir::Absent(_) => Facts {
-                values: Values::Range(0, 0),
-                can_fault: self.recovering == 0,
-                order_sensitive: false,
-            },
+            Ir::Absent(_) => {
+                // No `or else` stands between this read and the quantifier
+                // around it, so the absence ends the quantifier early.
+                self.escaped |= self.recovering > 0 && self.recovering == self.floor;
+                Facts {
+                    values: Values::Range(0, 0),
+                    can_fault: self.recovering == 0,
+                    order_sensitive: false,
+                }
+            }
             Ir::Recover {
                 probe,
                 value,
@@ -261,7 +270,16 @@ impl Analysis<'_> {
                 raws.dedup();
                 let visits_interchangeable = raws.iter().any(|raw| self.interchangeable(*raw));
                 let saved = self.bind(*local, Some(Values::Raws(raws)));
+                let (floor, outer) = (self.floor, self.escaped);
+                self.floor = self.recovering;
+                self.escaped = false;
                 let body = self.facts(body);
+                // An `or else` outside the quantifier turns "absent at the
+                // first value visited" into its default before a later value
+                // can decide, so the result depends on the order.
+                let escaped = self.escaped;
+                self.floor = floor;
+                self.escaped = outer || (escaped && self.recovering == floor);
                 self.bind(*local, saved);
                 let count = i128::try_from(values.len()).unwrap_or(i128::MAX);
                 Facts {
@@ -274,7 +292,7 @@ impl Analysis<'_> {
                     order_sensitive: body.order_sensitive
                         || (*quantifier != Quantifier::Count
                             && visits_interchangeable
-                            && body.can_fault),
+                            && (body.can_fault || escaped)),
                 }
             }
         }
@@ -325,6 +343,8 @@ pub(crate) fn order_sensitive(model: &Model) -> bool {
         model,
         locals: Vec::new(),
         recovering: 0,
+        floor: 0,
+        escaped: false,
     };
     let global = model.properties.iter().any(|property| {
         analysis.order_sensitive(&property.condition.ir)
@@ -346,6 +366,8 @@ pub(crate) fn order_sensitive(model: &Model) -> bool {
                     .map(|param| Some(Values::of(&param.domain)))
                     .collect(),
                 recovering: 0,
+                floor: 0,
+                escaped: false,
             };
             action
                 .requires

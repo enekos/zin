@@ -715,3 +715,19 @@ scenario "set"
     let verification = verify(&parse(source).unwrap()).unwrap();
     assert_eq!(verification.graph.state_count(), 2);
 }
+
+#[test]
+fn a_value_with_members_compares_with_the_enum_value_held_not_its_type() {
+    let source = |guard: &str| {
+        format!(
+            "system \"Tags\"\ntype C is one of red, green\ntype T is one of\n  red\n  green\n  other(n: 0..1)\nstate\n  t: T initially red\n  c: C initially green\n  hit: boolean initially false\nnever hit\naction go\n  only when {guard}\n  hit becomes true\naction turn\n  only when c is green and t is red\n  t becomes green\n"
+        )
+    };
+    // t is red and c is green, so they differ and go is enabled at once.
+    assert_eq!(error(&source("t is not c")).kind, ErrorKind::Violation);
+    assert_eq!(error(&source("c is not t")).kind, ErrorKind::Violation);
+    // They agree only after turn.
+    let agree = error(&source("t is c"));
+    assert_eq!(agree.trace.unwrap().steps.len(), 2);
+    assert!(verify(&parse(&source("t is c and t is red")).unwrap()).is_ok());
+}

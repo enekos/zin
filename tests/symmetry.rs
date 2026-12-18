@@ -348,3 +348,29 @@ fn a_map_literal_cannot_give_interchangeable_keys_different_values() {
         assert!(error.message.contains("singles them out"), "{error}");
     }
 }
+
+#[test]
+fn an_outer_or_else_around_a_quantifier_keeps_its_verdict() {
+    // The read is absent for the first worker visited. The `or else` outside
+    // answers false before a later worker can be the witness, so the result
+    // depends on which worker comes first.
+    let source = "system \"Probe\"\ninterchangeable type W is one of ann, ben\nstate\n  m: map from W to 0..1 or nothing initially map {each: nothing}\n  bad: boolean initially false\nnever bad\naction set(w: W)\n  only when every v in W satisfies (m[v] is nothing)\n  m[w] becomes 1\naction probe\n  only when (some w in W satisfies (m[w] > 0)) or else false\n  bad becomes true\n";
+    assert_eq!(full(source).unwrap_err().kind, ErrorKind::Violation);
+    assert_eq!(reduced(source).unwrap_err().kind, ErrorKind::Violation);
+    // Recovering inside the body is the same for every order.
+    let inner = source.replace(
+        "(some w in W satisfies (m[w] > 0)) or else false",
+        "some w in W satisfies ((m[w] > 0) or else false)",
+    );
+    assert_eq!(reduced(&inner).unwrap_err().kind, ErrorKind::Violation);
+}
+
+#[test]
+fn a_case_with_members_cannot_be_an_interchangeable_value() {
+    let source = "system \"Case\"\ninterchangeable type W is one of ann, ben\ntype T is one of\n  idle\n  ann(n: 0..1)\n  ben(n: 0..1)\nstate\n  t: T initially idle\nnever t is ben(n: 1)\naction mk\n  only when t is idle\n  t becomes ben(n: 1)\n";
+    let error = reduced(source).unwrap_err();
+    assert!(
+        error.message.contains("enumeration case with members"),
+        "{error}"
+    );
+}
