@@ -9,6 +9,9 @@
   integers. Use `--format lean` to inspect and recheck the resulting theorems.
 - `zin check SPEC --certificate FILE` and `zin verify SPEC FILE` produce
   and check finite safety certificates for scalar state invariants.
+- A certificate whose header is rejected now says whether the format, the
+  specification or the state count disagrees. `--certificate` and `--out`
+  refuse an existing path before running the check.
 
 - `zin audit <spec> --assumptions` shows which fairness promises each progress
   property needs, including alternative sufficient sets and the loops that
