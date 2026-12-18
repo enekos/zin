@@ -68,6 +68,7 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
         }
         spec.scenarios.extend(component.scenarios);
         spec.actor_fairness.extend(component.actor_fairness);
+        spec.action_promises.extend(component.action_promises);
     }
     if let Some(limit) = limits.into_iter().max() {
         spec.state_limit = limit;

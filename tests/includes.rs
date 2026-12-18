@@ -195,3 +195,27 @@ fn a_shared_file_is_read_once() {
     let spec = parse_file(&entry).unwrap();
     assert_eq!(spec.components, ["Light"]);
 }
+
+#[test]
+fn fairness_audit_locates_each_clause_in_its_own_file() {
+    let p = Project::new();
+    let entry = p.write(
+        "demo.zin",
+        "include \"parts/light.zin\"\nsystem \"Room\"\nmust reach Light.on\n",
+    );
+    p.write(
+        "parts/light.zin",
+        &LAMP.replace(
+            "    on becomes",
+            "    assume each call eventually runs if it stays enabled\n    on becomes",
+        ),
+    );
+    let result = zin::cli::run(&["audit".into(), file(&entry), "--assumptions".into()]);
+    assert_eq!(result.code, 0, "{}", result.stderr);
+    assert!(
+        result.stdout.contains("parts/light.zin:5"),
+        "{}",
+        result.stdout
+    );
+    assert!(result.stdout.contains("demo.zin:3"), "{}", result.stdout);
+}

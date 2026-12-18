@@ -320,6 +320,12 @@ impl Channels {
             let resolved = channels
                 .get(&handler.channel)
                 .ok_or_else(|| unknown(&handler.channel, handler.line))?;
+            spec.action_promises.push(crate::ast::ActionPromise {
+                name: format!("deliver_{}", handler.channel),
+                kind: Fairness::Weak,
+                line: handler.line,
+                implicit: true,
+            });
             actions.extend(handler_actions(
                 action, handler, resolved, &sent, &channels,
             )?);

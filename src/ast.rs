@@ -28,6 +28,17 @@ pub struct Spec {
     /// `assume <actor> eventually acts ...`: fairness promised by an actor
     /// as a whole rather than by each call.
     pub actor_fairness: Vec<ActorFairness>,
+    // Retain each source promise even when composition takes their maximum.
+    pub(crate) action_promises: Vec<ActionPromise>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ActionPromise {
+    pub name: String,
+    pub kind: Fairness,
+    pub line: usize,
+    /// Removing an explicit receive clause restores weak broker fairness.
+    pub implicit: bool,
 }
 
 /// `assume human eventually acts if it stays enabled` (weak) or
@@ -61,6 +72,7 @@ impl Spec {
             actions: Vec::new(),
             scenarios: Vec::new(),
             actor_fairness: Vec::new(),
+            action_promises: Vec::new(),
         }
     }
 
