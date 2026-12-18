@@ -1,0 +1,25 @@
+system "Conserved funds"
+
+# The finite model can check all transfers of one to four units. The
+# arithmetic proof drops the bounds, so keep the sign test explicit.
+state
+  left: 0..12 initially 8
+  right: 0..12 initially 4
+  total: 0..12 initially 12
+
+always
+  left >= 0
+  right >= 0
+  left + right is total
+
+action send(amount: 1..4)
+  only when amount > 0
+  only when amount <= left
+  left becomes left - amount
+  right becomes right + amount
+
+action refund(amount: 1..4)
+  only when amount > 0
+  only when amount <= right
+  left becomes left + amount
+  right becomes right - amount

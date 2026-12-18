@@ -17,6 +17,9 @@ nav_order: 1
 
 ```text
 zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
+zin check <spec> --certificate FILE
+zin verify <spec> <certificate> [--against REVISION]... [--out FILE] [--format text|json]
+zin prove <spec> --backend lean [--format text|lean]
 zin refine <abstract> <concrete> [--field old=new] [--action old=new] [--max-pairs N]
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N]
          [--step-budget N] [--pair-limit N] [--component NAME] [--observe FIELDS]
@@ -77,6 +80,39 @@ ok Library loan: 15 states, 26 transitions, 4 properties, 2 scenarios
 After a successful check, `zin check` also prints notes: actions never enabled in any reachable state,
 reads that can find no value and that nothing guards, and why symmetry reduction was not used. See
 [diagnostics](../language/diagnostics.md).
+
+## `zin verify`
+
+`zin check SPEC --certificate FILE` writes a new [finite safety certificate](../guides/certificates.md)
+after a successful check of one model. It requires a filesystem supporting hard links,
+refuses an existing path before checking and cannot be combined with `--fix` or `--symmetry on`.
+
+`zin verify SPEC FILE` independently checks the cover for ordinary `always` and `never`
+claims. One input may be `-` for standard input. Exit 0 means the cover proves these
+state invariants. Exit 1 means an obligation failed. Invalid artifacts, unsupported
+features and limits exit 2.
+
+Use `--against REVISION` to [check a change](../guides/certificates.md#rechecking-a-change).
+Each revision is compared with the same freshly verified baseline. The first
+failure stops the batch. With exactly one revision, `--out FILE` issues a new
+standalone certificate after success, with the same file creation rules.
+
+`--format json` returns `safety-report/1` with `ok` and `results` in input order,
+starting with the baseline. Each result names the file, fingerprint, scope and
+cover size. It reports `checked_calls` and `reused_calls`, with a `reused` flag
+on each invariant and action. On verification failure `ok` is false and `file`
+and `error` identify the failing input. Invalid command options go to stderr.
+
+## `zin prove`
+
+`zin prove SPEC --backend lean` asks a local Lean 4 installation to prove the
+[unbounded integer interpretation](../guides/certificates.md#proofs-over-mathematical-integers)
+of the ordinary state invariants. All integer field and parameter bounds disappear.
+The original finite model and its other properties still need `zin check`.
+
+`--format lean` writes the checked Lean source to stdout on success. A missing
+backend, unsupported expression or unproved obligation exits 2. Failure to find a
+proof does not establish a counterexample.
 
 ## `zin refine`
 
