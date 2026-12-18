@@ -5,6 +5,8 @@ use crate::model::{CompiledCondition, CompiledProperty, Model, at, index32};
 use crate::{Error, ErrorKind, Result};
 use std::collections::{HashMap, VecDeque};
 
+pub(crate) mod assumptions;
+
 const UNVISITED: u32 = u32::MAX;
 
 pub(crate) struct Checked {
@@ -346,13 +348,7 @@ fn liveness(
     property: &CompiledProperty,
     predecessors: &[Vec<u32>],
 ) -> Result<Verdict> {
-    let goal = evaluate(model, graph, &property.condition)?;
-    let region: Vec<bool> = goal.iter().map(|goal| !goal).collect();
-    let starts: Vec<bool> = match &property.premise {
-        Some(premise) => evaluate(model, graph, premise)?,
-        None => (0..graph.states.len()).map(|state| state == 0).collect(),
-    };
-    if !starts.iter().any(|start| *start) {
+    let Some(obligation) = Liveness::evaluate(model, graph, property)? else {
         return Ok(Verdict::Holds {
             witness: None,
             note: Some(format!(
@@ -360,62 +356,105 @@ fn liveness(
                 property.text
             )),
         });
-    }
-
-    let fair = promises(model);
-    let component_of = fair_components(graph, &fair, &region);
-    let mut doomed: Vec<bool> = component_of
-        .iter()
-        .map(|component| *component != UNVISITED)
-        .collect();
-    for (state, in_region) in region.iter().enumerate() {
-        if *in_region
-            && graph.out(index32(state)).is_empty()
-            && let Some(mark) = doomed.get_mut(state)
-        {
-            *mark = true;
-        }
-    }
-    let can_fail = backward(&doomed, predecessors, |state| {
-        region.get(state).copied().unwrap_or(false)
-    });
-    let Some(start) = (0..graph.states.len())
-        .find(|state| flag(&starts, index32(*state)) && flag(&can_fail, index32(*state)))
-    else {
+    };
+    let Some(run) = obligation.failure(graph, predecessors, &promises(model)) else {
         return Ok(HOLDS);
     };
-
-    let start = index32(start);
-    let mut path = graph.path_to(start);
-    let to_doom = route(
-        graph,
-        start,
-        |state| flag(&region, state),
-        |state| flag(&doomed, state),
-        false,
-    );
-    let end = to_doom.last().map_or(start, |edge| edge.to);
-    path.extend(to_doom);
-    if graph.out(end).is_empty() {
-        return Ok(Failure::verdict(
-            "the system can stop before it happens",
-            Some(graph.trace(model, &path, None)),
-        ));
-    }
-    let component = component_of.get(at(end)).copied().unwrap_or(UNVISITED);
-    let loop_from = path.len();
-    path.extend(fair_cycle(graph, &fair, &component_of, component, end));
+    let reason = if run.loop_from.is_some() {
+        "the system can run forever without it happening"
+    } else {
+        "the system can stop before it happens"
+    };
     Ok(Failure::verdict(
-        "the system can run forever without it happening",
-        Some(graph.trace(model, &path, Some(loop_from))),
+        reason,
+        Some(graph.trace(model, &run.path, run.loop_from)),
     ))
+}
+
+struct BadRun {
+    path: Vec<Edge>,
+    loop_from: Option<usize>,
+}
+
+/// Only the fair components change between trials. Keep the trigger and
+/// goal evaluation fixed even for quantified conditions on large graphs.
+struct Liveness {
+    starts: Vec<bool>,
+    region: Vec<bool>,
+}
+
+impl Liveness {
+    fn evaluate(model: &Model, graph: &Graph, property: &CompiledProperty) -> Result<Option<Self>> {
+        let goal = evaluate(model, graph, &property.condition)?;
+        let region = goal.into_iter().map(|goal| !goal).collect();
+        let starts = match &property.premise {
+            Some(premise) => evaluate(model, graph, premise)?,
+            None => (0..graph.states.len()).map(|state| state == 0).collect(),
+        };
+        Ok(starts
+            .iter()
+            .any(|start| *start)
+            .then_some(Self { starts, region }))
+    }
+
+    fn failure(
+        &self,
+        graph: &Graph,
+        predecessors: &[Vec<u32>],
+        fair: &[Promise],
+    ) -> Option<BadRun> {
+        let Self { starts, region } = self;
+        let component_of = fair_components(graph, fair, region);
+        let mut doomed: Vec<bool> = component_of
+            .iter()
+            .map(|component| *component != UNVISITED)
+            .collect();
+        for (state, in_region) in region.iter().enumerate() {
+            if *in_region
+                && graph.out(index32(state)).is_empty()
+                && let Some(mark) = doomed.get_mut(state)
+            {
+                *mark = true;
+            }
+        }
+        let can_fail = backward(&doomed, predecessors, |state| {
+            region.get(state).copied().unwrap_or(false)
+        });
+        let start = (0..graph.states.len())
+            .find(|state| flag(starts, index32(*state)) && flag(&can_fail, index32(*state)))?;
+
+        let start = index32(start);
+        let mut path = graph.path_to(start);
+        let to_doom = route(
+            graph,
+            start,
+            |state| flag(region, state),
+            |state| flag(&doomed, state),
+            false,
+        );
+        let end = to_doom.last().map_or(start, |edge| edge.to);
+        path.extend(to_doom);
+        if graph.out(end).is_empty() {
+            return Some(BadRun {
+                path,
+                loop_from: None,
+            });
+        }
+        let component = component_of.get(at(end)).copied().unwrap_or(UNVISITED);
+        let loop_from = path.len();
+        path.extend(fair_cycle(graph, fair, &component_of, component, end));
+        Some(BadRun {
+            path,
+            loop_from: Some(loop_from),
+        })
+    }
 }
 
 /// A fairness assumption: when one of `calls` stays enabled (weak), or is
 /// enabled again and again (strong), one of them is eventually taken. A fair
 /// action makes one promise per call; `assume <actor> eventually acts` makes
 /// one for all of the actor's calls.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Promise {
     kind: Fairness,
     /// Sorted.
@@ -433,21 +472,39 @@ impl Promise {
 }
 
 fn promises(model: &Model) -> Vec<Promise> {
+    expand_promises(
+        model,
+        |i| {
+            model
+                .actions
+                .get(i)
+                .map_or(Fairness::Unfair, |a| a.fairness)
+        },
+        |_| true,
+    )
+}
+
+fn expand_promises(
+    model: &Model,
+    per_call: impl Fn(usize) -> Fairness,
+    include_actor: impl Fn(usize) -> bool,
+) -> Vec<Promise> {
     let action = |call: u32| model.calls.get(at(call)).map(|call| call.action);
     let calls = 0..index32(model.calls.len());
     let mut promises: Vec<Promise> = calls
         .clone()
         .filter_map(|call| {
-            let kind = action(call)
-                .and_then(|action| model.actions.get(action))
-                .map_or(Fairness::Unfair, |action| action.fairness);
+            let kind = action(call).map_or(Fairness::Unfair, &per_call);
             (kind != Fairness::Unfair).then(|| Promise {
                 kind,
                 calls: vec![call],
             })
         })
         .collect();
-    for (kind, actions) in &model.actor_fairness {
+    for (i, (kind, actions)) in model.actor_fairness.iter().enumerate() {
+        if !include_actor(i) {
+            continue;
+        }
         let calls = calls
             .clone()
             .filter(|call| action(*call).is_some_and(|action| actions.get(action) == Some(&true)))

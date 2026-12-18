@@ -103,6 +103,48 @@ Liveness properties catch mutants too. In the [getting started](../getting-start
 `whenever waiting is not set {}` with an indented `must reach holder is nothing` alone catches `drop 'holder becomes nothing'`
 from `give_back`, because the book would then never come back.
 
+## Which fairness promises does a property need?
+
+The quantity editor lets you keep editing while a save is in flight. Its progress property
+says every save eventually leaves `saving`. To see why that passes, run the fairness audit.
+
+```console
+$ zin audit examples/editor.zin --assumptions
+baseline ok Quantity editor: 36 states, 96 transitions, 5 properties, 4 scenarios
+  #1 server_ok (weak fairness, each call, examples/editor.zin:45)
+...
+examples/editor.zin:27  progress 'whenever status is saving must reach status is not saving'
+  minimal sufficient sets: #1 server_ok
+  required: #1 server_ok
+  fails without #1 server_ok
+  start: draft=0, saved=0, sent=0, status=idle
+  1. increase  ->  draft=1
+  2. save  ->  sent=1, status=saving
+  then forever:
+  3. increase  ->  draft=2
+  4. decrease  ->  draft=1
+```
+
+After step 4 the editor is back in exactly the state after step 2. The user can repeat
+those two edits forever. `server_ok` stays enabled throughout, so weak fairness rules out
+that loop. Removing the promise lets the save hang. The safety rule about `sent` and
+`saved` still holds in every state.
+
+When reviewing the model, ask what gets a real request out of `saving` if a reply never
+arrives. If the answer is a timeout, model that path and check its scheduling assumptions
+too. The audit shows what the proof relies on. The service still has to deliver it.
+
+A property can also have alternatives. If the report says `#1 left or #2 right`, either
+promise suffices on its own. Dropping both can break progress even though neither is
+individually required. For shared actions the strongest remaining promise applies. For
+channels, removing an explicit receive promise leaves the broker's default weak delivery
+promise in place.
+
+Try `zin audit examples/job.zin --assumptions` for two properties that hold without
+explicit fairness. Run `zin audit examples/request-reply.zin --assumptions --max-subsets 1`
+to see an incomplete comparison. It exits `2` with two subsets still untested.
+See the [CLI reference](../reference/cli.md#fairness-assumptions) for limits and JSON output.
+
 ## `zin observe`: can the tests see the state?
 
 A test run sees two things after each step: whether the call was accepted, and the fields `observe`

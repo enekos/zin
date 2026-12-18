@@ -15,6 +15,8 @@ use crate::{Error, ErrorKind, Result, SourceSpan, Spec, parse, parse_file};
 use std::fmt::Write as _;
 use std::io::Read as _;
 
+mod assumptions;
+
 const MAX_SPEC_BYTES: u64 = crate::source::MAX_SPEC_BYTES as u64;
 const MAX_TRACE_BYTES: u64 = 1024 * 1024 * 1024;
 
@@ -47,6 +49,8 @@ usage:
                                         check a concurrent history (calls that overlap in time)
                                         for an order the specification accepts
   zin audit <spec>                      mutate the specification; list changes nothing notices
+  zin audit <spec> --assumptions [--max-subsets N] [--format text|json]
+                                        show which fairness promises each property needs
   zin types <spec>                      emit TypeScript declarations for an adapter
   zin doctor <spec> --binding FILE      diagnose a Playwright adapter exported by FILE
                                         (exit 1: findings, 2: setup problem)
@@ -170,28 +174,30 @@ fn span_json(span: &SourceSpan) -> Json {
     ])
 }
 
-fn error_json(error: &Error) -> Json {
-    let trace = error.trace.as_ref().map_or(Json::Null, |trace| {
-        Json::object([
-            ("initial", state_json(&trace.initial)),
-            (
-                "steps",
-                Json::Array(
-                    trace
-                        .steps
-                        .iter()
-                        .map(|step| {
-                            Json::object([
-                                ("call", Json::str(step.call.clone())),
-                                ("state", state_json(&step.state)),
-                            ])
-                        })
-                        .collect(),
-                ),
+fn trace_json(trace: &crate::Trace) -> Json {
+    Json::object([
+        ("initial", state_json(&trace.initial)),
+        (
+            "steps",
+            Json::Array(
+                trace
+                    .steps
+                    .iter()
+                    .map(|step| {
+                        Json::object([
+                            ("call", Json::str(step.call.clone())),
+                            ("state", state_json(&step.state)),
+                        ])
+                    })
+                    .collect(),
             ),
-            ("loop_from", trace.loop_from.map_or(Json::Null, Json::count)),
-        ])
-    });
+        ),
+        ("loop_from", trace.loop_from.map_or(Json::Null, Json::count)),
+    ])
+}
+
+fn error_json(error: &Error) -> Json {
+    let trace = error.trace.as_ref().map_or(Json::Null, trace_json);
     Json::object([
         ("kind", Json::str(error.kind.label())),
         ("code", Json::str(error.code())),
@@ -1026,6 +1032,9 @@ fn linearize(args: &[String]) -> Result<Output> {
 }
 
 fn run_audit(args: &[String]) -> Result<Output> {
+    if args.iter().any(|arg| arg == "--assumptions") {
+        return assumptions::run(args);
+    }
     let arguments = Arguments::parse(args, &[])?;
     let path = arguments.one("specification file")?;
     let audit = audit(&load_spec(path)?)?;

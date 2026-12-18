@@ -348,6 +348,11 @@ impl Names {
             self.expr(&mut init.place, owner, &mut bindings, root)?;
             self.expr(&mut init.value, owner, &mut bindings, root)?;
         }
+        for promise in &mut part.action_promises {
+            if let Some(name) = own_actions.and_then(|ns| ns.get(&promise.name)) {
+                promise.name.clone_from(name);
+            }
+        }
         for action in &mut part.actions {
             if let Some(name) = own_actions.and_then(|ns| ns.get(&action.name)) {
                 action.name.clone_from(name);

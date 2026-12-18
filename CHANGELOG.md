@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `zin audit <spec> --assumptions` shows which fairness promises each progress
+  property needs, including alternative sufficient sets and the loops that
+  appear when promises are removed. Use `--format json` for `assumptions/1`.
+
 ## 0.9.0 — 2026-12-11
 
 - Channels: `channel <name> of <type>` declares a message broker's promise

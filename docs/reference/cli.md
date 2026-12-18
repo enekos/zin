@@ -24,6 +24,7 @@ zin observe <spec> [--fields a,b] [--component NAME]
 zin trace <spec> <events.jsonl|-> [--symmetry on|off]
 zin linearize <spec> <history.jsonl|-> [--search-limit N] [--symmetry on|off]
 zin audit <spec>
+zin audit <spec> --assumptions [--max-subsets N] [--format text|json]
 zin init <framework> <spec>
 zin report <spec>
 zin diagram <spec> [scenario]
@@ -186,6 +187,47 @@ See [checking concurrent histories](../conformance.md#checking-concurrent-histor
 Mutates the specification one rule at a time and reports the changes no property or scenario notices.
 Exits `1` when a mutant survives. At most 500 mutants per run. See
 [auditing](../guides/audit-and-observe.md#zin-audit-is-the-specification-pinned-down).
+
+### Fairness assumptions
+
+`--assumptions` checks the original specification first, then asks which explicit fairness
+clauses each progress property needs. It reuses the full reachable graph with symmetry off.
+Each trial changes only which infinite paths count as fair. Guards, terminal states and
+implicit broker delivery promises stay fixed. See the [editor example](../guides/audit-and-observe.md#which-fairness-promises-does-a-property-need).
+
+`--max-subsets N` allows 1 to 4096 trials **per progress property** (default 256). The
+baseline already covers the full set. Zin tries the empty set, each single omission in
+source order, then the remaining subsets, skipping duplicates. With `n` explicit clauses
+a complete comparison takes `2^n - 1` trials. The audit supports up to 62 explicit clauses
+and 100,000 total trace steps. The model's state limit still applies.
+
+| Exit | Meaning with `--assumptions` |
+| --- | --- |
+| `0` | Complete report. A dependency is informational, even when removing it produces a loop. |
+| `1` | An unexpected violation or model fault, including a failed baseline. |
+| `2` | Invalid input, a limit, or an incomplete comparison. |
+
+#### Reading `assumptions/1`
+
+`--format json` prints one document. `version`, `fingerprint`, `state_limit` and
+`max_subsets` identify the run. `baseline` is the per-file check result, including any
+expected violations. A failed baseline stops the audit. On a check or audit error, read
+`phase` (`baseline` or `audit`) and `error`. Invalid command options go to standard error.
+
+- `clauses` lists explicit assumptions with one-based IDs, source spans, names, fairness
+  kinds, scopes and expanded calls. Removing a clause removes all its promises together.
+  `fixed` lists implicit assumptions that remain in every trial.
+- `properties` gives each passing property's text, span and kind. Safety, reachability
+  and vacuous claims have `comparison: null`. Known violations stay in `baseline`.
+- For progress, `comparison.required` lists IDs whose individual omission caused a
+  failure. `minimal_sets` lists all inclusion-minimal sufficient sets. `[[1],[2]]` means
+  either clause alone suffices. `[[]]` means no explicit clause is needed.
+- Each entry in `trials` records `kept`, `removed`, `holds` and `trace`. A failing trace
+  gives the initial state, calls and resulting states. `loop_from` is the zero-based
+  index of the first repeating step.
+- If the trial budget runs out, `complete` is false for the comparison and report.
+  `untested` counts remaining subsets, `untested_omissions` names unchecked single
+  omissions and `minimal_sets` is `null`. The tested trials remain available.
 
 ## `zin init`
 

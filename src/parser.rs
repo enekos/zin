@@ -164,6 +164,7 @@ fn body(
     let mut last_field_indent = None;
     let mut completed_response = false;
     let mut channels = channel::Channels::default();
+    let mut fairness_lines = BTreeMap::new();
     for line in lines {
         if line.indent == 0 {
             if matches!(section, Section::Response(_)) && !completed_response {
@@ -232,13 +233,26 @@ fn body(
             }
             completed_response = true;
         }
-        parse_block_line(&mut spec, &section, &line)?;
+        parse_block_line(&mut spec, &section, &line, &mut fairness_lines)?;
     }
 
     if matches!(section, Section::Response(_)) && !completed_response {
         return Err(Error::new("whenever needs an indented must reach"));
     }
     channels.apply(&mut spec)?;
+    // A receive handler expands into several actions. Only delivery is fair.
+    for action in &spec.actions {
+        if action.fairness != Fairness::Unfair
+            && let Some(&line) = fairness_lines.get(&action.line)
+        {
+            spec.action_promises.push(crate::ast::ActionPromise {
+                name: action.name.clone(),
+                kind: action.fairness,
+                line,
+                implicit: false,
+            });
+        }
+    }
     for declaration in &mut spec.types {
         match &declaration.kind {
             TypeExpr::Record(fields) if fields.is_empty() => {
@@ -274,7 +288,12 @@ fn body(
     Ok(spec)
 }
 
-fn parse_block_line(spec: &mut Spec, section: &Section, line: &Line) -> Result<()> {
+fn parse_block_line(
+    spec: &mut Spec,
+    section: &Section,
+    line: &Line,
+    fairness_lines: &mut BTreeMap<usize, usize>,
+) -> Result<()> {
     let content = line.content.as_str();
     match section {
         &Section::Record(index) => {
@@ -331,6 +350,7 @@ fn parse_block_line(spec: &mut Spec, section: &Section, line: &Line) -> Result<(
                     return Err(Error::at(line.number, "duplicate fairness assumption"));
                 }
                 let promise: Vec<&str> = promise.split_whitespace().collect();
+                fairness_lines.insert(action.line, line.number);
                 action.fairness = match promise.join(" ").as_str() {
                     "each call eventually runs if it stays enabled" => Fairness::Weak,
                     "each call eventually runs if enabled infinitely often" => Fairness::Strong,
