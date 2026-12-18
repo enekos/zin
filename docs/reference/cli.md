@@ -17,6 +17,8 @@ nav_order: 1
 
 ```text
 zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
+zin check <spec> --certificate FILE
+zin verify <spec> <certificate>
 zin refine <abstract> <concrete> [--field old=new] [--action old=new] [--max-pairs N]
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N]
          [--step-budget N] [--pair-limit N] [--component NAME] [--observe FIELDS]
@@ -77,6 +79,17 @@ ok Library loan: 15 states, 26 transitions, 4 properties, 2 scenarios
 After a successful check, `zin check` also prints notes: actions never enabled in any reachable state,
 reads that can find no value and that nothing guards, and why symmetry reduction was not used. See
 [diagnostics](../language/diagnostics.md).
+
+## `zin verify`
+
+`zin check SPEC --certificate FILE` writes a new [finite safety certificate](../guides/certificates.md)
+after a successful check of one model. It requires a filesystem supporting hard links,
+refuses existing paths and cannot be combined with `--fix` or `--symmetry on`.
+
+`zin verify SPEC FILE` independently checks the cover for ordinary `always` and `never`
+claims. One input may be `-` for standard input. Exit 0 means the cover proves these
+state invariants. Exit 1 means an obligation failed. Invalid artifacts, unsupported
+features and limits exit 2.
 
 ## `zin refine`
 

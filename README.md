@@ -107,6 +107,7 @@ built from `docs/`:
 - [Getting started](docs/getting-started.md): a first specification, run against code
 - [Language](docs/language/index.md): every construct, with runnable examples
 - [Bindings](docs/bindings/index.md): adapters for each test framework, Playwright included
+- [Safety certificates](docs/guides/certificates.md) for independent checks of scalar state invariants
 - [Conformance testing](docs/conformance.md): what the tests prove, plans, coverage, concurrent histories
 - [Guides](docs/guides/index.md): auditing, recorded executions, CI, verifying agents
 - [Reference](docs/reference/index.md): commands, diagnostic codes, wire formats
