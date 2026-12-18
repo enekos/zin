@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `zin check SPEC --certificate FILE` and `zin verify SPEC FILE` produce
+  and check finite safety certificates for scalar state invariants.
+
 - `zin audit <spec> --assumptions` shows which fairness promises each progress
   property needs, including alternative sufficient sets and the loops that
   appear when promises are removed. Use `--format json` for `assumptions/1`.
