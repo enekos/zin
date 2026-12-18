@@ -5,6 +5,17 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Refuse an occupied destination before spending the check on it. `save`
+/// still decides atomically, since the path can appear in the meantime.
+pub(super) fn vacant(path: &str) -> Result<()> {
+    if Path::new(path).symlink_metadata().is_ok() {
+        return Err(Error::usage(format!(
+            "cannot create certificate {path}: it already exists, choose a new path"
+        )));
+    }
+    Ok(())
+}
+
 /// Publish only a complete file, without replacing an input or prior proof.
 pub(super) fn save(path: &str, data: &str) -> Result<()> {
     let path = Path::new(path);
@@ -49,6 +60,9 @@ pub(super) fn verify(args: &[String]) -> Result<Output> {
         return Err(Error::usage(
             "--out needs one new file and exactly one --against revision",
         ));
+    }
+    if let Some(output) = out {
+        vacant(output)?;
     }
     if [path, proof]
         .into_iter()
@@ -161,15 +175,22 @@ pub(super) fn prove(args: &[String]) -> Result<Output> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(failure)?;
-    let write = child
+    let mut input = child
         .stdin
         .take()
-        .ok_or_else(|| Error::usage("missing Lean input pipe"))?
-        .write_all(source.as_bytes());
-    let result = child.wait_with_output().map_err(failure)?;
-    write.map_err(failure)?;
+        .ok_or_else(|| Error::usage("missing Lean input pipe"))?;
+    // Feed Lean from another thread so that neither side can block on a full
+    // pipe, and so that an early exit reports Lean's message, not ours.
+    let (written, result) = std::thread::scope(|scope| {
+        let bytes = source.as_bytes();
+        let writer = scope.spawn(move || input.write_all(bytes));
+        let result = child.wait_with_output();
+        (writer.join(), result)
+    });
+    let result = result.map_err(failure)?;
     let stdout = String::from_utf8_lossy(&result.stdout);
-    if !result.status.success()
+    if !matches!(written, Ok(Ok(())))
+        || !result.status.success()
         || !stdout
             .lines()
             .any(|line| line.starts_with("ZinProof.safety "))

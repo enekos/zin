@@ -100,6 +100,91 @@ fn malformed_changed_and_truncated_artifacts_fail_closed() {
 }
 
 #[test]
+fn a_rejected_header_says_what_disagrees_without_echoing_the_file() {
+    let f = Files::new();
+    let spec = "examples/editor.zin";
+    let proof = f.file("proof");
+    issue(spec, &proof);
+    let text = fs::read_to_string(&proof).unwrap();
+    let changed = f.file("changed.zin");
+    let source = fs::read_to_string(spec).unwrap();
+    fs::write(&changed, source.replace("draft < 2", "draft < 1")).unwrap();
+    let stale = cli(&["verify", &changed, &proof]);
+    assert!(
+        stale.stderr.contains("different specification"),
+        "{}",
+        stale.stderr
+    );
+    assert!(stale.stderr.contains("--against"));
+    let (header, rows) = text.split_once('\n').unwrap();
+    let hostile = "\u{1b}[2J".repeat(4);
+    for (bad, why) in [
+        (
+            text.replace("safety/1", "safety/2"),
+            "unsupported certificate format safety/2",
+        ),
+        (
+            text.replace("safety/1", &hostile),
+            "expected a safety/1 certificate",
+        ),
+        (
+            format!("{header}\n{}", rows.split_once('\n').unwrap().1),
+            "state count",
+        ),
+        (format!("{text}[]\n"), "state count"),
+        (
+            text.replacen("\"fields\":[", "\"fields\":[\"x\",", 1),
+            "canonical safety/1 header",
+        ),
+    ] {
+        fs::write(&proof, bad).unwrap();
+        let output = cli(&["verify", spec, &proof]);
+        assert_eq!(output.code, 2);
+        assert!(output.stderr.contains(why), "{why}: {}", output.stderr);
+        assert!(!output.stderr.contains('\u{1b}'));
+    }
+}
+
+#[test]
+fn an_occupied_destination_is_refused_before_any_checking() {
+    let f = Files::new();
+    let proof = f.file("proof");
+    fs::write(&proof, "keep me").unwrap();
+    // A model that fails its check would report the violation if it ran.
+    let broken = cli(&[
+        "check",
+        "examples/broken/lost-update.zin",
+        "--certificate",
+        &proof,
+    ]);
+    assert_eq!(broken.code, 2);
+    assert!(
+        broken.stderr.contains("already exists"),
+        "{}",
+        broken.stderr
+    );
+    let base = f.file("base");
+    issue("examples/editor.zin", &base);
+    let missing = f.file("missing.zin");
+    let reissue = cli(&[
+        "verify",
+        "examples/editor.zin",
+        &base,
+        "--against",
+        &missing,
+        "--out",
+        &proof,
+    ]);
+    assert_eq!(reissue.code, 2);
+    assert!(
+        reissue.stderr.contains("already exists"),
+        "{}",
+        reissue.stderr
+    );
+    assert_eq!(fs::read_to_string(proof).unwrap(), "keep me");
+}
+
+#[test]
 fn rejected_inputs_never_publish_or_overwrite_a_proof() {
     let f = Files::new();
     let file = f.file("model.zin");

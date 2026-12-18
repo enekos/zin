@@ -85,7 +85,7 @@ reads that can find no value and that nothing guards, and why symmetry reduction
 
 `zin check SPEC --certificate FILE` writes a new [finite safety certificate](../guides/certificates.md)
 after a successful check of one model. It requires a filesystem supporting hard links,
-refuses existing paths and cannot be combined with `--fix` or `--symmetry on`.
+refuses an existing path before checking and cannot be combined with `--fix` or `--symmetry on`.
 
 `zin verify SPEC FILE` independently checks the cover for ordinary `always` and `never`
 claims. One input may be `-` for standard input. Exit 0 means the cover proves these

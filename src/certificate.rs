@@ -90,6 +90,51 @@ fn encode(spec: &Spec, cover: &Cover) -> Result<String> {
     Ok(text)
 }
 
+/// Say which part of a rejected header disagrees. The header is untrusted,
+/// so quote only values short and plain enough to print.
+fn mismatch(spec: &Spec, first: &str, count: usize) -> Error {
+    let canonical = || {
+        Error::new("expected a canonical safety/1 header for this specification and state count")
+    };
+    if first.len() > MAX_ROW {
+        return canonical();
+    }
+    let Ok(found) = Json::parse(first) else {
+        return canonical();
+    };
+    let plain = |key| {
+        found.get(key).and_then(Json::as_str).filter(|text| {
+            text.len() <= 32
+                && text
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'/' || b == b'.')
+        })
+    };
+    if found.get("zin").and_then(Json::as_str) != Some("safety/1") {
+        return Error::new(match plain("zin") {
+            Some(version) => {
+                format!("unsupported certificate format {version}; this zin reads safety/1")
+            }
+            None => "expected a safety/1 certificate".to_owned(),
+        });
+    }
+    if found.get("fingerprint").and_then(Json::as_str) != Some(&spec.fingerprint) {
+        let issued = plain("fingerprint").map_or(String::new(), |f| format!(" {f}"));
+        return Error::new(format!(
+            "the certificate was issued for a different specification{issued}; this one is {}. \
+             Verify it with its own source and pass a revision with --against",
+            spec.fingerprint
+        ));
+    }
+    if found.get("states") != Some(&Json::count(count)) {
+        return Error::new(format!(
+            "the certificate header and its {count} rows disagree on the state count; \
+             the file is truncated or padded"
+        ));
+    }
+    canonical()
+}
+
 fn decode(spec: &Spec, text: &str) -> Result<Cover> {
     let text = text
         .strip_suffix('\n')
@@ -99,9 +144,7 @@ fn decode(spec: &Spec, text: &str) -> Result<Cover> {
     let count = lines.clone().count();
     check_size(spec, count)?;
     if first != header(spec, count) {
-        return Err(Error::new(
-            "expected a canonical safety/1 header for this specification and state count",
-        ));
+        return Err(mismatch(spec, first, count));
     }
     let mut cover = Cover::new();
     for line in lines {

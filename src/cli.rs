@@ -549,6 +549,7 @@ fn check(args: &[String]) -> Result<Output> {
                 "--certificate needs one new file and cannot use --fix or --symmetry on",
             ));
         }
+        certificate::vacant(output)?;
         options.symmetry = false;
     }
     if arguments.positional.is_empty() {
