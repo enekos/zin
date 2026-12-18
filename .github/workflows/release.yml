@@ -12,7 +12,31 @@ env:
 permissions:
   contents: read
 jobs:
+  # Nothing is built or published from a tag that is malformed, disagrees
+  # with a package version or fails the tests.
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate release tag
+        shell: bash
+        run: '[[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          persist-credentials: false
+      - name: Confirm every package carries the tag's version
+        run: |
+          version="${TAG#v}"
+          grep -qx "version = \"$version\"" Cargo.toml
+          grep -qx "version = \"$version\"" bindings/python/pyproject.toml
+          test "$(node -p 'require("./bindings/js/package.json").version')" = "$version"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+      - run: cargo test --locked
+
   binaries:
+    needs: verify
     strategy:
       fail-fast: false
       matrix:
@@ -29,7 +53,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
@@ -69,7 +93,7 @@ jobs:
           merge-multiple: true
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
           path: source
       - run: |
           cp source/install.sh .
@@ -95,14 +119,16 @@ jobs:
 
   # Each registry publishes only once it is set up, so a release never fails
   # on a registry that is not configured yet.
+  # A registry cannot take a version back, so both wait for the release
+  # and for the installer to run it.
   crates:
     if: vars.PUBLISH_CRATES == 'true'
-    needs: binaries
+    needs: [github-release, installer]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: 1.99.1
@@ -112,7 +138,7 @@ jobs:
 
   pypi:
     if: vars.PUBLISH_PYPI == 'true'
-    needs: binaries
+    needs: [github-release, installer]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
@@ -120,7 +146,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ env.TAG }}
+          ref: refs/tags/${{ env.TAG }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

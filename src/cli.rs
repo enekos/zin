@@ -563,7 +563,13 @@ fn check(args: &[String]) -> Result<Output> {
     let mut results = Vec::new();
     for path in &arguments.positional {
         if fix {
-            apply_fixes(path, options, &mut output.stdout)?;
+            // Standard output is one JSON document when --format json asks for it.
+            let log = if json {
+                &mut output.stderr
+            } else {
+                &mut output.stdout
+            };
+            apply_fixes(path, options, log)?;
         }
         let spec = load_spec(path);
         let mut induction = None;
@@ -1164,6 +1170,7 @@ fn init(args: &[String]) -> Result<Output> {
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or(spec);
+    crate::scaffold::check(&verification.model)?;
     Ok(ok(scaffold(&verification.model, file, framework)))
 }
 

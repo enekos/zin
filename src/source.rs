@@ -346,9 +346,12 @@ impl Loader {
         for (index, line) in document.source.lines().enumerate() {
             let number = index + 1;
             let statement = strip_comment(line).trim();
+            // A directive starts its line. Indented, `include` is an
+            // ordinary name, such as a field under `state`.
             if let Some(argument) = statement
                 .strip_prefix("include")
                 .filter(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+                .filter(|_| line.starts_with("include"))
             {
                 let argument = argument.trim();
                 let child = if started {
