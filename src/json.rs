@@ -1,6 +1,8 @@
 use std::fmt::Write as _;
 
 const MAX_DEPTH: usize = 64;
+/// 2^53: up to here every whole `f64` is a distinct integer.
+const EXACT: f64 = 9_007_199_254_740_992.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Json {
@@ -225,6 +227,11 @@ impl Reader<'_> {
             }
             self.index += 1;
             self.skip_whitespace();
+            // Readers disagree on which copy of a repeated key wins, so a
+            // log could say one thing to zin and another to its producer.
+            if entries.iter().any(|(name, _)| *name == key) {
+                return self.fail("duplicate object key");
+            }
             let value = self.value(depth + 1)?;
             entries.push((key, value));
             self.skip_whitespace();
@@ -239,25 +246,57 @@ impl Reader<'_> {
         }
     }
 
+    fn digits(&mut self) -> bool {
+        let start = self.index;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.index += 1;
+        }
+        self.index > start
+    }
+
+    /// The JSON number grammar and nothing looser: no leading zeros, digits
+    /// on both sides of a point and after an exponent.
     fn number(&mut self) -> Result<Json, String> {
         let start = self.index;
         let mut integral = true;
         if self.peek() == Some(b'-') {
             self.index += 1;
         }
-        while let Some(byte) = self.peek() {
-            match byte {
-                b'0'..=b'9' => {}
-                b'.' | b'e' | b'E' | b'+' | b'-' => integral = false,
-                _ => break,
-            }
+        let whole = self.index;
+        if !self.digits() || (self.bytes.get(whole) == Some(&b'0') && self.index > whole + 1) {
+            return self.fail("invalid number");
+        }
+        if self.peek() == Some(b'.') {
             self.index += 1;
+            integral = false;
+            if !self.digits() {
+                return self.fail("invalid number");
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.index += 1;
+            integral = false;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.index += 1;
+            }
+            if !self.digits() {
+                return self.fail("invalid number");
+            }
         }
         let text = self.source.get(start..self.index).unwrap_or("");
         if integral && let Ok(value) = text.parse::<i64>() {
             return Ok(Json::Int(value));
         }
         match text.parse::<f64>() {
+            // Many encoders write whole numbers as `1.0` or `1e3`. Below
+            // 2^53 every such float is one exact integer.
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "the value is whole and within 2^53"
+            )]
+            Ok(value) if !integral && value.fract() == 0.0 && value.abs() <= EXACT => {
+                Ok(Json::Int(value as i64))
+            }
             Ok(value) if value.is_finite() => Ok(Json::Float(value)),
             _ => self.fail("invalid number"),
         }
@@ -266,8 +305,9 @@ impl Reader<'_> {
     fn hex4(&mut self) -> Result<u32, String> {
         let end = self.index + 4;
         let digits = self.source.get(self.index..end).unwrap_or("");
+        // `from_str_radix` alone would also take a sign.
         match u32::from_str_radix(digits, 16) {
-            Ok(value) if digits.len() == 4 => {
+            Ok(value) if digits.len() == 4 && digits.bytes().all(|b| b.is_ascii_hexdigit()) => {
                 self.index = end;
                 Ok(value)
             }
@@ -280,7 +320,7 @@ impl Reader<'_> {
         let mut value = String::new();
         loop {
             let start = self.index;
-            while !matches!(self.peek(), Some(b'"' | b'\\') | None) {
+            while !matches!(self.peek(), Some(b'"' | b'\\' | 0..0x20) | None) {
                 self.index += 1;
             }
             value.push_str(self.source.get(start..self.index).unwrap_or(""));
@@ -306,7 +346,8 @@ impl Reader<'_> {
                         _ => return self.fail("invalid escape"),
                     }
                 }
-                _ => return self.fail("unterminated string"),
+                Some(_) => return self.fail("unescaped control character in a string"),
+                None => return self.fail("unterminated string"),
             }
         }
     }
@@ -330,5 +371,51 @@ impl Reader<'_> {
             Some(character) => Ok(character),
             None => self.fail("invalid \\u escape"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Json;
+
+    #[test]
+    fn numbers_follow_the_json_grammar() {
+        for (text, value) in [
+            ("0", Json::Int(0)),
+            ("-0", Json::Int(0)),
+            ("-12", Json::Int(-12)),
+            ("1.0", Json::Int(1)),
+            ("1e3", Json::Int(1000)),
+            ("-2.50E+1", Json::Int(-25)),
+            ("0.5", Json::Float(0.5)),
+            ("9007199254740992.0", Json::Int(9_007_199_254_740_992)),
+            ("1e300", Json::Float(1e300)),
+            ("9223372036854775807", Json::Int(i64::MAX)),
+        ] {
+            assert_eq!(Json::parse(text), Ok(value), "{text}");
+        }
+        for text in [
+            "01", "-01", "1.", ".5", "-.5", "1.e3", "1e", "1e+", "-", "+1", "0x1", "1e999", "--1",
+            "1.2.3",
+        ] {
+            assert!(Json::parse(text).is_err(), "{text}");
+        }
+    }
+
+    #[test]
+    fn strings_and_keys_are_strict() {
+        assert_eq!(Json::parse(r#""a😀""#), Ok(Json::str("a😀")));
+        for text in [
+            r#""\u+061""#,
+            r#""\u-061""#,
+            r#""\u00""#,
+            "\"a\u{1}b\"",
+            "\"a\nb\"",
+            r#"{"a":1,"a":2}"#,
+            r#"{"a":1,"b":{"c":1,"c":1}}"#,
+        ] {
+            assert!(Json::parse(text).is_err(), "{text:?}");
+        }
+        assert!(Json::parse(r#"{"a":{"k":1},"b":{"k":1}}"#).is_ok());
     }
 }
