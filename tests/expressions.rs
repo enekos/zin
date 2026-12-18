@@ -130,3 +130,15 @@ fn a_wrong_method_call_names_the_methods_that_fit() {
         assert!(message.contains(expected), "{to}: {message}");
     }
 }
+
+#[test]
+fn nested_quantifiers_are_bounded_by_the_combinations_they_visit() {
+    let source = |top: usize| {
+        format!(
+            "system \"Nest\"\ntype N is 0..{top}\nstate\n  n: 0..1 initially 0\nalways every a in N satisfies (every b in N satisfies (every c in N satisfies (a + b + c + 1 >= n)))\naction step\n  n becomes 1\n"
+        )
+    };
+    assert!(zin::verify(&zin::parse(&source(99)).unwrap()).is_ok());
+    let error = zin::verify(&zin::parse(&source(999)).unwrap()).unwrap_err();
+    assert!(error.message.contains("nested quantifiers"), "{error}");
+}

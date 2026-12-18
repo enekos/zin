@@ -4,6 +4,9 @@ use crate::{Error, ErrorKind, Result, Trace, TraceStep};
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
+/// About 2 GiB for each of the two copies of the reachable states.
+const MAX_STORED_VALUES: usize = 256_000_000;
+
 pub(crate) const MAX_TRANSITIONS: usize = 20_000_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -295,6 +298,20 @@ impl Explorer<'_> {
                 format!(
                     "more than {} states are reachable; tighten the ranges or raise the limit with 'explore at most N states'",
                     self.model.state_limit
+                ),
+            ));
+        }
+        // The state limit counts states, and a state may be thousands of
+        // values wide. Each is held twice, here and as its own index key.
+        if self.graph.states.len().saturating_mul(values.len()) >= MAX_STORED_VALUES {
+            return Err(Error::of(
+                ErrorKind::Limit,
+                None,
+                format!(
+                    "the reachable states hold more than {MAX_STORED_VALUES} values in all \
+                     ({} states of {} values each); narrow the state or its ranges",
+                    self.graph.states.len(),
+                    values.len()
                 ),
             ));
         }

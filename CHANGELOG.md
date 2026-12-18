@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Fixed three checks that could pass a violated property: comparing a value
+  with members to an enum-valued expression, `or else` around a quantifier over
+  interchangeable values, and an enumeration case with members named after an
+  interchangeable value (now refused).
+- Exploration stops with a limit error once the reachable states hold 256
+  million values in all. Nested quantifiers may visit at most 10 million
+  combinations of values.
+
 - JSON input is read strictly: repeated object keys, leading zeros, bare
   decimal points and raw control characters are errors. Whole numbers written
   as `1.0` or `1e3` are integers. A trace or history line may hold 16 MiB.

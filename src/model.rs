@@ -26,6 +26,7 @@ fn too_wide(width: usize, member: &FieldType, line: usize) -> Result<usize> {
     Ok(width)
 }
 const MAX_QUANTIFIER_VALUES: usize = 10_000;
+const MAX_NESTED_QUANTIFIER_VALUES: usize = 10_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Domain {
@@ -1717,6 +1718,8 @@ struct Compiler<'a> {
     scope: Vec<(String, Ty)>,
     expanding: Vec<String>,
     definition_budget: usize,
+    /// The product of the domains of the quantifiers around this point.
+    quantified: usize,
     /// Every enumeration with members, for building one from a case name.
     variants: Vec<Ty>,
     /// Quantifier variables that stand for a list item: the local holding
@@ -1746,6 +1749,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            quantified: 1,
             views: Vec::new(),
             variants: Vec::new(),
             locals: 0,
@@ -1873,6 +1877,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            quantified: 1,
             views: Vec::new(),
             variants: self.variants,
             locals: model.locals,
@@ -1948,6 +1953,24 @@ impl<'a> Compiler<'a> {
     /// Relabeling one interchangeable value must relabel it everywhere, so an
     /// enumeration holds all of an interchangeable type's values or none.
     fn check_partial_groups(&self, groups: &[(String, Vec<u32>, usize)]) -> Result<()> {
+        // Relabeling swaps values, not the members a case carries, so a
+        // case with members cannot be one of the swapped values.
+        for ty in &self.variants {
+            let Ty::Variant(cases) = ty else { continue };
+            for (id, members) in cases {
+                let group = groups.iter().find(|(_, ids, _)| ids.contains(id));
+                if let (false, Some((name, _, line))) = (members.is_empty(), group) {
+                    return Err(Error::at(
+                        *line,
+                        format!(
+                            "{} is a value of the interchangeable type {name} and also an \
+                             enumeration case with members; rename one of them",
+                            self.symbols.get(at(*id)).map_or("?", String::as_str)
+                        ),
+                    ));
+                }
+            }
+        }
         for (ids, line) in &self.enums {
             for (name, group, _) in groups {
                 let shared = group.iter().filter(|id| ids.contains(id)).count();
@@ -3565,16 +3588,19 @@ impl<'a> Compiler<'a> {
                 .coded(Code::TypeMismatch));
             }
         };
-        if let (Ty::Variant(_), Ty::Enum(ids)) | (Ty::Enum(ids), Ty::Variant(_)) =
-            (&left_ty, &right_ty)
+        if let (Ty::Variant(_), Ty::Enum(_)) | (Ty::Enum(_), Ty::Variant(_)) = (&left_ty, &right_ty)
         {
-            let tag = if left_ty.is_scalar() { right } else { left };
+            // Compare the tag with the value the other side holds. Its type
+            // lists every value it could hold, which is the wrong question
+            // unless it is a literal.
+            let (tag, value) = if left_ty.is_scalar() {
+                (right, left)
+            } else {
+                (left, right)
+            };
             let tag = parts(tag).into_iter().next().unwrap_or(Ir::Const(0));
-            let is_case = ids
-                .iter()
-                .map(|id| is_raw(&tag, i64::from(*id)))
-                .reduce(or)
-                .unwrap_or(Ir::Const(0));
+            let value = parts(value).into_iter().next().unwrap_or(Ir::Const(0));
+            let is_case = Ir::Binary(BinaryOperator::Equal, Box::new(tag), Box::new(value));
             return Ok((
                 if negate {
                     Ir::Not(Box::new(is_case))
@@ -4035,11 +4061,25 @@ impl<'a> Compiler<'a> {
                 format!("{variable} has the same name as a state field"),
             ));
         }
+        // Each quantifier is bounded, but nesting multiplies the work of
+        // one evaluation, which happens in every state.
+        let outer = self.quantified;
+        self.quantified = outer.saturating_mul(domain.size().max(1));
+        if self.quantified > MAX_NESTED_QUANTIFIER_VALUES {
+            return Err(Error::at(
+                line,
+                format!(
+                    "nested quantifiers may visit at most {MAX_NESTED_QUANTIFIER_VALUES} \
+                     combinations of values"
+                ),
+            ));
+        }
         let local = self.scope.len();
         self.scope.push((variable.to_string(), Ty::of(&domain)));
         self.locals = self.locals.max(self.scope.len());
         let body = self.expr(body, line);
         self.scope.pop();
+        self.quantified = outer;
         let (body, ty) = body?;
         expect(&ty, &Ty::Bool, "the condition of a quantifier", line)?;
         Ok((
