@@ -13,6 +13,17 @@
 - A field or parameter may be named `include`. Diagrams and reports escape
   `;`, `#`, backticks and line breaks in names.
 
+- `zin verify SPEC FILE --against REVISION` checks changed obligations against
+  a verified state set. `--out` issues a standalone certificate for the revision.
+  `--format json` reports work per claim and action as `safety-report/1`.
+- `zin prove SPEC --backend lean` checks state invariants over mathematical
+  integers. Use `--format lean` to inspect and recheck the resulting theorems.
+- `zin check SPEC --certificate FILE` and `zin verify SPEC FILE` produce
+  and check finite safety certificates for scalar state invariants.
+- A certificate whose header is rejected now says whether the format, the
+  specification or the state count disagrees. `--certificate` and `--out`
+  refuse an existing path before running the check.
+
 - `zin audit <spec> --assumptions` shows which fairness promises each progress
   property needs, including alternative sufficient sets and the loops that
   appear when promises are removed. Use `--format json` for `assumptions/1`.

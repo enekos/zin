@@ -1,5 +1,6 @@
 pub mod ast;
 mod audit;
+mod certificate;
 mod check;
 pub mod cli;
 mod component;

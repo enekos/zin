@@ -16,6 +16,7 @@ use std::fmt::Write as _;
 use std::io::Read as _;
 
 mod assumptions;
+mod certificate;
 
 const MAX_SPEC_BYTES: u64 = crate::source::MAX_SPEC_BYTES as u64;
 const MAX_TRACE_BYTES: u64 = 1024 * 1024 * 1024;
@@ -30,6 +31,11 @@ usage:
                                         state satisfying the always/never properties keeps them;
                                         --require-inductive requires a nonempty inductive invariant;
                                         --fix applies each fix a diagnostic is sure of
+  zin check <spec> --certificate FILE   create a new safety/1 proof of ordinary always/never claims
+  zin prove <spec> --backend lean [--format text|lean]
+                                        prove integer invariants with all numeric bounds removed
+  zin verify <spec> <certificate> [--against REVISION]... [--out FILE] [--format text|json]
+                                        check a finite proof and reuse unchanged safety obligations
   zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
                                         compare visible state and accepted or refused calls
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
@@ -513,7 +519,7 @@ fn verify_options(arguments: &Arguments) -> Result<Options> {
 fn check(args: &[String]) -> Result<Output> {
     let arguments = Arguments::parse_with_flags(
         args,
-        &["format", "symmetry"],
+        &["format", "symmetry", "certificate"],
         &["inductive", "require-inductive", "fix"],
     )?;
     let require_inductive = arguments.flag("require-inductive");
@@ -524,7 +530,28 @@ fn check(args: &[String]) -> Result<Output> {
         Some("json") => true,
         Some(other) => return Err(Error::usage(format!("unknown format '{other}'"))),
     };
-    let options = verify_options(&arguments)?;
+    let mut options = verify_options(&arguments)?;
+    let proof = arguments.option("certificate");
+    if let Some(output) = proof {
+        arguments.one("specification for --certificate")?;
+        if output.is_empty()
+            || output == "-"
+            || fix
+            || arguments.option("symmetry") == Some("on")
+            || arguments
+                .options
+                .iter()
+                .filter(|(k, _)| k == "certificate")
+                .count()
+                != 1
+        {
+            return Err(Error::usage(
+                "--certificate needs one new file and cannot use --fix or --symmetry on",
+            ));
+        }
+        certificate::vacant(output)?;
+        options.symmetry = false;
+    }
     if arguments.positional.is_empty() {
         return Err(Error::usage("check needs at least one specification file"));
     }
@@ -546,30 +573,30 @@ fn check(args: &[String]) -> Result<Output> {
         }
         let spec = load_spec(path);
         let mut induction = None;
-        let result = spec
-            .as_ref()
-            .map_err(Clone::clone)
-            .and_then(|spec| verify_with(spec, options))
-            .and_then(|verification| {
-                if inductive {
-                    let checked = induction.insert(check_induction(&verification)?);
-                    if require_inductive && checked.properties == 0 {
-                        return Err(Error::of(
-                            ErrorKind::Violation,
-                            None,
-                            "induction requires at least one ordinary always or never property",
-                        ));
-                    }
-                    if require_inductive && !checked.holds() {
-                        return Err(Error::of(
-                            ErrorKind::Violation,
-                            None,
-                            "the safety properties hold on reachable states but are not inductive",
-                        ));
-                    }
+        let result = spec.as_ref().map_err(Clone::clone).and_then(|source| {
+            let verification = verify_with(source, options)?;
+            if inductive {
+                let checked = induction.insert(check_induction(&verification)?);
+                if require_inductive && checked.properties == 0 {
+                    return Err(Error::of(
+                        ErrorKind::Violation,
+                        None,
+                        "induction requires at least one ordinary always or never property",
+                    ));
                 }
-                Ok(verification)
-            });
+                if require_inductive && !checked.holds() {
+                    return Err(Error::of(
+                        ErrorKind::Violation,
+                        None,
+                        "the safety properties hold on reachable states but are not inductive",
+                    ));
+                }
+            }
+            if let Some(path) = proof {
+                certificate::save(path, &crate::certificate::issue(source, &verification)?)?;
+            }
+            Ok(verification)
+        });
         if let Err(error) = &result {
             output.code = output.code.max(error.kind.exit_code());
         }
@@ -586,6 +613,11 @@ fn check(args: &[String]) -> Result<Output> {
             Ok(verification) => {
                 let _ = writeln!(output.stdout, "ok {}", verification.summary());
                 output.stdout.push_str(&known_text(verification));
+                if proof.is_some() {
+                    output.stdout.push_str(
+                        "wrote safety/1 certificate for ordinary always/never claims only\n",
+                    );
+                }
                 for note in &verification.notes {
                     let _ = writeln!(output.stdout, "  note: {note}");
                 }
@@ -1223,6 +1255,8 @@ fn dispatch(args: &[String]) -> Result<Output> {
     };
     match command.as_str() {
         "check" => check(rest),
+        "verify" => certificate::verify(rest),
+        "prove" => certificate::prove(rest),
         "plan" => plan(rest),
         "trace" => trace(rest),
         "linearize" => linearize(rest),
