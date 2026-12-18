@@ -19,6 +19,7 @@ nav_order: 1
 zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
 zin check <spec> --certificate FILE
 zin verify <spec> <certificate>
+zin prove <spec> --backend lean [--format text|lean]
 zin refine <abstract> <concrete> [--field old=new] [--action old=new] [--max-pairs N]
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N]
          [--step-budget N] [--pair-limit N] [--component NAME] [--observe FIELDS]
@@ -90,6 +91,17 @@ refuses existing paths and cannot be combined with `--fix` or `--symmetry on`.
 claims. One input may be `-` for standard input. Exit 0 means the cover proves these
 state invariants. Exit 1 means an obligation failed. Invalid artifacts, unsupported
 features and limits exit 2.
+
+## `zin prove`
+
+`zin prove SPEC --backend lean` asks a local Lean 4 installation to prove the
+[unbounded integer interpretation](../guides/certificates.md#proofs-over-mathematical-integers)
+of the ordinary state invariants. All integer field and parameter bounds disappear.
+The original finite model and its other properties still need `zin check`.
+
+`--format lean` writes the checked Lean source to stdout on success. A missing
+backend, unsupported expression or unproved obligation exits 2. Failure to find a
+proof does not establish a counterexample.
 
 ## `zin refine`
 
