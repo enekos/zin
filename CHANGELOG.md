@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Fixed three checks that could pass a violated property: comparing a value
+  with members to an enum-valued expression, `or else` around a quantifier over
+  interchangeable values, and an enumeration case with members named after an
+  interchangeable value (now refused).
+- Exploration stops with a limit error once the reachable states hold 256
+  million values in all. Nested quantifiers may visit at most 10 million
+  combinations of values.
+
 - `zin audit <spec> --assumptions` shows which fairness promises each progress
   property needs, including alternative sufficient sets and the loops that
   appear when promises are removed. Use `--format json` for `assumptions/1`.

@@ -11,6 +11,7 @@ pub(crate) const MAX_ARGUMENT_COMBINATIONS: usize = 10_000;
 const MAX_CALLS: usize = 100_000;
 const MAX_SLOTS: usize = 4_096;
 const MAX_QUANTIFIER_VALUES: usize = 10_000;
+const MAX_NESTED_QUANTIFIER_VALUES: usize = 10_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Domain {
@@ -1680,6 +1681,8 @@ struct Compiler<'a> {
     scope: Vec<(String, Ty)>,
     expanding: Vec<String>,
     definition_budget: usize,
+    /// The product of the domains of the quantifiers around this point.
+    quantified: usize,
     /// Every enumeration with members, for building one from a case name.
     variants: Vec<Ty>,
     /// Quantifier variables that stand for a list item: the local holding
@@ -1709,6 +1712,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            quantified: 1,
             views: Vec::new(),
             variants: Vec::new(),
             locals: 0,
@@ -1836,6 +1840,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            quantified: 1,
             views: Vec::new(),
             variants: self.variants,
             locals: model.locals,
@@ -4003,11 +4008,25 @@ impl<'a> Compiler<'a> {
                 format!("{variable} has the same name as a state field"),
             ));
         }
+        // Each quantifier is bounded, but nesting multiplies the work of
+        // one evaluation, which happens in every state.
+        let outer = self.quantified;
+        self.quantified = outer.saturating_mul(domain.size().max(1));
+        if self.quantified > MAX_NESTED_QUANTIFIER_VALUES {
+            return Err(Error::at(
+                line,
+                format!(
+                    "nested quantifiers may visit at most {MAX_NESTED_QUANTIFIER_VALUES} \
+                     combinations of values"
+                ),
+            ));
+        }
         let local = self.scope.len();
         self.scope.push((variable.to_string(), Ty::of(&domain)));
         self.locals = self.locals.max(self.scope.len());
         let body = self.expr(body, line);
         self.scope.pop();
+        self.quantified = outer;
         let (body, ty) = body?;
         expect(&ty, &Ty::Bool, "the condition of a quantifier", line)?;
         Ok((
