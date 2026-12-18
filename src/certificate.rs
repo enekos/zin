@@ -13,14 +13,15 @@ use std::fmt::Write as _;
 pub(crate) const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_ROW: usize = 64 * 1024;
 
-fn header(spec: &Spec, count: usize) -> String {
-    let names = spec.state.iter().map(|f| Json::str(&f.name)).collect();
-    let claims = spec
-        .properties
+fn invariants(spec: &Spec) -> impl Iterator<Item = &crate::ast::Property> {
+    spec.properties
         .iter()
         .filter(|p| !p.known && matches!(p.kind, PropertyKind::Always | PropertyKind::Never))
-        .map(|p| Json::str(p.display()))
-        .collect();
+}
+
+fn header(spec: &Spec, count: usize) -> String {
+    let names = spec.state.iter().map(|f| Json::str(&f.name)).collect();
+    let claims = invariants(spec).map(|p| Json::str(p.display())).collect();
     Json::object([
         ("zin", Json::str("safety/1")),
         ("fingerprint", Json::str(&spec.fingerprint)),
@@ -73,7 +74,11 @@ pub(crate) fn issue(spec: &Spec, verified: &Verification) -> Result<String> {
         }
     }
     kernel::check(&program, &cover)?;
-    let mut text = header(spec, count);
+    encode(spec, &cover)
+}
+
+fn encode(spec: &Spec, cover: &Cover) -> Result<String> {
+    let mut text = header(spec, cover.len());
     text.push('\n');
     for row in cover {
         let record = Json::Array(row.iter().map(value_json).collect()).to_compact();
@@ -132,18 +137,146 @@ fn decode(spec: &Spec, text: &str) -> Result<Cover> {
     Ok(cover)
 }
 
-pub(crate) fn verify(spec: &Spec, text: &str) -> Result<String> {
+#[derive(Debug)]
+pub(crate) struct Session<'a> {
+    spec: &'a Spec,
+    baseline: kernel::Baseline<'a>,
+}
+
+fn program(spec: &Spec) -> Result<Program<'_>> {
     // Type-check the input. Discard compiled code before checking evidence.
     Model::compile(spec)?;
-    let p = Program::lower(spec).map_err(|e| spec.locate(e))?;
+    Program::lower(spec).map_err(|e| spec.locate(e))
+}
+
+pub(crate) fn verify<'a>(spec: &'a Spec, text: &str) -> Result<Session<'a>> {
+    let p = program(spec)?;
     let cover = decode(spec, text)?;
-    let attempts = kernel::check(&p, &cover)?;
-    Ok(format!(
-        "verified safety/1 for {}: {} ordinary always/never claims, {} cover states, {attempts} calls checked\nOnly state invariants are certified. Other properties and scenarios are outside this proof.\n",
-        spec.name,
-        p.claims.len(),
-        cover.len()
-    ))
+    Ok(Session {
+        spec,
+        baseline: kernel::Baseline::new(p, cover)?,
+    })
+}
+
+pub(crate) struct Summary<'a> {
+    spec: &'a Spec,
+    states: usize,
+    report: std::borrow::Cow<'a, kernel::Report>,
+    revision: bool,
+}
+
+impl Session<'_> {
+    pub fn summary(&self) -> Summary<'_> {
+        Summary {
+            spec: self.spec,
+            states: self.baseline.states().len(),
+            report: std::borrow::Cow::Borrowed(self.baseline.report()),
+            revision: false,
+        }
+    }
+
+    pub fn compare<'a>(
+        &'a self,
+        candidate: &'a Spec,
+        issue: bool,
+    ) -> Result<(Summary<'a>, Option<String>)> {
+        let p = program(candidate)?;
+        let cover = self.baseline.states();
+        check_size(candidate, cover.len())?;
+        if !self
+            .spec
+            .state
+            .iter()
+            .map(|f| &f.name)
+            .eq(candidate.state.iter().map(|f| &f.name))
+        {
+            return Err(Error::new(
+                "state fields changed, issue a fresh certificate",
+            ));
+        }
+        let report = self.baseline.compare(&p)?;
+        let data = issue.then(|| encode(candidate, cover)).transpose()?;
+        Ok((
+            Summary {
+                spec: candidate,
+                states: cover.len(),
+                report: std::borrow::Cow::Owned(report),
+                revision: true,
+            },
+            data,
+        ))
+    }
+}
+
+impl Summary<'_> {
+    pub fn text(&self) -> String {
+        let mut out = format!(
+            "verified safety/1 for {}: {} ordinary always/never claims, {} cover states, {} calls checked\n",
+            self.spec.name,
+            self.report.claims.len(),
+            self.states,
+            self.report.checked_calls
+        );
+        if self.revision {
+            let _ = writeln!(
+                out,
+                "  reused {} invariants and {} call checks from the baseline",
+                self.report.claims.iter().filter(|o| o.reused).count(),
+                self.report.reused_calls
+            );
+            for (claim, work) in invariants(self.spec).zip(&self.report.claims) {
+                let _ = writeln!(
+                    out,
+                    "  {} {}",
+                    if work.reused { "reused" } else { "checked" },
+                    claim.display()
+                );
+            }
+            for (action, work) in self.spec.actions.iter().zip(&self.report.actions) {
+                let _ = writeln!(
+                    out,
+                    "  {} {}",
+                    if work.reused { "reused" } else { "checked" },
+                    action.name
+                );
+            }
+        }
+        out
+    }
+
+    pub fn json(&self, path: &str) -> Json {
+        let claims = invariants(self.spec)
+            .zip(&self.report.claims)
+            .map(|(claim, work)| {
+                Json::object([
+                    ("property", Json::str(claim.display())),
+                    ("reused", Json::Bool(work.reused)),
+                ])
+            })
+            .collect();
+        let actions = self
+            .spec
+            .actions
+            .iter()
+            .zip(&self.report.actions)
+            .map(|(rule, work)| {
+                Json::object([
+                    ("action", Json::str(&rule.name)),
+                    ("reused", Json::Bool(work.reused)),
+                ])
+            })
+            .collect();
+        Json::object([
+            ("file", Json::str(path)),
+            ("scope", Json::str("ordinary_state_invariants")),
+            ("fingerprint", Json::str(&self.spec.fingerprint)),
+            ("states", Json::count(self.states)),
+            ("checked_calls", Json::count(self.report.checked_calls)),
+            ("reused_calls", Json::count(self.report.reused_calls)),
+            ("invariants", Json::Array(claims)),
+            ("actions", Json::Array(actions)),
+        ])
+    }
 }
 
 #[cfg(test)]
@@ -190,6 +323,30 @@ mod tests {
                         "{table} {mask} {set}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn truncated_or_bit_flipped_account_proofs_cannot_seed_reuse() {
+        let spec = parse(include_str!("../examples/account.zin")).unwrap();
+        let data = issue(&spec, &crate::verify(&spec).unwrap()).unwrap();
+        let mut bytes = data.as_bytes().to_vec();
+        let p = program(&spec).unwrap();
+        let accepted = |bytes: &[u8]| {
+            std::str::from_utf8(bytes).is_ok_and(|text| {
+                decode(&spec, text).is_ok_and(|cover| kernel::check(&p, &cover).is_ok())
+            })
+        };
+        assert!(accepted(&bytes));
+        // Here every state is reachable. Altering a row must either break
+        // canonical encoding or lose a state needed for initiality/closure.
+        for i in 0..bytes.len() {
+            assert!(!accepted(&bytes[..i]));
+            for bit in 0..8 {
+                bytes[i] ^= 1 << bit;
+                assert!(!accepted(&bytes), "byte {i} bit {bit}");
+                bytes[i] ^= 1 << bit;
             }
         }
     }

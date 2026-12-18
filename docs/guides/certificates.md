@@ -74,6 +74,52 @@ exits 2. A larger state space may be better served by an inductive argument.
 A file contains model state and invariant text. Treat it as sensitive whenever
 the underlying specification is sensitive.
 
+## Rechecking a change
+
+Suppose the account starts refusing deposits that would bring the balance to 20.
+The new guard preserves all three ordinary invariants. It also breaks a scenario
+that deposits the last unit. This is a useful way to see the boundary of the proof.
+
+```sh
+zin check examples/account.zin --certificate base.proof
+sed 's/balance + amount <= 20/balance + amount <= 19/' examples/account.zin > revised.zin
+zin verify examples/account.zin base.proof --against revised.zin --out revised.proof
+zin verify revised.zin revised.proof
+zin check revised.zin
+```
+
+The last command intentionally exits 1 on the scenario “The balance is capped”.
+Keep `zin check` in CI for the full model. The two `verify` commands establish
+safety for the revised source. The second can run on a different machine with
+just `revised.zin` and `revised.proof`.
+
+| Work | Calls evaluated | Call checks reused |
+| --- | ---: | ---: |
+| Check the supplied baseline | 264 | 0 |
+| Check the revision against that baseline | 110 | 154 |
+| Check the new certificate on its own | 264 | 0 |
+
+The baseline is checked once per invocation. Use repeated `--against` arguments
+for several candidates to amortize that cost. Comparing a single revision can
+cost more than checking one existing certificate on its own. Reuse avoids a new
+graph search and only repeats the obligations that changed.
+
+1. Field names, order and resolved types must still match. Every revision must
+   admit the same state set under its limits and contain its initial state in it.
+2. Compare each invariant and action with the one in its original position.
+   Compare the actual expressions after expanding definitions and resolving field
+   and parameter references. For actions, include the name, parameter domains,
+   guards, assignments and target fields. Moving an item may cause extra work.
+3. Recheck changed and new claims on every row. Try every argument tuple of
+   every changed and new action. Unchanged obligations are valid because the set
+   of states, domains and expressions they depend on are identical. Reused work
+   still counts toward standalone verification limits.
+4. Only the revision's own ordinary invariants are certified. Review the list
+   for removed or weakened requirements. No persistent cache is trusted.
+
+A rejected cover can include old states that are now unreachable. Try a full
+`zin check` and a fresh certificate before treating the rejection as a model bug.
+
 ## Proofs over mathematical integers
 
 The [transfer example](https://github.com/enekos/zin/blob/main/examples/proofs/transfer.zin)
