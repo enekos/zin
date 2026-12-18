@@ -106,3 +106,79 @@ fn verdicts_match_the_lean_finite_state_oracle() {
         }
     }
 }
+
+fn competing(code: u32, schedule: usize) -> String {
+    let promise = [
+        "",
+        "  assume each call eventually runs if it stays enabled\n",
+        "  assume each call eventually runs if enabled infinitely often\n",
+    ];
+    let mut source =
+        String::from("system \"Competing\"\nstate\n  q: 0..2 initially 0\nmust reach q is 2\n");
+    for (i, (name, kind)) in [("left", schedule % 3), ("right", schedule / 3)]
+        .into_iter()
+        .enumerate()
+    {
+        let [a, b] = [0, 1].map(|s| step(code, 2 * s + i as u32));
+        source.push_str(&format!(
+            "action {name}\n{}  only when q < 2\n  only when if q is 0 then {} else {}\n  q becomes if q is 0 then {} else {}\n",
+            promise[kind], a != 3, b != 3, a.min(2), b.min(2)
+        ));
+    }
+    source
+}
+
+fn replay(code: u32, schedule: usize, trace: zin::Trace) {
+    let mut q = position(&trace.initial);
+    assert_eq!(q, 0);
+    let mut path = Vec::new();
+    for edge in trace.steps {
+        let call = match edge.call.as_str() {
+            "left" => 0,
+            "right" => 1,
+            _ => panic!("unexpected call"),
+        };
+        path.push((q, call));
+        q = step(code, 2 * q + call);
+        assert!(q < 2);
+        assert_eq!(position(&edge.state), q);
+    }
+    if let Some(start) = trace.loop_from {
+        let cycle = &path[start..];
+        assert_eq!(cycle[0].0, q);
+        for (i, kind) in [schedule % 3, schedule / 3].into_iter().enumerate() {
+            let call = i as u32;
+            if cycle.iter().any(|&(_, taken)| taken == call) {
+                continue;
+            }
+            let disabled = |&(s, _)| step(code, 2 * s + call) == 3;
+            match kind {
+                1 => assert!(cycle.iter().any(disabled)),
+                2 => assert!(cycle.iter().all(disabled)),
+                _ => {}
+            }
+        }
+    } else {
+        assert_eq!([step(code, 2 * q), step(code, 2 * q + 1)], [3, 3]);
+    }
+}
+
+#[test]
+fn competing_calls_match_lean_and_every_bad_run_replays() {
+    let rows = include_str!("oracles/fairness.csv").lines().skip(1);
+    assert_eq!(rows.clone().count(), 256);
+    for (code, row) in rows.enumerate() {
+        let (table, mask) = row.split_once(',').unwrap();
+        assert_eq!(table, code.to_string());
+        let mask: usize = mask.parse().unwrap();
+        for schedule in 0..9 {
+            let source = competing(code as u32, schedule);
+            let result = verify(&parse(&source).unwrap());
+            assert_eq!(result.is_ok(), mask & (1 << schedule) != 0, "{source}");
+            if let Err(failure) = result {
+                assert_eq!(failure.kind, ErrorKind::Violation);
+                replay(code as u32, schedule, failure.trace.unwrap());
+            }
+        }
+    }
+}
