@@ -17,6 +17,12 @@ jobs:
         working-directory: editors/zed/tree-sitter
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check that Zed installs the parser tested here
+        run: |
+          rev=$(python3 -c 'import tomllib; print(tomllib.load(open("../extension.toml", "rb"))["grammars"]["zin"]["rev"])')
+          git diff --stat --exit-code "$rev" HEAD -- src
       - uses: actions/setup-node@v4
         with:
           node-version: 22
