@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A property header such as `always` or `can reach` with no indented
+  conditions below it is an error. It used to add zero properties, so a lost
+  indent made the check pass without checking anything.
+
 - Fixed three checks that could pass a violated property: comparing a value
   with members to an enum-valued expression, `or else` around a quantifier over
   interchangeable values, and an enumeration case with members named after an
