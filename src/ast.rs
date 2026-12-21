@@ -698,6 +698,48 @@ pub enum BinaryOperator {
 
 impl Expr {
     /// Direct operands, in source evaluation order.
+    pub(crate) fn children(&self) -> Vec<&Expr> {
+        match self {
+            Self::Literal(_) | Self::Name { .. } | Self::Each => vec![],
+            Self::Member { base, .. } => vec![base],
+            Self::Call { base, argument, .. } => std::iter::once(&**base)
+                .chain(argument.as_deref())
+                .collect(),
+            Self::In { item, collection } => vec![item, collection],
+            Self::Matches { value, .. } | Self::Unary { value, .. } => vec![value],
+            Self::Subscript { base, key } => vec![base, key],
+            Self::OrElse { value, default } => vec![value, default],
+            Self::Binary { left, right, .. } => vec![left, right],
+            Self::If {
+                condition,
+                then,
+                otherwise,
+            } => vec![condition, then, otherwise],
+            Self::Quantified { body, .. } => vec![body],
+            Self::Record(members) | Self::Case { members, .. } => {
+                members.iter().map(|(_, v)| v).collect()
+            }
+            Self::Set(items) | Self::List(items) => items.iter().collect(),
+            Self::Map { entries, default } => entries
+                .iter()
+                .map(|(_, v)| v)
+                .chain(default.as_deref())
+                .collect(),
+        }
+    }
+
+    /// Levels of nesting, counting this expression as one. The parser bounds
+    /// it, so the recursion is shallow.
+    pub(crate) fn depth(&self) -> usize {
+        1 + self
+            .children()
+            .into_iter()
+            .map(Self::depth)
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// Direct operands, in source evaluation order.
     pub(crate) fn children_mut(&mut self) -> Vec<&mut Expr> {
         match self {
             Self::Literal(_) | Self::Name { .. } | Self::Each => vec![],

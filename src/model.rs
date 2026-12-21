@@ -11,6 +11,10 @@ pub(crate) const MAX_ARGUMENT_COMBINATIONS: usize = 10_000;
 const MAX_CALLS: usize = 100_000;
 const MAX_SLOTS: usize = 4_096;
 const MAX_TYPE_DEPTH: usize = 64;
+/// Nesting added by the definitions being expanded at one point. Each body
+/// is within the parser's limit, but a chain of them multiplies it, and the
+/// compiler recurses once per level.
+const MAX_EXPANDED_DEPTH: usize = 256;
 
 /// The running width of a record or variant after one more member, refused
 /// once no state could hold it. Stops a short declaration that multiplies
@@ -1718,6 +1722,8 @@ struct Compiler<'a> {
     scope: Vec<(String, Ty)>,
     expanding: Vec<String>,
     definition_budget: usize,
+    /// The summed nesting of the definitions in `expanding`.
+    expanded_depth: usize,
     /// The product of the domains of the quantifiers around this point.
     quantified: usize,
     /// Every enumeration with members, for building one from a case name.
@@ -1749,6 +1755,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            expanded_depth: 0,
             quantified: 1,
             views: Vec::new(),
             variants: Vec::new(),
@@ -1877,6 +1884,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            expanded_depth: 0,
             quantified: 1,
             views: Vec::new(),
             variants: self.variants,
@@ -3089,7 +3097,17 @@ impl<'a> Compiler<'a> {
             if self.expanding.len() >= 64 || self.definition_budget == 0 {
                 return Err(Error::at(line, "definition expansion limit exceeded"));
             }
+            let depth = definition.expr.depth();
+            if self.expanded_depth + depth > MAX_EXPANDED_DEPTH {
+                return Err(Error::at(
+                    line,
+                    format!(
+                        "definitions may nest at most {MAX_EXPANDED_DEPTH} levels deep once expanded; {name} goes deeper"
+                    ),
+                ));
+            }
             self.definition_budget -= 1;
+            self.expanded_depth += depth;
             self.expanding.push(name.to_owned());
             // Keep slot numbers for outer locals, but hide their names in this lexical scope.
             let names: Vec<_> = self
@@ -3102,6 +3120,7 @@ impl<'a> Compiler<'a> {
                 *n = saved;
             }
             self.expanding.pop();
+            self.expanded_depth -= depth;
             let (ir, ty) = result?;
             return Ok(Operand::Value(ir, ty));
         }
