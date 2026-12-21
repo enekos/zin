@@ -421,3 +421,29 @@ fn hostile_input_is_rejected_without_panicking() {
         let _ = check(source);
     }
 }
+
+#[test]
+fn fields_named_like_clause_keywords_can_be_assigned_and_expected() {
+    let model = r#"system "Keywords"
+state
+  assume: 0..1 initially 0
+  expect: boolean initially false
+action mark
+  assume each call eventually runs if it stays enabled
+  only when assume is 0
+  assume becomes 1
+  expect becomes true
+always assume is 1 implies expect
+must reach expect
+scenario "Mark once"
+  expect not expect
+  mark
+  expect expect and assume is 1
+  expect refusal of mark
+"#;
+    let verification = check(model).unwrap();
+    assert_eq!(verification.graph.state_count(), 2);
+    // A fairness clause keeps its own diagnostics.
+    let err = failure(&model.replace("each call eventually runs", "every call eventually runs"));
+    assert!(err.message.contains("unknown fairness assumption"), "{err}");
+}

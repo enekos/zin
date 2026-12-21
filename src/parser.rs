@@ -345,7 +345,10 @@ fn parse_block_line(
                 .actions
                 .get_mut(index)
                 .ok_or_else(|| Error::at(line.number, "missing action"))?;
-            if let Some(promise) = after_keyword(content, "assume") {
+            // `assume becomes ...` assigns a field named `assume`.
+            if let Some(promise) = after_keyword(content, "assume")
+                .filter(|rest| after_keyword(rest, "becomes").is_none())
+            {
                 if action.fairness != Fairness::Unfair {
                     return Err(Error::at(line.number, "duplicate fairness assumption"));
                 }
