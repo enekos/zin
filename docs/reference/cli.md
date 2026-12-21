@@ -196,10 +196,80 @@ An enum value in the expression must be one the new specification declares.
 A mismatch exits `1` with a shortest distinguishing sequence, counting private steps.
 The first line names the difference. For a refusal, the paired steps show how to reach the
 state where the call differs. An invalid mapping or an exhausted limit exits `2`.
-A pass establishes agreement for finite observations. It gives no guarantee that a private
-action cannot run forever or that the new model preserves fairness or liveness. Inclusion in
-particular allows a new model that refuses everything; check its own `can reach` and `must reach`
-properties for progress.
+
+### Progress carries over
+
+Agreeing on every step is not enough: a new model that refuses every call, or loops on a
+private action, never takes a wrong step. So in both modes, after the steps agree, the old
+model's progress rules must also hold on the new model:
+
+- each `must reach` and `whenever ... must reach` rule, read through the field mapping and
+  checked under the **new** model's fairness assumptions;
+- `may stop only when`, at every new state where nothing is enabled.
+
+The old model's own fairness assumptions are not borrowed. If the old model proves
+`must reach on` because `light` is fair, the new model must say how its own implementation
+of `light` is fair too.
+
+This contract promises that once the light is on, the work gets done:
+
+```zin
+system "Contract"
+state
+  on: boolean initially false
+  done: boolean initially false
+action light
+  only when not on
+  on becomes true
+action finish
+  assume each call eventually runs if it stays enabled
+  only when on and not done
+  done becomes true
+whenever on
+  must reach done
+```
+
+The new model adds a private `poll` and drops the promise on `finish`:
+
+```zin
+system "Concrete"
+state
+  on: boolean initially false
+  done: boolean initially false
+  phase: boolean initially false
+action light
+  only when not on
+  on becomes true
+action finish
+  only when on and not done
+  done becomes true
+action poll
+  phase becomes not phase
+```
+
+```console
+$ zin refine contract.zin concrete.zin --mode inclusion
+violation: concrete breaks abstract 'whenever on must reach done': the concrete system can run forever without it happening, under its own fairness assumptions
+counterexample:
+  start: done=false, on=false, phase=false
+  1. light  ->  on=true
+  then forever:
+  2. poll  ->  phase=true
+  3. poll  ->  phase=false
+```
+
+Here the old model assumes `finish` eventually runs. The new one makes no such promise, so it may
+`poll` forever. Add `assume each call eventually runs if it stays enabled` to the new `finish`
+and the check passes, reporting the rule it kept:
+
+```console
+ok concrete.zin refines contract.zin by trace inclusion: 6 reachable state pairs, 1 progress rule kept
+```
+
+The counterexample is a run of the new model, shortest to where it goes wrong. A contract with no
+progress rules promises none, so a new model that refuses everything still refines it.
+`can reach` and `from any state can reach` are not carried: a new model may remove a path to a
+state on purpose. Check them on the new model itself.
 
 ## `zin plan`
 

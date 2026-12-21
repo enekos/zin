@@ -1258,8 +1258,16 @@ fn refinement(args: &[String]) -> Result<Output> {
         crate::RefinementMode::Equivalence => "",
         crate::RefinementMode::Inclusion => " by trace inclusion",
     };
+    let carried = if checked.carried_rules == 0 {
+        String::new()
+    } else {
+        format!(
+            ", {} kept",
+            crate::counted(checked.carried_rules, "progress rule", "progress rules")
+        )
+    };
     Ok(ok(format!(
-        "ok {concrete} refines {contract}{how}: {}\n",
+        "ok {concrete} refines {contract}{how}: {}{carried}\n",
         crate::counted(
             checked.state_pairs,
             "reachable state pair",

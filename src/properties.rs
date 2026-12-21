@@ -371,9 +371,27 @@ fn liveness(
     ))
 }
 
-struct BadRun {
-    path: Vec<Edge>,
-    loop_from: Option<usize>,
+pub(crate) struct BadRun {
+    pub(crate) path: Vec<Edge>,
+    /// Where the run's repeating part starts; `None` when the run stops.
+    pub(crate) loop_from: Option<usize>,
+}
+
+/// A run of `graph`, fair to `model`'s assumptions, that starts in a `starts`
+/// state and never reaches a `goal` state; `None` when every such run reaches
+/// one. The flags may come from another model, as when a refinement carries an
+/// abstract `must reach` onto the concrete graph.
+pub(crate) fn fair_miss(
+    model: &Model,
+    graph: &Graph,
+    starts: Vec<bool>,
+    goal: &[bool],
+) -> Option<BadRun> {
+    let obligation = Liveness {
+        starts,
+        region: goal.iter().map(|goal| !goal).collect(),
+    };
+    obligation.failure(graph, &graph.predecessors(), &promises(model))
 }
 
 /// Only the fair components change between trials. Keep the trigger and

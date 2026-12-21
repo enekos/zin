@@ -463,3 +463,146 @@ fn cli_takes_a_mode_and_an_expression_containing_equals() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// A contract that promises the light comes on: `light` is fair, so the
+/// abstract model proves `must reach on`.
+const PROMISE: &str = "system \"Contract\"\nstate\n  on: boolean initially false\naction light\n  assume each call eventually runs if it stays enabled\n  only when not on\n  on becomes true\nmust reach\n  on\n";
+
+fn refine_promise(concrete: &str, mode: RefinementMode) -> zin::Result<zin::Refinement> {
+    let mut options = RefinementOptions {
+        mode,
+        ..Default::default()
+    };
+    options.actions.insert("light".into(), "flip".into());
+    options.fields.insert("on".into(), "lit".into());
+    refine(&parse(PROMISE)?, &parse(concrete)?, &options)
+}
+
+const FAIR_FLIP: &str = "system \"Concrete\"\nstate\n  lit: boolean initially false\n  phase: boolean initially false\naction flip\n  assume each call eventually runs if it stays enabled\n  only when not lit\n  lit becomes true\naction poll\n  phase becomes not phase\n";
+
+#[test]
+fn a_concrete_model_that_never_acts_breaks_an_abstract_must_reach() {
+    // Inclusion lets the concrete model refuse light. Refusing it always is
+    // a legal subset of the calls, but the light then never comes on.
+    let refuses = FAIR_FLIP
+        .replace("only when not lit", "only when not lit and lit")
+        .replace("action poll\n  phase becomes not phase\n", "");
+    let err = refine_promise(&refuses, RefinementMode::Inclusion).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+    assert!(
+        err.message
+            .contains("concrete breaks abstract 'must reach on': the concrete system can stop before it happens"),
+        "{err}"
+    );
+}
+
+#[test]
+fn a_concrete_loop_on_private_calls_breaks_an_abstract_must_reach_in_either_mode() {
+    let unfair = FAIR_FLIP.replace(
+        "  assume each call eventually runs if it stays enabled\n",
+        "",
+    );
+    for mode in [RefinementMode::Equivalence, RefinementMode::Inclusion] {
+        let err = refine_promise(&unfair, mode).unwrap_err();
+        assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+        assert!(err.message.contains("can run forever"), "{mode:?}: {err}");
+        let trace = err.trace.as_ref().expect("a lasso");
+        assert!(trace.loop_from.is_some(), "{err}");
+    }
+}
+
+#[test]
+fn the_same_fairness_in_the_concrete_model_keeps_the_promise() {
+    for mode in [RefinementMode::Equivalence, RefinementMode::Inclusion] {
+        let checked = refine_promise(FAIR_FLIP, mode).unwrap();
+        assert_eq!(checked.carried_rules, 1, "{mode:?}");
+    }
+}
+
+#[test]
+fn a_whenever_rule_is_carried_from_its_trigger_states() {
+    let contract = "system \"Contract\"\nstate\n  on: boolean initially false\n  done: boolean initially false\naction light\n  only when not on\n  on becomes true\naction finish\n  assume each call eventually runs if it stays enabled\n  only when on and not done\n  done becomes true\nwhenever on\n  must reach done\n";
+    let concrete = "system \"Concrete\"\nstate\n  on: boolean initially false\n  done: boolean initially false\n  phase: boolean initially false\naction light\n  only when not on\n  on becomes true\naction finish\n  only when on and not done\n  done becomes true\naction poll\n  phase becomes not phase\n";
+    let options = RefinementOptions {
+        mode: RefinementMode::Inclusion,
+        ..Default::default()
+    };
+    let err = refine(
+        &parse(contract).unwrap(),
+        &parse(concrete).unwrap(),
+        &options,
+    )
+    .unwrap_err();
+    assert!(
+        err.message
+            .contains("concrete breaks abstract 'whenever on must reach done'"),
+        "{err}"
+    );
+    let trace = err.trace.as_ref().expect("a lasso");
+    assert!(
+        trace.steps.iter().any(|step| step.call == "light"),
+        "the run must first make the trigger true: {err}"
+    );
+    let fair = concrete.replace(
+        "action finish\n",
+        "action finish\n  assume each call eventually runs if it stays enabled\n",
+    );
+    assert_eq!(
+        refine(&parse(contract).unwrap(), &parse(&fair).unwrap(), &options)
+            .unwrap()
+            .carried_rules,
+        1
+    );
+}
+
+#[test]
+fn the_concrete_model_may_stop_only_where_the_contract_allows() {
+    let contract = "system \"Contract\"\nstate\n  on: boolean initially false\naction light\n  only when not on\n  on becomes true\nmay stop only when on\n";
+    let refuses = "system \"Concrete\"\nstate\n  on: boolean initially false\naction light\n  only when not on and on\n  on becomes true\n";
+    let options = RefinementOptions {
+        mode: RefinementMode::Inclusion,
+        ..Default::default()
+    };
+    let err = refine(
+        &parse(contract).unwrap(),
+        &parse(refuses).unwrap(),
+        &options,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+    assert!(
+        err.message.contains(
+            "the concrete model stops where abstract 'may stop only when on' does not hold"
+        ),
+        "{err}"
+    );
+    let same = refine(
+        &parse(contract).unwrap(),
+        &parse(contract).unwrap(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(same.carried_rules, 1);
+}
+
+#[test]
+fn a_contract_without_progress_rules_lets_the_concrete_model_refuse_everything() {
+    // Inclusion is about what a run may do. A contract that promises no
+    // progress is kept by a model that does nothing, and the count says so.
+    let refuses = CONCRETE
+        .replace("only when not lit", "only when not lit and lit")
+        .replace("action poll\n  phase becomes not phase\n", "");
+    let mut options = RefinementOptions {
+        mode: RefinementMode::Inclusion,
+        ..Default::default()
+    };
+    options.actions.insert("light".into(), "flip".into());
+    options.fields.insert("on".into(), "lit".into());
+    let checked = refine(
+        &parse(CONTRACT).unwrap(),
+        &parse(&refuses).unwrap(),
+        &options,
+    )
+    .unwrap();
+    assert_eq!(checked.carried_rules, 0);
+}

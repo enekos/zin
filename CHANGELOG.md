@@ -8,6 +8,12 @@
 - `zin refine --field 'balance=credit - debit'` computes an old number,
   true/false or enum field from the new state. A value outside the old field's
   type is a mapping error. Plain renames work as before.
+- `zin refine` now carries the old model's progress rules to the new model in
+  both modes: every `must reach` and `whenever ... must reach` rule must hold
+  under the new model's fairness assumptions, and the new model may stop only
+  where `may stop only when` allows. A new model that refuses every call, or
+  loops on a private action, no longer refines a contract that promises
+  progress. The pass line counts the progress rules it kept.
 
 - Fixed three checks that could pass a violated property: comparing a value
   with members to an enum-valued expression, `or else` around a quantifier over

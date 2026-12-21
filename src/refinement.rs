@@ -1,5 +1,5 @@
 //! Finite deterministic observational refinement over two verified models.
-use crate::ast::{ActionCall, CallArguments, Condition, Value};
+use crate::ast::{ActionCall, CallArguments, Condition, PropertyKind, Value};
 use crate::model::{
     Derived, Domain, FieldType, at, eval, index32, named_values, observation_matches, resolve_call,
 };
@@ -45,6 +45,9 @@ impl Default for RefinementOptions {
 pub struct Refinement {
     /// Number of distinct reachable pairs checked in the completed comparison.
     pub state_pairs: usize,
+    /// Abstract `must reach` and `whenever` rules, and a `may stop only when`
+    /// rule, that were checked on the concrete model.
+    pub carried_rules: usize,
 }
 
 /// Match each abstract declaration once, in declaration order. An explicit
@@ -266,7 +269,8 @@ impl Comparison<'_> {
         Error::of(ErrorKind::Violation, None, detail)
     }
 
-    fn search(&self, limit: usize) -> Result<Refinement> {
+    /// The reachable pairs, in breadth-first order.
+    fn search(&self, limit: usize) -> Result<Vec<(u32, u32)>> {
         let mut seen = vec![Visit {
             state: (0, 0),
             parent: None,
@@ -296,9 +300,7 @@ impl Comparison<'_> {
                 ));
             }
             if layer.is_empty() {
-                return Ok(Refinement {
-                    state_pairs: seen.len(),
-                });
+                return Ok(seen.into_iter().map(|visit| visit.state).collect());
             }
             let next = layer.end;
             for here in layer {
@@ -352,6 +354,105 @@ impl Comparison<'_> {
             layer = next..seen.len();
         }
     }
+
+    /// Each concrete state's abstract partner. Every abstract field is
+    /// compared at every pair, and a state is its fields' values, so a
+    /// concrete state has exactly one partner.
+    fn partners(&self, pairs: &[(u32, u32)]) -> Result<Vec<u32>> {
+        let mut partner = vec![u32::MAX; self.concrete.graph.state_count()];
+        for &(a, b) in pairs {
+            let Some(slot) = partner.get_mut(at(b)) else {
+                return Err(Error::new("a refinement pair names no concrete state"));
+            };
+            if *slot != u32::MAX && *slot != a {
+                return Err(Error::new(format!(
+                    "concrete state {} matches two abstract states",
+                    crate::display_state(&self.concrete.state(b))
+                )));
+            }
+            *slot = a;
+        }
+        Ok(partner)
+    }
+
+    /// Check the abstract model's progress rules on the concrete model: each
+    /// `must reach` and `whenever` rule under the concrete model's fairness
+    /// assumptions, and `may stop only when` at every concrete state where
+    /// nothing is enabled. Without this, a concrete model that refuses every
+    /// call, or that loops on private calls, refines any contract.
+    fn carry_progress(&self, pairs: &[(u32, u32)]) -> Result<usize> {
+        let contract = self.contract;
+        let concrete = self.concrete;
+        let partner = self.partners(pairs)?;
+        let on_concrete = |flags: Vec<bool>| -> Vec<bool> {
+            partner
+                .iter()
+                .map(|a| flags.get(at(*a)).copied().unwrap_or(false))
+                .collect()
+        };
+        let mut carried = 0;
+        if let Some(terminal) = &contract.model.terminal {
+            let allowed = on_concrete(crate::properties::evaluate(
+                &contract.model,
+                &contract.graph,
+                terminal,
+            )?);
+            carried += 1;
+            let stuck = (0..concrete.graph.state_count())
+                .find(|&state| concrete.graph.out(index32(state)).is_empty() && !allowed[state]);
+            if let Some(state) = stuck {
+                return Err(Error::of(
+                    ErrorKind::Violation,
+                    None,
+                    format!(
+                        "the concrete model stops where abstract 'may stop only when {}' does not hold",
+                        terminal.source
+                    ),
+                )
+                .with_counterexample(concrete.graph.trace_to(&concrete.model, index32(state))));
+            }
+        }
+        for property in &contract.model.properties {
+            if property.known
+                || !matches!(
+                    property.kind,
+                    PropertyKind::Eventually | PropertyKind::LeadsTo
+                )
+            {
+                continue;
+            }
+            let evaluate = |condition| {
+                crate::properties::evaluate(&contract.model, &contract.graph, condition)
+            };
+            let goal = on_concrete(evaluate(&property.condition)?);
+            let starts = match &property.premise {
+                Some(premise) => on_concrete(evaluate(premise)?),
+                None => (0..partner.len()).map(|state| state == 0).collect(),
+            };
+            carried += 1;
+            let Some(run) =
+                crate::properties::fair_miss(&concrete.model, &concrete.graph, starts, &goal)
+            else {
+                continue;
+            };
+            let reason = if run.loop_from.is_some() {
+                "the concrete system can run forever without it happening, under its own fairness assumptions"
+            } else {
+                "the concrete system can stop before it happens"
+            };
+            return Err(Error::of(
+                ErrorKind::Violation,
+                None,
+                format!("concrete breaks abstract '{}': {reason}", property.text),
+            )
+            .with_counterexample(concrete.graph.trace(
+                &concrete.model,
+                &run.path,
+                run.loop_from,
+            )));
+        }
+        Ok(carried)
+    }
 }
 
 struct FieldMappings {
@@ -395,8 +496,10 @@ fn same_layout(left: &Model, right: &Model) -> bool {
 /// and refusal, including future call outcomes after private calls. In
 /// [`RefinementMode::Inclusion`] the concrete model may refuse a call the
 /// abstract model accepts, but every call it accepts must be accepted by the
-/// abstract model with the same observations. Each spec's liveness properties
-/// are checked independently.
+/// abstract model with the same observations. In both modes the abstract
+/// model's `must reach` and `whenever` rules must also hold on the concrete
+/// model under the concrete model's fairness assumptions, and the concrete
+/// model may stop only where the abstract `may stop only when` allows.
 ///
 /// Both models are deterministic: a state and a call determine the next state.
 /// So the abstract run matching a concrete run is unique, and exploring the
@@ -506,13 +609,18 @@ pub fn refine(
         };
         fields.push(View { field, source });
     }
-    Comparison {
+    let comparison = Comparison {
         contract: &contract,
         concrete: &concrete,
         derived: derived.map(|(model, _)| model),
         fields,
         calls: match_calls(&contract.model, &concrete.model, options)?,
         mode: options.mode,
-    }
-    .search(options.max_pairs)
+    };
+    let pairs = comparison.search(options.max_pairs)?;
+    let carried_rules = comparison.carry_progress(&pairs)?;
+    Ok(Refinement {
+        state_pairs: pairs.len(),
+        carried_rules,
+    })
 }

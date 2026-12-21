@@ -153,4 +153,5 @@ own fields, so the shared actions are the only coupling between components.
 
 - Bindings: xUnit/.NET, RSpec, PHPUnit. Each is a plan replayer.
 - A pytest plugin and a Vitest reporter that show model coverage.
-- Refinement that also preserves fairness and liveness, and abstraction mappings for compound fields.
+- Refinement that carries the abstract model's fairness assumptions themselves (today its
+  progress rules are carried), and abstraction mappings for compound fields.
