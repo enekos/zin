@@ -1249,10 +1249,41 @@ fn refinement(args: &[String]) -> Result<Output> {
     )))
 }
 
+/// The usage entries of one command, with their indented explanations.
+fn command_usage(command: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut inside = false;
+    for line in USAGE.lines() {
+        if let Some(entry) = line.strip_prefix("  zin ") {
+            inside = entry.split_whitespace().next() == Some(command);
+        } else if !line.starts_with("   ") {
+            inside = false;
+        }
+        if inside {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let codes = USAGE.lines().last().unwrap_or_default();
+    (!text.is_empty()).then(|| format!("usage:\n{text}\n{codes}\n"))
+}
+
 fn dispatch(args: &[String]) -> Result<Output> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Error::usage(USAGE));
     };
+    if rest.iter().any(|a| a == "--help" || a == "-h")
+        && let Some(usage) = command_usage(command)
+    {
+        return Ok(ok(usage));
+    }
+    if command == "help"
+        && let [topic] = rest
+    {
+        return command_usage(topic)
+            .map(ok)
+            .ok_or_else(|| Error::usage(format!("unknown command '{topic}'\n\n{USAGE}")));
+    }
     match command.as_str() {
         "check" => check(rest),
         "verify" => certificate::verify(rest),

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `zin <command> --help` (or `-h`, or `zin help <command>`) prints that
+  command's usage instead of `unknown option --help`.
+
 - Fixed three checks that could pass a violated property: comparing a value
   with members to an enum-valued expression, `or else` around a quantifier over
   interchangeable values, and an enumeration case with members named after an
