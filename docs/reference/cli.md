@@ -203,7 +203,8 @@ $ zin trace loan.zin events.jsonl
 ok Library loan: 7 events in 1 run(s) conform to the specification
 ```
 
-See [checking recorded executions](../guides/traces.md) for the format.
+A log without events exits 2, since nothing was checked. The same applies to `zin linearize`
+with a history without calls. See [checking recorded executions](../guides/traces.md) for the format.
 
 ## `zin linearize`
 
