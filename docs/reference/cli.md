@@ -20,7 +20,7 @@ zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require
 zin check <spec> --certificate FILE
 zin verify <spec> <certificate> [--against REVISION]... [--out FILE] [--format text|json]
 zin prove <spec> --backend lean [--format text|lean]
-zin refine <abstract> <concrete> [--field old=new] [--action old=new] [--max-pairs N]
+zin refine <abstract> <concrete> [--mode equivalence|inclusion] [--field old=new] [--action old=new] [--max-pairs N]
 zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N]
          [--step-budget N] [--pair-limit N] [--component NAME] [--observe FIELDS]
 zin observe <spec> [--fields a,b] [--component NAME]
@@ -136,7 +136,9 @@ Zin checks each model independently, then compares their full graphs starting at
 
 | Flag | Meaning |
 | --- | --- |
+| `--mode inclusion` | Let the new model refuse calls the old one accepts. The default, `equivalence`, requires both to accept and refuse the same calls. |
 | `--field balance=credit` | Read the new field `credit` as the old `balance`. |
+| `--field 'balance=credit - debit'` | Compute the old `balance` from the new state. The expression may read fields and definitions of the new specification, and its value must have the old field's kind: a number, true/false value or enum value. |
 | `--action deposit=add` | Compare `deposit` with `add`. Both must have the same actor and accept the same argument names and domains. Parameter order may differ. |
 | `--max-pairs N` | Compare up to `N` distinct reachable state pairs, including the initial pair. The default is 1,000,000. Each model's own exploration limits still apply. |
 
@@ -147,11 +149,57 @@ mapped calls. Extra fields are hidden. Extra actions can change hidden state, bu
 the visible fields and all future call outcomes. The witness marks these private steps as `(stutter)`
 on the left.
 
+With `--mode inclusion`, every call the new model accepts must be one the old model accepts,
+with the same visible fields afterwards; the new model may refuse more. This is the check for an
+implementation model that does less than its contract: a smaller queue, a stricter guard, a step
+split in two by a private action. Both models are deterministic, so each new run has exactly one
+old run to match, and comparing reachable pairs decides it exactly.
+
+An account holds up to four, and a ledger implementing it holds up to three:
+
+```zin
+system "Account"
+state
+  balance: 0..4 initially 0
+action deposit
+  only when balance < 4
+  balance becomes balance + 1
+action withdraw
+  only when balance > 0
+  balance becomes balance - 1
+```
+
+```zin
+system "Ledger"
+state
+  credit: 0..4 initially 0
+  debit: 0..4 initially 0
+action deposit
+  only when credit - debit < 3 and credit < 4
+  credit becomes credit + 1
+action withdraw
+  only when credit > debit
+  debit becomes debit + 1
+```
+
+The default mode reports the fourth deposit the ledger refuses. Inclusion accepts it:
+
+```console
+$ zin refine account.zin ledger.zin --mode inclusion --field 'balance=credit - debit'
+ok ledger.zin refines account.zin by trace inclusion: 14 reachable state pairs
+```
+
+A computed field is checked in every reachable pair. A value outside the old field's type, such as
+`-1` for `0..4`, or a fault such as division by zero, is a mapping error that names the new state.
+An enum value in the expression must be one the new specification declares.
+
 A mismatch exits `1` with a shortest distinguishing sequence, counting private steps.
 The first line names the difference. For a refusal, the paired steps show how to reach the
 state where the call differs. An invalid mapping or an exhausted limit exits `2`.
 A pass establishes agreement for finite observations. It gives no guarantee that a private
-action cannot run forever or that the new model preserves fairness or liveness.
+action cannot run forever or that the new model preserves fairness or liveness. Inclusion in
+particular allows a new model that refuses everything; check its own `can reach` and `must reach`
+properties for progress.
 
 ## `zin plan`
 

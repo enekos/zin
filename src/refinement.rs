@@ -1,19 +1,33 @@
 //! Finite deterministic observational refinement over two verified models.
-use crate::ast::{ActionCall, CallArguments};
-use crate::model::{at, index32, named_values, observation_matches, resolve_call};
+use crate::ast::{ActionCall, CallArguments, Condition, Value};
+use crate::model::{
+    Derived, Domain, FieldType, at, eval, index32, named_values, observation_matches, resolve_call,
+};
 use crate::{Error, ErrorKind, FieldInfo, Model, Result, Spec, Verification, verify};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::fmt::Write as _;
 
+/// What the concrete model may do with a call the abstract model accepts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RefinementMode {
+    /// Accept exactly the calls the abstract model accepts.
+    #[default]
+    Equivalence,
+    /// Accept only calls the abstract model accepts, perhaps fewer.
+    Inclusion,
+}
+
 /// Overrides for comparing an abstract contract with a concrete model.
 #[derive(Debug, Clone)]
 pub struct RefinementOptions {
-    /// Abstract field to concrete field. Unlisted names match by identity.
+    /// Abstract field to a concrete field, or to an expression over the
+    /// concrete state that computes its value. Unlisted names match by identity.
     pub fields: BTreeMap<String, String>,
     /// Abstract action to concrete action. Unlisted names match by identity.
     pub actions: BTreeMap<String, String>,
     /// Maximum distinct pairs, including the initial pair. Defaults to one million.
     pub max_pairs: usize,
+    pub mode: RefinementMode,
 }
 
 impl Default for RefinementOptions {
@@ -22,6 +36,7 @@ impl Default for RefinementOptions {
             fields: BTreeMap::new(),
             actions: BTreeMap::new(),
             max_pairs: 1_000_000,
+            mode: RefinementMode::Equivalence,
         }
     }
 }
@@ -127,33 +142,96 @@ struct Visit {
     parent: Option<(usize, u32)>,
 }
 
+/// Where the concrete model keeps an abstract field's value.
+enum Source<'a> {
+    Field(&'a FieldInfo),
+    Computed {
+        text: String,
+        derived: Derived,
+        domain: &'a Domain,
+    },
+}
+
+struct View<'a> {
+    field: &'a FieldInfo,
+    source: Source<'a>,
+}
+
 struct Comparison<'a> {
     contract: &'a Verification,
     concrete: &'a Verification,
-    fields: Vec<(&'a FieldInfo, &'a FieldInfo)>,
+    /// The concrete model compiled again with the computed fields.
+    derived: Option<Model>,
+    fields: Vec<View<'a>>,
     calls: Calls,
+    mode: RefinementMode,
 }
 
 impl Comparison<'_> {
-    fn observation_difference(&self, (a, b): (u32, u32)) -> Option<String> {
+    fn computed(
+        &self,
+        view: &View<'_>,
+        text: &str,
+        derived: &Derived,
+        domain: &Domain,
+        state: &[i64],
+    ) -> Result<Value> {
+        let Some(model) = &self.derived else {
+            return Err(Error::new("computed fields need their compiled model"));
+        };
+        let at_state = || crate::display_state(&model.decode(state));
+        let raw = eval(&derived.ir, state, &mut model.new_locals()).map_err(|fault| {
+            Error::new(format!(
+                "computing abstract {} as {text} faults in concrete state {}: {fault}",
+                view.field.name,
+                at_state()
+            ))
+        })?;
+        let value = model.value(&derived.domain, raw);
+        if self.contract.model.encode(domain, &value).is_none() {
+            return Err(Error::new(format!(
+                "abstract {} computed as {text} is {} in concrete state {}, which is not {}",
+                view.field.name,
+                value.source(),
+                at_state(),
+                self.contract.model.describe(domain)
+            )));
+        }
+        Ok(value)
+    }
+
+    fn observation_difference(&self, (a, b): (u32, u32)) -> Result<Option<String>> {
         let left = self.contract.graph.state(a);
         let right = self.concrete.graph.state(b);
-        for &(field, other) in &self.fields {
+        for view in &self.fields {
             // The two models intern symbols independently. Decode only visible
             // fields, then compare them as observations of the abstract type.
+            let field = view.field;
             let expected = self.contract.model.decode_field(field, left);
-            let actual = self.concrete.model.decode_field(other, right);
+            let (name, actual) = match &view.source {
+                Source::Field(other) => (
+                    other.name.clone(),
+                    self.concrete.model.decode_field(other, right),
+                ),
+                Source::Computed {
+                    text,
+                    derived,
+                    domain,
+                } => (
+                    text.clone(),
+                    self.computed(view, text, derived, domain, right)?,
+                ),
+            };
             if !observation_matches(&field.kind, &expected, &actual) {
-                return Some(format!(
-                    "concrete {} is {}, but abstract {} is {}",
-                    other.name,
+                return Ok(Some(format!(
+                    "concrete {name} is {}, but abstract {} is {}",
                     actual.source(),
                     field.name,
                     expected.source()
-                ));
+                )));
             }
         }
-        None
+        Ok(None)
     }
 
     fn mismatch(&self, seen: &[Visit], mut here: usize, message: String) -> Error {
@@ -200,7 +278,7 @@ impl Comparison<'_> {
             // Compare all observations at depth d before asking a call at
             // depth d+1. Otherwise a longer refusal can hide a shorter witness.
             for here in layer.clone() {
-                if let Some(message) = self.observation_difference(seen[here].state) {
+                if let Some(message) = self.observation_difference(seen[here].state)? {
                     return Err(self.mismatch(&seen, here, message));
                 }
             }
@@ -225,7 +303,11 @@ impl Comparison<'_> {
             let next = layer.end;
             for here in layer {
                 let (a, b) = seen[here].state;
-                for edge in self.contract.graph.out(a) {
+                let required = match self.mode {
+                    RefinementMode::Equivalence => self.contract.graph.out(a),
+                    RefinementMode::Inclusion => &[],
+                };
+                for edge in required {
                     let call = self.calls.forward[at(edge.call)];
                     if self.concrete.graph.target(b, call).is_none() {
                         return Err(self.mismatch(
@@ -272,10 +354,53 @@ impl Comparison<'_> {
     }
 }
 
+struct FieldMappings {
+    renames: BTreeMap<String, String>,
+    computed: Vec<(String, Condition)>,
+}
+
+/// Read each `--field` value that names a concrete field or nothing at all
+/// as a rename, and anything else as an expression over the concrete state.
+fn split_fields(options: &RefinementOptions, concrete: &Spec) -> Result<FieldMappings> {
+    let mut renames = BTreeMap::new();
+    let mut computed = Vec::new();
+    for (field, target) in &options.fields {
+        let name = target.trim();
+        let plain = !name.is_empty()
+            && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+            && !concrete.definitions.contains_key(name);
+        if plain || concrete.state.iter().any(|other| other.name == name) {
+            renames.insert(field.clone(), name.to_owned());
+        } else {
+            let condition = crate::parser::parse_standalone_expression(target)
+                .map_err(|e| Error::usage(format!("--field {field}: {}", e.message)))?;
+            computed.push((field.clone(), condition));
+        }
+    }
+    Ok(FieldMappings { renames, computed })
+}
+
+fn same_layout(left: &Model, right: &Model) -> bool {
+    left.fields.len() == right.fields.len()
+        && left
+            .fields
+            .iter()
+            .zip(&right.fields)
+            .all(|(a, b)| a.name == b.name && a.offset == b.offset && a.kind == b.kind)
+}
+
 /// Verify both specs on their full graphs, then compare reachable pairs.
-/// Each visible call must agree on acceptance and refusal. Private concrete
-/// calls must preserve all abstract observations, including future call
-/// outcomes. Each spec's liveness properties are checked independently.
+/// Private concrete calls must preserve all abstract observations. In
+/// [`RefinementMode::Equivalence`] each visible call must agree on acceptance
+/// and refusal, including future call outcomes after private calls. In
+/// [`RefinementMode::Inclusion`] the concrete model may refuse a call the
+/// abstract model accepts, but every call it accepts must be accepted by the
+/// abstract model with the same observations. Each spec's liveness properties
+/// are checked independently.
+///
+/// Both models are deterministic: a state and a call determine the next state.
+/// So the abstract run matching a concrete run is unique, and exploring the
+/// reachable pairs decides inclusion of the observed call sequences exactly.
 ///
 /// # Errors
 ///
@@ -291,17 +416,103 @@ pub fn refine(
     }
     let contract = verify(abstract_spec)?;
     let concrete = verify(concrete_spec)?;
+    let FieldMappings { renames, computed } = split_fields(options, concrete_spec)?;
+    for (name, _) in &computed {
+        if !contract
+            .model
+            .fields
+            .iter()
+            .any(|field| field.name == *name)
+        {
+            return Err(Error::new(format!(
+                "unknown abstract field in mapping: {name}"
+            )));
+        }
+    }
+    let renamed: Vec<FieldInfo> = contract
+        .model
+        .fields
+        .iter()
+        .filter(|field| !computed.iter().any(|(name, _)| *name == field.name))
+        .cloned()
+        .collect();
+    let pairs = correspondence(
+        "field",
+        &renamed,
+        &concrete.model.fields,
+        |f| &f.name,
+        &renames,
+    )?;
+    let derived = if computed.is_empty() {
+        None
+    } else {
+        let conditions: Vec<Condition> = computed.iter().map(|(_, c)| c.clone()).collect();
+        let (model, derived) = Model::compile_derived(concrete_spec, &conditions)
+            .map_err(|e| Error::usage(format!("--field: {}", e.message)))?;
+        if !same_layout(&model, &concrete.model) {
+            return Err(Error::new(
+                "the concrete model compiled differently for computed fields",
+            ));
+        }
+        Some((model, derived))
+    };
+    let mut fields = Vec::with_capacity(contract.model.fields.len());
+    for field in &contract.model.fields {
+        let position = computed.iter().position(|(name, _)| *name == field.name);
+        let source = match (position, &derived) {
+            (Some(index), Some((model, derived))) => {
+                let FieldType::Scalar(domain) = &field.kind else {
+                    return Err(Error::usage(format!(
+                        "--field {}: only a number, true/false or enum field can be computed",
+                        field.name
+                    )));
+                };
+                let found = &derived[index];
+                let agrees = matches!(
+                    (domain, &found.domain),
+                    (Domain::Integer { .. }, Domain::Integer { .. })
+                        | (Domain::Boolean, Domain::Boolean)
+                        | (Domain::Enum(_), Domain::Enum(_))
+                );
+                let text = computed[index].1.source.clone();
+                if !agrees {
+                    let noun = match &found.domain {
+                        Domain::Integer { .. } => "a number".to_owned(),
+                        other => model.describe(other),
+                    };
+                    return Err(Error::usage(format!(
+                        "--field {}: {text} is {noun}, but abstract {} is {}",
+                        field.name,
+                        field.name,
+                        contract.model.describe(domain)
+                    )));
+                }
+                Source::Computed {
+                    text,
+                    derived: found.clone(),
+                    domain,
+                }
+            }
+            _ => {
+                let Some(&(_, other)) = pairs.iter().find(|(from, _)| from.name == field.name)
+                else {
+                    return Err(Error::new(format!(
+                        "abstract field {} has no source",
+                        field.name
+                    )));
+                };
+                Source::Field(other)
+            }
+        };
+        fields.push(View { field, source });
+    }
     Comparison {
         contract: &contract,
         concrete: &concrete,
-        fields: correspondence(
-            "field",
-            &contract.model.fields,
-            &concrete.model.fields,
-            |f| &f.name,
-            &options.fields,
-        )?,
+        derived: derived.map(|(model, _)| model),
+        fields,
         calls: match_calls(&contract.model, &concrete.model, options)?,
+        mode: options.mode,
     }
     .search(options.max_pairs)
 }

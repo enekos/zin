@@ -400,6 +400,13 @@ pub(crate) struct PartialRead {
     pub absence: Absence,
 }
 
+/// A scalar computed from a state: `domain` decodes what `ir` evaluates to.
+#[derive(Debug, Clone)]
+pub(crate) struct Derived {
+    pub(crate) ir: Ir,
+    pub(crate) domain: Domain,
+}
+
 #[derive(Debug, Clone)]
 pub struct Model {
     pub name: String,
@@ -444,7 +451,16 @@ impl Model {
 
     /// As [`Model::compile`], with errors still in the parser's coordinates.
     pub(crate) fn compile_unlocated(spec: &Spec) -> Result<Self> {
-        Compiler::new(spec).compile()
+        Compiler::new(spec).compile(&[]).map(|(model, _)| model)
+    }
+
+    /// Compiles `spec` and each scalar expression in `derived` over its state,
+    /// outside any action.
+    pub(crate) fn compile_derived(
+        spec: &Spec,
+        derived: &[Condition],
+    ) -> Result<(Self, Vec<Derived>)> {
+        Compiler::new(spec).compile(derived)
     }
 
     #[must_use]
@@ -1761,7 +1777,7 @@ impl<'a> Compiler<'a> {
         }
     }
 
-    fn compile(mut self) -> Result<Model> {
+    fn compile(mut self, derived: &[Condition]) -> Result<(Model, Vec<Derived>)> {
         let spec = self.spec;
         for declaration in &spec.types {
             self.declare_type(declaration)
@@ -1910,8 +1926,30 @@ impl<'a> Compiler<'a> {
                 line: scenario.line,
             });
         }
+        let derived = derived
+            .iter()
+            .map(|condition| {
+                let (ir, ty) = scenarios.expr(&condition.expr, condition.line)?;
+                let domain = match ty {
+                    Ty::Int => Domain::Integer {
+                        min: i64::MIN,
+                        max: i64::MAX,
+                    },
+                    Ty::Bool => Domain::Boolean,
+                    Ty::Enum(ids) => Domain::Enum(ids.into_iter().collect()),
+                    other => {
+                        return Err(Error::usage(format!(
+                            "'{}' is {}; only a number, true/false value or enum value can be computed",
+                            condition.source,
+                            other.noun()
+                        )));
+                    }
+                };
+                Ok(Derived { ir, domain })
+            })
+            .collect::<Result<Vec<_>>>()?;
         model.locals = model.locals.max(scenarios.locals);
-        Ok(model)
+        Ok((model, derived))
     }
 
     fn symbol(&self, id: u32, line: usize) -> Result<(Ir, Ty)> {

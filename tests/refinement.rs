@@ -1,4 +1,4 @@
-use zin::{ErrorKind, RefinementOptions, parse, refine, verify};
+use zin::{ErrorKind, RefinementMode, RefinementOptions, parse, refine, verify};
 
 const CONTRACT: &str = "system \"Contract\"\nstate\n  on: boolean initially false\naction light\n  only when not on\n  on becomes true\n";
 const CONCRETE: &str = "system \"Concrete\"\nstate\n  lit: boolean initially false\n  phase: boolean initially false\naction flip\n  only when not lit\n  lit becomes true\naction poll\n  phase becomes not phase\n";
@@ -305,4 +305,161 @@ fn refinement_agrees_with_observing_every_short_word() {
             }
         }
     }
+}
+
+const ACCOUNT: &str = "system \"Account\"\nstate\n  balance: 0..4 initially 0\naction deposit\n  only when balance < 4\n  balance becomes balance + 1\naction withdraw\n  only when balance > 0\n  balance becomes balance - 1\n";
+const LEDGER: &str = "system \"Ledger\"\nstate\n  credit: 0..4 initially 0\n  debit: 0..4 initially 0\n  audits: 0..2 initially 0\naction deposit\n  only when credit - debit < 3 and credit < 4\n  credit becomes credit + 1\naction withdraw\n  only when credit > debit\n  debit becomes debit + 1\naction audit\n  only when audits < 2\n  audits becomes audits + 1\n";
+
+fn ledger(mode: RefinementMode, balance: &str, concrete: &str) -> zin::Result<zin::Refinement> {
+    let mut options = RefinementOptions {
+        mode,
+        ..Default::default()
+    };
+    options.fields.insert("balance".into(), balance.into());
+    refine(&parse(ACCOUNT)?, &parse(concrete)?, &options)
+}
+
+#[test]
+fn inclusion_allows_refusing_more_where_equivalence_does_not() {
+    let err = ledger(RefinementMode::Equivalence, "credit - debit", LEDGER).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+    assert!(
+        err.message
+            .contains("concrete rejects deposit, but abstract accepts deposit"),
+        "{err}"
+    );
+    let ok = ledger(RefinementMode::Inclusion, "credit - debit", LEDGER).unwrap();
+    assert!(ok.state_pairs > 1);
+}
+
+#[test]
+fn inclusion_still_rejects_a_call_the_contract_refuses() {
+    let mut options = RefinementOptions {
+        mode: RefinementMode::Inclusion,
+        ..Default::default()
+    };
+    options.actions.insert("light".into(), "flip".into());
+    options.fields.insert("on".into(), "lit".into());
+    let looser = CONCRETE.replace("  only when not lit\n", "");
+    let err = refine(
+        &parse(CONTRACT).unwrap(),
+        &parse(&looser).unwrap(),
+        &options,
+    )
+    .unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+    assert!(
+        err.message
+            .contains("concrete accepts flip, but abstract rejects light"),
+        "{err}"
+    );
+    let unchanged = refine(
+        &parse(CONTRACT).unwrap(),
+        &parse(CONCRETE).unwrap(),
+        &options,
+    );
+    assert_eq!(unchanged.unwrap().state_pairs, 4);
+}
+
+#[test]
+fn inclusion_compares_computed_observations() {
+    let err = ledger(RefinementMode::Inclusion, "credit + debit", LEDGER).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+    assert!(
+        err.message
+            .contains("concrete credit + debit is 2, but abstract balance is 0"),
+        "{err}"
+    );
+    assert!(err.message.contains("withdraw | withdraw"), "{err}");
+}
+
+#[test]
+fn a_computed_value_outside_the_abstract_type_is_a_mapping_error() {
+    let err = ledger(RefinementMode::Inclusion, "debit - credit", LEDGER).unwrap_err();
+    assert_eq!(err.kind.exit_code(), 2, "{err}");
+    assert!(err.message.contains("is -1 in concrete state"), "{err}");
+    assert!(err.message.contains("not an integer from 0 to 4"), "{err}");
+    let fault = ledger(RefinementMode::Inclusion, "credit / debit", LEDGER).unwrap_err();
+    assert_eq!(fault.kind.exit_code(), 2, "{fault}");
+    assert!(fault.message.contains("division by zero"), "{fault}");
+}
+
+#[test]
+fn a_computed_field_must_have_the_abstract_kind() {
+    for (expr, wanted) in [
+        ("credit > debit", "is a boolean"),
+        ("credit +", "expected"),
+        ("ghost + 1", "ghost"),
+    ] {
+        let err = ledger(RefinementMode::Inclusion, expr, LEDGER).unwrap_err();
+        assert_eq!(err.kind.exit_code(), 2, "{expr}: {err}");
+        assert!(err.message.contains(wanted), "{expr}: {err}");
+    }
+    let records = "system \"R\"\ntype Pair is a record\n  a: 0..1\n  b: 0..1\nstate\n  pair: Pair initially {a: 0, b: 0}\n";
+    let mut options = RefinementOptions::default();
+    options.fields.insert("pair".into(), "{a: 0, b: 0}".into());
+    let err = refine(&parse(records).unwrap(), &parse(records).unwrap(), &options).unwrap_err();
+    assert_eq!(err.kind.exit_code(), 2, "{err}");
+}
+
+#[test]
+fn a_computed_mapping_hides_every_concrete_field_it_does_not_read() {
+    let enums = "system \"S\"\nstate\n  status: one of open, closed initially open\naction close\n  only when status is open\n  status becomes closed\n";
+    let concrete = "system \"T\"\nstate\n  stage: one of open, closing, closed initially open\n  seen: 0..3 initially 0\naction begin\n  stage goes from open to closing\naction close\n  stage goes from closing to closed\naction look\n  only when seen < 3\n  seen becomes seen + 1\n";
+    let mut options = RefinementOptions {
+        mode: RefinementMode::Inclusion,
+        ..Default::default()
+    };
+    options.fields.insert(
+        "status".into(),
+        "if stage is closed then closed else open".into(),
+    );
+    let (abstract_spec, concrete_spec) = (parse(enums).unwrap(), parse(concrete).unwrap());
+    let checked =
+        refine(&abstract_spec, &concrete_spec, &options).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(checked.state_pairs, 12);
+    options.mode = RefinementMode::Equivalence;
+    let err = refine(&abstract_spec, &concrete_spec, &options).unwrap_err();
+    assert!(
+        err.message
+            .contains("concrete rejects close, but abstract accepts close"),
+        "{err}"
+    );
+}
+
+#[test]
+fn cli_takes_a_mode_and_an_expression_containing_equals() {
+    let dir = std::env::temp_dir().join(format!("zin-refine-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let account = dir.join("account.zin");
+    let ledger = dir.join("ledger.zin");
+    std::fs::write(&account, ACCOUNT).unwrap();
+    std::fs::write(&ledger, LEDGER).unwrap();
+    let run = |extra: &[&str]| {
+        let mut args = vec![
+            "refine".to_owned(),
+            account.display().to_string(),
+            ledger.display().to_string(),
+        ];
+        args.extend(extra.iter().map(|s| (*s).to_owned()));
+        zin::cli::run(&args)
+    };
+    let inclusion = run(&["--mode", "inclusion", "--field", "balance=credit - debit"]);
+    assert_eq!(inclusion.code, 0, "{}", inclusion.stderr);
+    assert!(inclusion.stdout.contains("by trace inclusion"));
+    let equivalence = run(&["--field", "balance=credit - debit"]);
+    assert_eq!(equivalence.code, 1, "{}", equivalence.stderr);
+    let compared = run(&[
+        "--mode",
+        "inclusion",
+        "--field",
+        "balance=if credit <= debit then 0 else credit - debit",
+    ]);
+    assert_eq!(compared.code, 0, "{}", compared.stderr);
+    assert_eq!(run(&["--mode", "both"]).code, 2);
+    assert_eq!(
+        run(&["--mode", "inclusion", "--mode", "equivalence"]).code,
+        2
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
 }

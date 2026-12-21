@@ -872,6 +872,11 @@ fn parse_standalone_name(source: &str, at: At) -> Result<String> {
     Ok(name)
 }
 
+/// An expression written outside a specification, such as on the command line.
+pub(crate) fn parse_standalone_expression(source: &str) -> Result<Condition> {
+    parse_condition(source, At { line: 1, column: 1 })
+}
+
 fn parse_condition(source: &str, at: At) -> Result<Condition> {
     let mut tokens = Tokens::new(source, at)?;
     let expr = parse_expression(&mut tokens)?;

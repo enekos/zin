@@ -62,6 +62,10 @@ and fetch the base revision. For a self-contained specification, run from the re
 git show origin/main:examples/account.zin | zin refine - examples/account.zin
 ```
 
+When the change may only narrow what callers can do, such as a smaller limit or a stricter
+guard, add `--mode inclusion`: callers lose calls but never see a new acceptance or a different
+visible state.
+
 For specifications with includes, check out the base revision in a separate directory and
 pass both file paths so each version loads its own included files. Treat both a mismatch
 (exit `1`) and an incomplete comparison (exit `2`) as a failed check.

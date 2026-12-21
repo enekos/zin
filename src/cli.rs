@@ -36,7 +36,7 @@ usage:
                                         prove integer invariants with all numeric bounds removed
   zin verify <spec> <certificate> [--against REVISION]... [--out FILE] [--format text|json]
                                         check a finite proof and reuse unchanged safety obligations
-  zin refine <abstract> <concrete> [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
+  zin refine <abstract> <concrete> [--mode equivalence|inclusion] [--field abstract=concrete] [--action abstract=concrete] [--max-pairs N]
                                         compare visible state and accepted or refused calls
   zin plan <spec> [--out FILE] [--cover transitions|states|actions|scenarios|pairs] [--max-steps N] [--step-budget N] [--pair-limit N]
            [--component NAME] [--observe FIELDS] [--restore]
@@ -1198,7 +1198,7 @@ fn diagram(args: &[String]) -> Result<Output> {
 }
 
 fn refinement(args: &[String]) -> Result<Output> {
-    let arguments = Arguments::parse(args, &["field", "action", "max-pairs"])?;
+    let arguments = Arguments::parse(args, &["field", "action", "max-pairs", "mode"])?;
     let [contract, concrete] = arguments.positional.as_slice() else {
         return Err(Error::usage(
             "refine needs an abstract and a concrete specification",
@@ -1209,6 +1209,7 @@ fn refinement(args: &[String]) -> Result<Output> {
     }
     let mut options = crate::RefinementOptions::default();
     let mut limit = None;
+    let mut mode = None;
     for (flag, value) in &arguments.options {
         if flag == "max-pairs" {
             if limit.replace(value).is_some() {
@@ -1216,9 +1217,22 @@ fn refinement(args: &[String]) -> Result<Output> {
             }
             continue;
         }
+        if flag == "mode" {
+            let chosen = match value.as_str() {
+                "equivalence" => crate::RefinementMode::Equivalence,
+                "inclusion" => crate::RefinementMode::Inclusion,
+                _ => return Err(Error::usage("--mode needs equivalence or inclusion")),
+            };
+            if mode.replace(chosen).is_some() {
+                return Err(Error::usage("give --mode only once"));
+            }
+            continue;
+        }
         let (from, to) = value
             .split_once('=')
-            .filter(|(a, b)| !a.is_empty() && !b.is_empty() && !b.contains('='))
+            .filter(|(a, b)| {
+                !a.is_empty() && !b.trim().is_empty() && (flag == "field" || !b.contains('='))
+            })
             .ok_or_else(|| Error::usage(format!("--{flag} needs abstract=concrete")))?;
         let table = if flag == "action" {
             &mut options.actions
@@ -1238,9 +1252,14 @@ fn refinement(args: &[String]) -> Result<Output> {
             .filter(|n| *n > 0)
             .ok_or_else(|| Error::usage("--max-pairs needs a positive integer"))?;
     }
+    options.mode = mode.unwrap_or_default();
     let checked = crate::refine(&load_spec(contract)?, &load_spec(concrete)?, &options)?;
+    let how = match options.mode {
+        crate::RefinementMode::Equivalence => "",
+        crate::RefinementMode::Inclusion => " by trace inclusion",
+    };
     Ok(ok(format!(
-        "ok {concrete} refines {contract}: {}\n",
+        "ok {concrete} refines {contract}{how}: {}\n",
         crate::counted(
             checked.state_pairs,
             "reachable state pair",
