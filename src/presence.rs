@@ -140,6 +140,7 @@ impl Walk<'_> {
                 }
             }
             Expr::Unary { value, .. } => self.visit(value, facts),
+            Expr::Previous { value, .. } => self.visit(value, &mut Vec::new()),
             Expr::Binary {
                 operator,
                 left,

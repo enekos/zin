@@ -415,7 +415,8 @@ pub(crate) fn audit(spec: &Spec, verified: &Verification, budget: usize) -> Resu
             PropertyKind::Always
             | PropertyKind::Never
             | PropertyKind::Cause
-            | PropertyKind::Take => Finding::Safety,
+            | PropertyKind::Take
+            | PropertyKind::Step => Finding::Safety,
             PropertyKind::Eventually | PropertyKind::LeadsTo => {
                 match Liveness::evaluate(model, graph, property)? {
                     None => Finding::Vacuous,

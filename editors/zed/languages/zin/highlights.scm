@@ -196,10 +196,18 @@
   actions: (name_list
     (identifier) @function))
 
+(each_step_property
+  actions: (name_list
+    (identifier) @function))
+
 [
   "alone"
   "cause"
   "take"
+  "step"
+  "except"
+  "ensures"
+  "previous"
   "known"
   "violation"
 ] @keyword

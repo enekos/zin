@@ -70,3 +70,42 @@ may stop only when every w in worker satisfies (at[w] is done)
             (identifier)
             (identifier))
           (identifier))))))
+
+================================================================================
+Each-step properties
+================================================================================
+
+each step ensures previous frozen implies frozen
+each step of deposit ensures balance >= previous balance
+each step except deposit, withdraw ensures balance is previous balance
+known violation: each step ensures n <= previous n
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (each_step_property
+    (binary_expression
+      (unary_expression
+        (identifier))
+      (identifier)))
+  (each_step_property
+    (name_list
+      (identifier))
+    (binary_expression
+      (identifier)
+      (unary_expression
+        (identifier))))
+  (each_step_property
+    (name_list
+      (identifier)
+      (identifier))
+    (binary_expression
+      (identifier)
+      (unary_expression
+        (identifier))))
+  (known_violation
+    (each_step_property
+      (binary_expression
+        (identifier)
+        (unary_expression
+          (identifier))))))

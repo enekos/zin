@@ -94,6 +94,10 @@
         },
         {
           "type": "SYMBOL",
+          "name": "each_step_property"
+        },
+        {
+          "type": "SYMBOL",
           "name": "known_violation"
         },
         {
@@ -657,6 +661,73 @@
         }
       ]
     },
+    "each_step_property": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "each"
+        },
+        {
+          "type": "STRING",
+          "value": "step"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "STRING",
+                      "value": "of"
+                    },
+                    {
+                      "type": "STRING",
+                      "value": "except"
+                    }
+                  ]
+                },
+                {
+                  "type": "FIELD",
+                  "name": "actions",
+                  "content": {
+                    "type": "SYMBOL",
+                    "name": "name_list"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "ensures"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "FIELD",
+              "name": "condition",
+              "content": {
+                "type": "SYMBOL",
+                "name": "_expression"
+              }
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
     "known_violation": {
       "type": "SEQ",
       "members": [
@@ -686,6 +757,10 @@
             {
               "type": "SYMBOL",
               "name": "step_property"
+            },
+            {
+              "type": "SYMBOL",
+              "name": "each_step_property"
             },
             {
               "type": "SYMBOL",
@@ -2462,6 +2537,31 @@
                 "content": {
                   "type": "STRING",
                   "value": "-"
+                }
+              },
+              {
+                "type": "FIELD",
+                "name": "value",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "_expression"
+                }
+              }
+            ]
+          }
+        },
+        {
+          "type": "PREC",
+          "value": 8,
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "FIELD",
+                "name": "operator",
+                "content": {
+                  "type": "STRING",
+                  "value": "previous"
                 }
               },
               {

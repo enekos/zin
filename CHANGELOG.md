@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `each step ensures P` states a rule about change. P reads the state before
+  the step through `previous` and the state after it otherwise.
+  `each step of X ensures P` and `each step except X ensures P` restrict it to
+  some actions. `(previous m)[k]` reads the old map at the key `k` has after the
+  step.
+
 - Fixed three checks that could pass a violated property: comparing a value
   with members to an enum-valued expression, `or else` around a quantifier over
   interchangeable values, and an enumeration case with members named after an

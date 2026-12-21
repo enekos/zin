@@ -230,6 +230,10 @@ pub enum PropertyKind {
     /// `never take <actions> when P`: no reachable state where P holds takes
     /// one of those steps.
     Take,
+    /// `each step ensures P`: every step, or every step of
+    /// [`Property::actions`], satisfies P, which reads the state the step
+    /// leaves from through `previous`.
+    Step,
 }
 
 impl PropertyKind {
@@ -244,6 +248,7 @@ impl PropertyKind {
             Self::AlwaysPossible => "from any state can reach",
             Self::Cause => "can never cause",
             Self::Take => "never take",
+            Self::Step => "each step ensures",
         }
     }
 }
@@ -258,8 +263,12 @@ pub struct Property {
     /// actors' actions. Empty means every action, unless [`Self::actions`]
     /// names some.
     pub actors: Vec<String>,
-    /// `never take <actions>`: the property considers only these actions.
+    /// `never take <actions>` and `each step of <actions>`: the property
+    /// considers only these actions.
     pub actions: Vec<String>,
+    /// `each step except <actions>`: the property considers every other
+    /// action.
+    pub excluded: Vec<String>,
     /// `known violation:`: the property is expected to fail. The check
     /// reports how it fails, and fails itself once the property holds.
     pub known: bool,
@@ -282,6 +291,21 @@ impl Property {
                 "whenever {} must reach {}",
                 premise.source, self.condition.source
             );
+        }
+        if self.kind == PropertyKind::Step {
+            let condition = &self.condition.source;
+            return match (self.actions.as_slice(), self.excluded.as_slice()) {
+                ([], []) => format!("each step ensures {condition}"),
+                ([], excluded) => {
+                    format!(
+                        "each step except {} ensures {condition}",
+                        excluded.join(", ")
+                    )
+                }
+                (actions, _) => {
+                    format!("each step of {} ensures {condition}", actions.join(", "))
+                }
+            };
         }
         if self.kind == PropertyKind::Take {
             let subject = format!("never take {}", self.actions.join(", "));
@@ -664,6 +688,13 @@ pub enum Expr {
         value: Box<Expr>,
         default: Box<Expr>,
     },
+    /// `previous value`: `value` in the state a step leaves from. Only
+    /// `each step ensures` reads two states.
+    Previous {
+        value: Box<Expr>,
+        /// The word `previous`.
+        span: Span,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -706,7 +737,9 @@ impl Expr {
                 .chain(argument.as_deref_mut())
                 .collect(),
             Self::In { item, collection } => vec![item, collection],
-            Self::Matches { value, .. } | Self::Unary { value, .. } => vec![value],
+            Self::Matches { value, .. }
+            | Self::Unary { value, .. }
+            | Self::Previous { value, .. } => vec![value],
             Self::Subscript { base, key } => vec![base, key],
             Self::OrElse { value, default } => vec![value, default],
             Self::Binary { left, right, .. } => vec![left, right],

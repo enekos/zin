@@ -923,6 +923,66 @@ impl From<&str> for Stop {
     }
 }
 
+/// `ir` reading the state `by` slots further on: the state before a step,
+/// placed after the state the step reaches.
+fn shifted(ir: Ir, by: usize) -> Ir {
+    let boxed = |ir: Box<Ir>| Box::new(shifted(*ir, by));
+    let all = |parts: Vec<Ir>| parts.into_iter().map(|ir| shifted(ir, by)).collect();
+    match ir {
+        Ir::Const(_) | Ir::Local(_) | Ir::Fail(_) | Ir::Absent(_) => ir,
+        Ir::Slot(slot) => Ir::Slot(slot + by),
+        Ir::Index { offset, steps } => Ir::Index {
+            offset: offset + by,
+            steps: steps
+                .into_vec()
+                .into_iter()
+                .map(|step| KeyStep {
+                    key: shifted(step.key, by),
+                    ..step
+                })
+                .collect(),
+        },
+        Ir::Tuple(parts) => Ir::Tuple(all(parts)),
+        Ir::Recover {
+            probe,
+            value,
+            default,
+        } => Ir::Recover {
+            probe: all(probe),
+            value: boxed(value),
+            default: boxed(default),
+        },
+        Ir::Select {
+            key,
+            keys,
+            options,
+            what,
+        } => Ir::Select {
+            key: boxed(key),
+            keys,
+            options: all(options),
+            what,
+        },
+        Ir::Not(value) => Ir::Not(boxed(value)),
+        Ir::Negate(value) => Ir::Negate(boxed(value)),
+        Ir::Binary(operator, left, right) => Ir::Binary(operator, boxed(left), boxed(right)),
+        Ir::If(condition, then, otherwise) => {
+            Ir::If(boxed(condition), boxed(then), boxed(otherwise))
+        }
+        Ir::Quantified {
+            quantifier,
+            local,
+            values,
+            body,
+        } => Ir::Quantified {
+            quantifier,
+            local,
+            values,
+            body: boxed(body),
+        },
+    }
+}
+
 pub(crate) fn eval(ir: &Ir, state: &[i64], locals: &mut [i64]) -> std::result::Result<i64, String> {
     run(ir, state, locals).map_err(Stop::message)
 }
@@ -1734,6 +1794,23 @@ struct Compiler<'a> {
     /// The name that starts the read being compiled.
     reading: Option<Span>,
     partial_reads: Vec<PartialRead>,
+    /// Which state a read refers to while compiling a condition.
+    step: StepReads,
+}
+
+/// Which state a read refers to. Only an `each step ensures` condition sees
+/// two: it is evaluated on the state a step reaches followed by the state it
+/// leaves from, and `previous` shifts its reads into the second half.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StepReads {
+    /// One state: `previous` is an error.
+    One,
+    /// The state a step reaches.
+    After,
+    /// The state a step leaves from, inside `previous`. List items that a
+    /// quantifier outside `previous` stands for were read from the other
+    /// state, so the first `views` this many cannot be named.
+    Before { outer_views: usize },
 }
 
 impl<'a> Compiler<'a> {
@@ -1754,6 +1831,7 @@ impl<'a> Compiler<'a> {
             variants: Vec::new(),
             locals: 0,
             constant_only: false,
+            step: StepReads::One,
             unnamed: HashMap::new(),
             enums: Vec::new(),
             reading: None,
@@ -1806,10 +1884,15 @@ impl<'a> Compiler<'a> {
                 Some(premise) => Some(self.condition(premise)?),
                 None => None,
             };
+            if property.kind == PropertyKind::Step {
+                self.step = StepReads::After;
+            }
+            let condition = self.condition(&property.condition);
+            self.step = StepReads::One;
             properties.push(CompiledProperty {
                 kind: property.kind,
                 premise,
-                condition: self.condition(&property.condition)?,
+                condition: condition?,
                 text: property.display(),
                 line: property.line,
                 restriction: None,
@@ -1882,6 +1965,7 @@ impl<'a> Compiler<'a> {
             variants: self.variants,
             locals: model.locals,
             constant_only: false,
+            step: StepReads::One,
             unnamed: HashMap::new(),
             enums: Vec::new(),
             reading: None,
@@ -2464,6 +2548,46 @@ impl<'a> Compiler<'a> {
             .collect();
     }
 
+    /// `previous value`: `value` read in the state a step leaves from. A
+    /// place stays a place, so `(previous m)[k]` reads the map before the
+    /// step at the key `k` has after it.
+    fn previous(&mut self, value: &Expr, want: Option<&Ty>, line: usize) -> Result<Operand> {
+        match self.step {
+            StepReads::One => Err(Error::at(
+                line,
+                "'previous' reads the state a step leaves from, so it can only appear in 'each step ensures'",
+            )),
+            StepReads::Before { .. } => Err(Error::at(
+                line,
+                "'previous' is already reading the state before the step",
+            )),
+            StepReads::After => {
+                self.step = StepReads::Before {
+                    outer_views: self.views.len(),
+                };
+                let result = self.operand(value, want, line);
+                self.step = StepReads::After;
+                let by = self.slots.len();
+                Ok(match result? {
+                    Operand::Place(place) => Operand::Place(Place {
+                        offset: place.offset + by,
+                        steps: place
+                            .steps
+                            .into_iter()
+                            .map(|step| KeyStep {
+                                key: shifted(step.key, by),
+                                ..step
+                            })
+                            .collect(),
+                        label: format!("previous {}", place.label),
+                        ..place
+                    }),
+                    Operand::Value(ir, ty) => Operand::Value(shifted(ir, by), ty),
+                })
+            }
+        }
+    }
+
     fn condition(&mut self, condition: &Condition) -> Result<CompiledCondition> {
         let (ir, ty) = self
             .expr(&condition.expr, condition.line)
@@ -2774,6 +2898,9 @@ impl<'a> Compiler<'a> {
                 self.reading = saved;
                 result
             }
+            Expr::Previous { value, span } => self
+                .previous(value, want, line)
+                .map_err(|e| e.within(*span)),
             Expr::Subscript { base, key } => match self.operand(base, None, line)? {
                 Operand::Place(place) => Ok(Operand::Place(self.index(place, key, line)?)),
                 Operand::Value(_, ty) => Err(Error::at(
@@ -2858,6 +2985,15 @@ impl<'a> Compiler<'a> {
                 }
                 _ => Err(literal_needs("[...]", "list", want, line)),
             },
+            Expr::Previous { value, span } => {
+                match self
+                    .previous(value, want, line)
+                    .map_err(|e| e.within(*span))?
+                {
+                    Operand::Place(place) => self.read(&place, line),
+                    Operand::Value(ir, ty) => Ok((ir, ty)),
+                }
+            }
             Expr::Unary { operator, value } => {
                 let (value, ty) = self.expr(value, line)?;
                 match operator {
@@ -3076,7 +3212,23 @@ impl<'a> Compiler<'a> {
 
     fn name(&mut self, name: &str, line: usize) -> Result<Operand> {
         if let Some(local) = self.scope.iter().rposition(|(local, _)| local == name) {
-            if let Some((_, item, ty)) = self.views.iter().rev().find(|(at, ..)| *at == local) {
+            if let Some((position, (_, item, ty))) = self
+                .views
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, (at, ..))| *at == local)
+            {
+                if let StepReads::Before { outer_views } = self.step
+                    && position < outer_views
+                {
+                    return Err(Error::at(
+                        line,
+                        format!(
+                            "{name} is an item of the list after the step, so 'previous' cannot read it; quantify inside 'previous' instead"
+                        ),
+                    ));
+                }
                 return Ok(Operand::Value(item.clone(), ty.clone()));
             }
             let ty = self.scope.get(local).map_or(Ty::Int, |(_, ty)| ty.clone());
@@ -4585,29 +4737,25 @@ pub(crate) fn named_values(model: &Model, call: u32) -> BTreeMap<String, Value> 
 
 /// The actions a property considers, or `None` for every action.
 fn restriction(property: &Property, actions: &[ActionInfo]) -> Result<Option<Box<[bool]>>> {
-    if !property.actions.is_empty() {
-        let names: Vec<&str> = actions.iter().map(|action| action.name.as_str()).collect();
-        if let Some(unknown) = property
-            .actions
+    let (named, wanted) = match (property.actions.is_empty(), property.excluded.is_empty()) {
+        (false, _) => (&property.actions, true),
+        (true, false) => (&property.excluded, false),
+        (true, true) if property.actors.is_empty() => return Ok(None),
+        (true, true) => return actions_of(&property.actors, property.line, actions).map(Some),
+    };
+    let names: Vec<&str> = actions.iter().map(|action| action.name.as_str()).collect();
+    if let Some(unknown) = named.iter().find(|name| !names.contains(&name.as_str())) {
+        return Err(
+            Error::at(property.line, format!("unknown action {unknown}"))
+                .suggest_closest(unknown, names.iter().copied()),
+        );
+    }
+    Ok(Some(
+        actions
             .iter()
-            .find(|name| !names.contains(&name.as_str()))
-        {
-            return Err(
-                Error::at(property.line, format!("unknown action {unknown}"))
-                    .suggest_closest(unknown, names.iter().copied()),
-            );
-        }
-        return Ok(Some(
-            actions
-                .iter()
-                .map(|action| property.actions.contains(&action.name))
-                .collect(),
-        ));
-    }
-    if property.actors.is_empty() {
-        return Ok(None);
-    }
-    actions_of(&property.actors, property.line, actions).map(Some)
+            .map(|action| named.contains(&action.name) == wanted)
+            .collect(),
+    ))
 }
 
 /// Which actions (by index) the actors take; an actor that takes none is an

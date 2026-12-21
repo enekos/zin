@@ -1,7 +1,7 @@
 /**
  * Tree-sitter grammar for the Zin 0.7 specification language, with actors,
- * actor-restricted and step properties, known violations, actor fairness and
- * channels.
+ * actor-restricted and step properties, each-step properties, known
+ * violations, actor fairness and channels.
  *
  * Zin is indentation-structured and line-oriented. This grammar is written for
  * highlighting, outlines and editing, so it parses one logical line at a time
@@ -91,6 +91,7 @@ module.exports = grammar({
         $.property,
         $.restricted_property,
         $.step_property,
+        $.each_step_property,
         $.known_violation,
         $.whenever_property,
         $.stop_property,
@@ -192,12 +193,29 @@ module.exports = grammar({
         optional(seq("when", field("condition", $._expression))),
       ),
 
+    // `each step ensures P`, `each step of deposit ensures P`,
+    // `each step except deposit, withdraw ensures P`.
+    each_step_property: ($) =>
+      seq(
+        "each",
+        "step",
+        optional(seq(choice("of", "except"), field("actions", $.name_list))),
+        "ensures",
+        optional(field("condition", $._expression)),
+      ),
+
     known_violation: ($) =>
       seq(
         "known",
         "violation",
         ":",
-        choice($.property, $.restricted_property, $.step_property, $.whenever_property),
+        choice(
+          $.property,
+          $.restricted_property,
+          $.step_property,
+          $.each_step_property,
+          $.whenever_property,
+        ),
       ),
 
     name_list: ($) => prec.right(seq($.identifier, repeat(seq(choice(",", "and"), $.identifier)))),
@@ -431,6 +449,7 @@ module.exports = grammar({
       choice(
         prec(PREC.not, seq(field("operator", "not"), field("value", $._expression))),
         prec(PREC.unary, seq(field("operator", "-"), field("value", $._expression))),
+        prec(PREC.unary, seq(field("operator", "previous"), field("value", $._expression))),
       ),
 
     membership_expression: ($) =>

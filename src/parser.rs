@@ -95,6 +95,9 @@ enum Section {
     /// A property header with its conditions on the indented lines, and the
     /// actors an `<actors> alone` header restricts them to.
     Properties(PropertyKind, Vec<String>),
+    /// An `each step ensures` header, with the actions it restricts its
+    /// conditions to.
+    Steps(StepActions),
     Response(usize),
     Action(usize),
     Scenario(usize),
@@ -326,6 +329,11 @@ fn parse_block_line(
             }
             spec.state.push(field);
         }
+        Section::Steps(actions) => spec.properties.push(step(
+            actions.clone(),
+            parse_condition(content, line.at(content))?,
+            line,
+        )),
         &Section::Response(index) => {
             let condition = after_keyword(content, "must reach")
                 .ok_or_else(|| Error::at(line.number, "expected must reach after whenever"))?;
@@ -338,6 +346,7 @@ fn parse_block_line(
             line: line.number,
             actors: actors.clone(),
             actions: Vec::new(),
+            excluded: Vec::new(),
             known: false,
         }),
         &Section::Action(index) => {
@@ -552,7 +561,7 @@ fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Sec
     let section = parse_property(spec, line, claim)?
         .ok_or_else(|| Error::at(line.number, "expected a property after 'known violation:'"))?;
     match spec.properties.get_mut(count..) {
-        Some([property, ..]) if !matches!(section, Section::Properties(..)) => {
+        Some([property, ..]) if !matches!(section, Section::Properties(..) | Section::Steps(_)) => {
             property.known = true;
             Ok(Some(section))
         }
@@ -574,12 +583,21 @@ fn parse_property(spec: &mut Spec, line: &Line, content: &str) -> Result<Option<
             line: line.number,
             actors: Vec::new(),
             actions: Vec::new(),
+            excluded: Vec::new(),
             known: false,
         });
         return Ok(Some(Section::Response(index)));
     }
     if let Some(property) = action_property(content, line)? {
         spec.properties.push(property);
+        return Ok(Some(Section::None));
+    }
+    if let Some((actions, source)) = step_property(content, line)? {
+        if source.is_empty() {
+            return Ok(Some(Section::Steps(actions)));
+        }
+        let condition = parse_condition(source, line.at(source))?;
+        spec.properties.push(step(actions, condition, line));
         return Ok(Some(Section::None));
     }
     let (kind, source) = if let Some(rest) = after_keyword(content, "from any state can reach") {
@@ -618,6 +636,7 @@ fn push_property(
         line: line.number,
         actors,
         actions: Vec::new(),
+        excluded: Vec::new(),
         known: false,
     });
     Ok(Section::None)
@@ -649,8 +668,66 @@ fn action_property(content: &str, line: &Line) -> Result<Option<Property>> {
         line: line.number,
         actors: Vec::new(),
         actions,
+        excluded: Vec::new(),
         known: false,
     }))
+}
+
+/// The actions an `each step` property considers.
+#[derive(Debug, Clone)]
+enum StepActions {
+    All,
+    Only(Vec<String>),
+    Except(Vec<String>),
+}
+
+fn step(actions: StepActions, condition: Condition, line: &Line) -> Property {
+    let (actions, excluded) = match actions {
+        StepActions::All => (Vec::new(), Vec::new()),
+        StepActions::Only(actions) => (actions, Vec::new()),
+        StepActions::Except(excluded) => (Vec::new(), excluded),
+    };
+    Property {
+        kind: PropertyKind::Step,
+        premise: None,
+        condition,
+        line: line.number,
+        actors: Vec::new(),
+        actions,
+        excluded,
+        known: false,
+    }
+}
+
+/// `each step ensures P`, `each step of <actions> ensures P` or `each step
+/// except <actions> ensures P`, with the actions joined by `and` or commas.
+/// An empty condition is a block header.
+fn step_property<'a>(content: &'a str, line: &Line) -> Result<Option<(StepActions, &'a str)>> {
+    let Some(rest) = after_keyword(content, "each step") else {
+        return Ok(None);
+    };
+    if let Some(source) = after_keyword(rest, "ensures") {
+        return Ok(Some((StepActions::All, source)));
+    }
+    let expected = || {
+        Error::at(
+            line.number,
+            "write 'each step ensures <condition>', or put 'of <actions>' or 'except <actions>' before 'ensures'",
+        )
+    };
+    let (only, rest) = match (after_keyword(rest, "of"), after_keyword(rest, "except")) {
+        (Some(rest), _) => (true, rest),
+        (None, Some(rest)) => (false, rest),
+        (None, None) => return Err(expected()),
+    };
+    let (actions, source) = split_at_word(rest, "ensures").ok_or_else(expected)?;
+    let actions = name_list(actions, line, "action")?;
+    let actions = if only {
+        StepActions::Only(actions)
+    } else {
+        StepActions::Except(actions)
+    };
+    Ok(Some((actions, source)))
 }
 
 /// `<actor> eventually acts if it stays enabled` or `... if enabled
@@ -1650,6 +1727,14 @@ fn arithmetic(token: &Token) -> bool {
 }
 
 fn parse_unary(tokens: &mut Tokens) -> Result<Expr> {
+    if starts_previous(tokens) {
+        tokens.index += 1;
+        let span = tokens.previous_span();
+        return Ok(Expr::Previous {
+            value: Box::new(tokens.nested(parse_unary)?),
+            span,
+        });
+    }
     if tokens.peek() == Some(&Token::Minus)
         && matches!(tokens.values.get(tokens.index + 1), Some(Token::Integer(_)))
     {
@@ -1680,6 +1765,17 @@ fn parse_unary(tokens: &mut Tokens) -> Result<Expr> {
             Ok(value)
         }
     }
+}
+
+/// `previous` followed by an operand. Otherwise `previous` is an ordinary
+/// name, so a field called `previous` keeps working.
+fn starts_previous(tokens: &Tokens) -> bool {
+    tokens.peek_word(0) == Some("previous")
+        && match tokens.values.get(tokens.index + 1) {
+            Some(Token::LeftParen) => true,
+            Some(Token::Word(word)) => !is_reserved_word(word) || word == "count",
+            _ => false,
+        }
 }
 
 fn parse_primary(tokens: &mut Tokens) -> Result<Expr> {

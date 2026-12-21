@@ -200,6 +200,13 @@ fn check_property(
                 None => HOLDS,
             })
         }
+        PropertyKind::Step => Ok(match broken_step(model, graph, property)? {
+            Some(path) => Failure::verdict(
+                "the last step breaks it",
+                Some(graph.trace(model, &path, None)),
+            ),
+            None => HOLDS,
+        }),
         PropertyKind::Take => {
             let holds = evaluate(model, graph, &property.condition)?;
             Ok(match taken(model, graph, property, &holds) {
@@ -211,6 +218,49 @@ fn check_property(
             })
         }
     }
+}
+
+/// The shortest run whose last step breaks an `each step ensures` property.
+/// The condition is evaluated on the state the step reaches followed by the
+/// state it leaves from, where `previous` reads. The step is taken again
+/// rather than read off the edge: with symmetry reduction an edge leads to a
+/// representative, a renaming of the state the step actually reaches.
+fn broken_step(
+    model: &Model,
+    graph: &Graph,
+    property: &CompiledProperty,
+) -> Result<Option<Vec<Edge>>> {
+    let mut locals = model.new_locals();
+    let mut pair = Vec::new();
+    for (index, before) in graph.states.iter().enumerate() {
+        let state = index32(index);
+        for edge in graph.out(state) {
+            if !admits(model, property, edge.call) {
+                continue;
+            }
+            let fault = |fault: crate::model::Fault| {
+                let mut path = graph.path_to(state);
+                path.push(*edge);
+                Error::of(ErrorKind::Model, Some(fault.line), fault.message)
+                    .with_counterexample(graph.trace(model, &path, None))
+            };
+            let Some(after) = model.step(edge.call, before, &mut locals).map_err(fault)? else {
+                continue;
+            };
+            pair.clear();
+            pair.extend_from_slice(&after);
+            pair.extend_from_slice(before);
+            if !model
+                .holds(&property.condition, &pair, &mut locals)
+                .map_err(fault)?
+            {
+                let mut path = graph.path_to(state);
+                path.push(*edge);
+                return Ok(Some(path));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The shortest run whose last step is one the property forbids: an admitted
