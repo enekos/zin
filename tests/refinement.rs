@@ -606,3 +606,52 @@ fn a_contract_without_progress_rules_lets_the_concrete_model_refuse_everything()
     .unwrap();
     assert_eq!(checked.carried_rules, 0);
 }
+
+#[test]
+fn the_stop_rule_is_only_read_at_concrete_stops() {
+    // At n = 0 the expression is undefined, but the model must move.
+    let model = r#"system "Partial"
+state
+  n: 0..1 initially 0
+action go
+  n goes from 0 to 1
+may stop only when 1 / n is 1
+"#;
+    let contract = parse(model).unwrap();
+    let options = RefinementOptions {
+        mode: RefinementMode::Inclusion,
+        ..Default::default()
+    };
+    assert_eq!(
+        refine(&contract, &contract, &options)
+            .unwrap()
+            .carried_rules,
+        1
+    );
+    // If the concrete model stops early the same fault must be reported.
+    let stopped = model
+        .replace("  n goes from 0 to 1", "  only when false")
+        .replace("may stop only when 1 / n is 1", "");
+    let err = refine(&contract, &parse(&stopped).unwrap(), &options).unwrap_err();
+    assert_eq!(err.kind, ErrorKind::Model);
+    assert!(err.message.contains("division by zero"));
+    assert!(err.trace.unwrap().steps.is_empty());
+}
+
+#[test]
+fn numeric_and_boolean_literals_are_computed_fields() {
+    let contract = parse(
+        "system \"Old\"\nstate\n  amount: 0..1 initially 0\n  ready: boolean initially true\n",
+    )
+    .unwrap();
+    let concrete = parse("system \"New\"\nstate\n  x: boolean initially true\n").unwrap();
+    let mut options = RefinementOptions::default();
+    options.fields.insert("amount".into(), "0".into());
+    options.fields.insert("ready".into(), "true".into());
+    refine(&contract, &concrete, &options).unwrap();
+    options.fields.insert("ready".into(), "false".into());
+    assert_eq!(
+        refine(&contract, &concrete, &options).unwrap_err().kind,
+        ErrorKind::Violation
+    );
+}

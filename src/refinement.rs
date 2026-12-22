@@ -372,6 +372,11 @@ impl Comparison<'_> {
             }
             *slot = a;
         }
+        if partner.contains(&u32::MAX) {
+            return Err(Error::new(
+                "a reachable concrete state has no abstract partner",
+            ));
+        }
         Ok(partner)
     }
 
@@ -392,24 +397,33 @@ impl Comparison<'_> {
         };
         let mut carried = 0;
         if let Some(terminal) = &contract.model.terminal {
-            let allowed = on_concrete(crate::properties::evaluate(
-                &contract.model,
-                &contract.graph,
-                terminal,
-            )?);
             carried += 1;
-            let stuck = (0..concrete.graph.state_count())
-                .find(|&state| concrete.graph.out(index32(state)).is_empty() && !allowed[state]);
-            if let Some(state) = stuck {
-                return Err(Error::of(
-                    ErrorKind::Violation,
-                    None,
-                    format!(
-                        "the concrete model stops where abstract 'may stop only when {}' does not hold",
-                        terminal.source
-                    ),
-                )
-                .with_counterexample(concrete.graph.trace_to(&concrete.model, index32(state))));
+            // Like check_terminal, read the condition only at stops. It
+            // may legitimately be undefined while the system can move.
+            let mut locals = contract.model.new_locals();
+            for (state, &partner) in partner.iter().enumerate() {
+                let state = index32(state);
+                if !concrete.graph.out(state).is_empty() {
+                    continue;
+                }
+                let allowed = contract
+                    .model
+                    .holds(terminal, contract.graph.state(partner), &mut locals)
+                    .map_err(|fault| {
+                        Error::of(ErrorKind::Model, Some(fault.line), fault.message)
+                            .with_counterexample(concrete.graph.trace_to(&concrete.model, state))
+                    })?;
+                if !allowed {
+                    return Err(Error::of(
+                        ErrorKind::Violation,
+                        None,
+                        format!(
+                            "the concrete model stops where abstract 'may stop only when {}' does not hold",
+                            terminal.source
+                        ),
+                    )
+                    .with_counterexample(concrete.graph.trace_to(&concrete.model, state)));
+                }
             }
         }
         for property in &contract.model.properties {
@@ -467,7 +481,8 @@ fn split_fields(options: &RefinementOptions, concrete: &Spec) -> Result<FieldMap
     let mut computed = Vec::new();
     for (field, target) in &options.fields {
         let name = target.trim();
-        let plain = !name.is_empty()
+        let plain = name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+            && !matches!(name, "true" | "false")
             && name.chars().all(|c| c.is_alphanumeric() || c == '_')
             && !concrete.definitions.contains_key(name);
         if plain || concrete.state.iter().any(|other| other.name == name) {

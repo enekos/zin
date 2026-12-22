@@ -144,7 +144,7 @@ Zin checks each model independently, then compares their full graphs starting at
 
 Repeat a mapping flag for each rename. All other names match by identity. Every old field
 and action needs its own distinct target. At each pair, the old fields must agree, with sets
-compared by membership and lists by position. Both models must accept and refuse the same
+compared by membership and lists by position. By default both models must accept and refuse the same
 mapped calls. Extra fields are hidden. Extra actions can change hidden state, but must preserve
 the visible fields and all future call outcomes. The witness marks these private steps as `(stutter)`
 on the left.
@@ -191,9 +191,11 @@ ok ledger.zin refines account.zin by trace inclusion: 14 reachable state pairs
 
 A computed field is checked in every reachable pair. A value outside the old field's type, such as
 `-1` for `0..4`, or a fault such as division by zero, is a mapping error that names the new state.
-An enum value in the expression must be one the new specification declares.
+Numeric and boolean constants such as `--field balance=0` are expressions too. An enum value
+must be one the new specification declares. Quote a standalone enum value as in
+`--field 'status="open"'` to distinguish it from a field name.
 
-A mismatch exits `1` with a shortest distinguishing sequence, counting private steps.
+A call or field mismatch exits `1` with a shortest distinguishing sequence, counting private steps.
 The first line names the difference. For a refusal, the paired steps show how to reach the
 state where the call differs. An invalid mapping or an exhausted limit exits `2`.
 
@@ -266,8 +268,9 @@ and the check passes, reporting the rule it kept:
 ok concrete.zin refines contract.zin by trace inclusion: 6 reachable state pairs, 1 progress rule kept
 ```
 
-The counterexample is a run of the new model, shortest to where it goes wrong. A contract with no
-progress rules promises none, so a new model that refuses everything still refines it.
+A progress failure shows a concrete run that stops or loops. The checker does not minimize
+the loop. In inclusion mode a model that refuses everything can pass when the old model
+promises no progress.
 `can reach` and `from any state can reach` are not carried: a new model may remove a path to a
 state on purpose. Check them on the new model itself.
 

@@ -4,7 +4,7 @@
 
 - `zin refine --mode inclusion` lets the new model refuse calls the old one
   accepts, as long as every call it accepts is one the old model accepts with
-  the same visible fields. The default mode, `equivalence`, is unchanged.
+  the same visible fields. `equivalence` remains the default.
 - `zin refine --field 'balance=credit - debit'` computes an old number,
   true/false or enum field from the new state. A value outside the old field's
   type is a mapping error. Plain renames work as before.
