@@ -7,6 +7,10 @@
   `each step of X ensures P` and `each step except X ensures P` restrict it to
   some actions. `(previous m)[k]` reads the old map at the key `k` has after the
   step.
+- In a component, step rules and `never take` now follow a local action even
+  when a shared action elsewhere has the same name.
+- Rust callers constructing `Property` now supply `excluded` (empty by default).
+  Exhaustive matches must handle `PropertyKind::Step` and `Expr::Previous`.
 
 ## 0.10.0 — 2026-12-22
 

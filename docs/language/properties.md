@@ -89,6 +89,10 @@ each step ensures previous frozen implies frozen
 each step except deposit, withdraw ensures balance is previous balance
 ```
 
+Inside a component, `of` and `except` use that component's local action names. If two components
+have a local `tick`, put the rule in the component whose `tick` it describes. A counterexample
+uses the qualified name, such as `Clock.tick`.
+
 `previous` applies to the whole operand after it: `previous x[last]` reads both `x` and `last` before the
 step. To read the old map at the key `last` has after the step, write `(previous x)[last]`:
 

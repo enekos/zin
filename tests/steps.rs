@@ -271,3 +271,54 @@ fn an_empty_step_block_cannot_silently_drop_the_rule() {
         }
     }
 }
+
+#[test]
+fn a_local_step_rule_follows_the_local_action_when_a_share_has_the_same_name() {
+    let source = r#"system "Clocks"
+share tick between A and B
+component A
+  state
+    x: boolean initially false
+  on tick
+    x becomes true
+component B
+  state
+    y: boolean initially false
+  on tick
+    y becomes true
+component C
+  state
+    z: boolean initially false
+  action tick
+    z becomes true
+  each step of tick ensures z is previous z
+"#;
+    // The shared tick leaves z alone. Only C.tick can break this rule.
+    assert_eq!(calls(&violation(source)), ["C.tick"]);
+    check(&source.replace("of tick", "except tick")).unwrap();
+    let forbidden = source.replace(
+        "each step of tick ensures z is previous z",
+        "never take tick",
+    );
+    assert_eq!(calls(&violation(&forbidden)), ["C.tick"]);
+}
+
+#[test]
+fn a_failed_save_must_preserve_edits_made_while_waiting() {
+    let editor = include_str!("../examples/editor.zin");
+    let rule = "\neach step of server_fails ensures draft is previous draft\n";
+    check(&format!("{editor}{rule}")).unwrap();
+
+    // The existing scenarios cover a stale success and a failed save,
+    // but no failed save with a more recent edit still on screen.
+    let broken = editor.replace(
+        "  status becomes failed",
+        "  status becomes failed\n  draft becomes sent",
+    );
+    assert_ne!(broken, editor);
+    check(&broken).unwrap();
+    assert_eq!(
+        calls(&violation(&format!("{broken}{rule}"))),
+        ["increase", "save", "increase", "server_fails"]
+    );
+}

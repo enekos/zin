@@ -368,6 +368,13 @@ impl Names {
             bindings.clear();
         }
         for property in &mut part.properties {
+            // A local action can share its spelling with a synchronized
+            // action elsewhere. Resolve selectors just like scenario calls.
+            for action in property.actions.iter_mut().chain(&mut property.excluded) {
+                if let Some(name) = own_actions.and_then(|ns| ns.get(action)) {
+                    action.clone_from(name);
+                }
+            }
             for condition in property.premise.iter_mut().chain([&mut property.condition]) {
                 self.expr(&mut condition.expr, owner, &mut bindings, true)?;
             }
