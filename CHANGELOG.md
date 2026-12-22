@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- A property header such as `always` or `can reach` with no indented
+  conditions below it is an error. It used to add zero properties, so a lost
+  indent made the check pass without checking anything.
+
 ## 0.10.0 — 2026-12-22
 
 - `zin refine OLD NEW` compares two finite models and prints the shortest
