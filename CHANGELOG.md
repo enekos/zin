@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The compiler limits expressions to 64 nested operands after expanding
+  definitions. It reports an error for deeper chains of definitions or
+  operators that could overflow the stack.
+
 - A property header such as `always` or `can reach` with no indented
   conditions below it is an error. It used to add zero properties, so a lost
   indent made the check pass without checking anything.

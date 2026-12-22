@@ -11,6 +11,9 @@ pub(crate) const MAX_ARGUMENT_COMBINATIONS: usize = 10_000;
 const MAX_CALLS: usize = 100_000;
 const MAX_SLOTS: usize = 4_096;
 const MAX_TYPE_DEPTH: usize = 64;
+/// Bound the active compiler path, including the use site, definitions and
+/// left-associated operators that did not recurse while being parsed.
+const MAX_OPERAND_DEPTH: usize = 64;
 
 /// The running width of a record or variant after one more member, refused
 /// once no state could hold it. Stops a short declaration that multiplies
@@ -1718,6 +1721,7 @@ struct Compiler<'a> {
     scope: Vec<(String, Ty)>,
     expanding: Vec<String>,
     definition_budget: usize,
+    operand_depth: usize,
     /// The product of the domains of the quantifiers around this point.
     quantified: usize,
     /// Every enumeration with members, for building one from a case name.
@@ -1749,6 +1753,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            operand_depth: 0,
             quantified: 1,
             views: Vec::new(),
             variants: Vec::new(),
@@ -1877,6 +1882,7 @@ impl<'a> Compiler<'a> {
             scope: Vec::new(),
             expanding: Vec::new(),
             definition_budget: 100_000,
+            operand_depth: 0,
             quantified: 1,
             views: Vec::new(),
             variants: self.variants,
@@ -2764,6 +2770,21 @@ impl<'a> Compiler<'a> {
     }
 
     fn operand(&mut self, expr: &Expr, want: Option<&Ty>, line: usize) -> Result<Operand> {
+        if self.operand_depth == MAX_OPERAND_DEPTH {
+            return Err(Error::at(
+                line,
+                format!(
+                    "expression exceeds {MAX_OPERAND_DEPTH} nested operands after expanding definitions"
+                ),
+            ));
+        }
+        self.operand_depth += 1;
+        let result = self.compile_operand(expr, want, line);
+        self.operand_depth -= 1;
+        result
+    }
+
+    fn compile_operand(&mut self, expr: &Expr, want: Option<&Ty>, line: usize) -> Result<Operand> {
         match expr {
             Expr::Name { name, span } => self
                 .name(name, line)
