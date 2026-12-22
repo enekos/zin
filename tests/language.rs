@@ -402,6 +402,54 @@ fn parse_errors_carry_line_numbers() {
 }
 
 #[test]
+fn assume_can_also_be_the_target_of_a_guarded_transition_or_path() {
+    let source = r#"system "Keyword"
+state
+  assume: 0..1 initially 0
+action advance
+  assume each call eventually runs if it stays enabled
+  assume goes from 0 to 1
+must reach assume is 1
+"#;
+    check(source).unwrap();
+    let map = source
+        .replace("state", "type Side is one of left, right\nstate")
+        .replace(
+            "0..1 initially 0",
+            "map from Side to 0..1 initially map {each: 0}",
+        )
+        .replace("assume goes", "assume [left] goes")
+        .replace("assume is", "assume[left] is");
+    check(&map).unwrap();
+}
+
+#[test]
+fn fields_named_like_clause_keywords_can_be_assigned_and_expected() {
+    let model = r#"system "Keywords"
+state
+  assume: 0..1 initially 0
+  expect: boolean initially false
+action mark
+  assume each call eventually runs if it stays enabled
+  only when assume is 0
+  assume becomes 1
+  expect becomes true
+always assume is 1 implies expect
+must reach expect
+scenario "Mark once"
+  expect not expect
+  mark
+  expect expect and assume is 1
+  expect refusal of mark
+"#;
+    let verification = check(model).unwrap();
+    assert_eq!(verification.graph.state_count(), 2);
+    // A fairness clause keeps its own diagnostics.
+    let err = failure(&model.replace("each call eventually runs", "every call eventually runs"));
+    assert!(err.message.contains("unknown fairness assumption"), "{err}");
+}
+
+#[test]
 fn hostile_input_is_rejected_without_panicking() {
     let deep = format!(
         "system \"S\"\nstate\n  x: boolean initially false\nalways\n  {}x{}\n",
@@ -420,4 +468,33 @@ fn hostile_input_is_rejected_without_panicking() {
     ] {
         let _ = check(source);
     }
+}
+
+#[test]
+fn a_property_header_without_conditions_is_refused() {
+    // A forgotten indent used to leave zero properties and a passing check.
+    for header in [
+        "always",
+        "never",
+        "can reach",
+        "must reach",
+        "from any state can reach",
+        "worker alone can never cause",
+    ] {
+        let at_end = format!("{LIGHT}{header}\n");
+        let err = failure(&at_end);
+        assert!(
+            err.message.contains("needs indented conditions"),
+            "{header}: {err}"
+        );
+        assert_eq!(err.line, Some(6), "{header}");
+        let between = LIGHT.replace("action toggle", &format!("{header}\naction toggle"));
+        let err = failure(&between);
+        assert!(
+            err.message.contains("needs indented conditions"),
+            "{header}: {err}"
+        );
+        assert_eq!(err.line, Some(4), "{header}");
+    }
+    check(&format!("{LIGHT}always\n  on or not on\n")).unwrap();
 }
