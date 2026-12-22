@@ -5,6 +5,12 @@
 - A field named `assume` can be assigned in an action: `assume becomes …`
   used to be read as a malformed fairness clause.
 
+## 0.10.0 — 2026-12-22
+
+- `zin refine OLD NEW` compares two finite models and prints the shortest
+  sequence of calls on which their acceptance or observable state differs.
+  `--field` and `--action` map renamed fields and actions.
+
 - Fixed three checks that could pass a violated property: comparing a value
   with members to an enum-valued expression, `or else` around a quantifier over
   interchangeable values, and an enumeration case with members named after an
