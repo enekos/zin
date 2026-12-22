@@ -147,14 +147,6 @@ pub(crate) fn parse_unlocated(source: &str) -> Result<Spec> {
     Ok(spec)
 }
 
-/// A header such as `always` left without the conditions it introduces.
-fn empty_header(line: usize, header: &str) -> Error {
-    Error::at(
-        line,
-        format!("'{header}' needs indented conditions on the lines below it"),
-    )
-}
-
 fn body(
     lines: Vec<Line>,
     composed: bool,
@@ -173,18 +165,14 @@ fn body(
     let mut completed_response = false;
     let mut channels = channel::Channels::default();
     let mut fairness_lines = BTreeMap::new();
-    // A property header whose block has no condition yet.
-    let mut open_header: Option<(usize, String)> = None;
-    for line in lines {
+    let mut lines = lines.into_iter().peekable();
+    while let Some(line) = lines.next() {
         if line.indent == 0 {
             if matches!(section, Section::Response(_)) && !completed_response {
                 return Err(Error::at(
                     line.number,
                     "whenever needs an indented must reach",
                 ));
-            }
-            if let Some((number, header)) = open_header.take() {
-                return Err(empty_header(number, &header));
             }
             completed_response = false;
             last_field_indent = None;
@@ -207,13 +195,20 @@ fn body(
                 section = Section::Action(index);
             } else {
                 section = parse_top_level(&mut spec, &line, &mut seen)?;
-                if matches!(section, Section::Properties(..)) {
-                    open_header = Some((line.number, line.content.clone()));
+                if matches!(section, Section::Properties(..))
+                    && lines.peek().is_none_or(|next| next.indent == 0)
+                {
+                    return Err(Error::at(
+                        line.number,
+                        format!(
+                            "'{}' needs indented conditions on the lines below it",
+                            line.content
+                        ),
+                    ));
                 }
             }
             continue;
         }
-        open_header = None;
         if matches!(section, Section::State) {
             if let Some(value) = after_keyword(&line.content, "initially") {
                 if last_field_indent.is_none_or(|indent| line.indent <= indent) {
@@ -255,9 +250,6 @@ fn body(
 
     if matches!(section, Section::Response(_)) && !completed_response {
         return Err(Error::new("whenever needs an indented must reach"));
-    }
-    if let Some((number, header)) = open_header {
-        return Err(empty_header(number, &header));
     }
     channels.apply(&mut spec)?;
     // A receive handler expands into several actions. Only delivery is fair.
