@@ -206,13 +206,16 @@ $ zin trace loan.zin events.jsonl
 ok Library loan: 7 events in 1 run(s) conform to the specification
 ```
 
+An empty log or one containing only resets exits 2.
 See [checking recorded executions](../guides/traces.md) for the format.
 
 ## `zin linearize`
 
 Checks a concurrent history, in which each call has a start and a return, by searching for an order of
 effect that respects real time and that the specification accepts. `-` reads the history from
-standard input.
+standard input. A history needs at least one call to pass. An empty history exits 2.
+A final observation alone can contradict the initial state (exit 1), but a matching
+observation without calls still exits 2.
 
 | Flag | Default | |
 | --- | --- | --- |

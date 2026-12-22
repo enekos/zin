@@ -165,7 +165,8 @@ fn body(
     let mut completed_response = false;
     let mut channels = channel::Channels::default();
     let mut fairness_lines = BTreeMap::new();
-    for line in lines {
+    let mut lines = lines.into_iter().peekable();
+    while let Some(line) = lines.next() {
         if line.indent == 0 {
             if matches!(section, Section::Response(_)) && !completed_response {
                 return Err(Error::at(
@@ -194,6 +195,17 @@ fn body(
                 section = Section::Action(index);
             } else {
                 section = parse_top_level(&mut spec, &line, &mut seen)?;
+                if matches!(section, Section::Properties(..))
+                    && lines.peek().is_none_or(|next| next.indent == 0)
+                {
+                    return Err(Error::at(
+                        line.number,
+                        format!(
+                            "'{}' needs indented conditions on the lines below it",
+                            line.content
+                        ),
+                    ));
+                }
             }
             continue;
         }
@@ -345,7 +357,12 @@ fn parse_block_line(
                 .actions
                 .get_mut(index)
                 .ok_or_else(|| Error::at(line.number, "missing action"))?;
-            if let Some(promise) = after_keyword(content, "assume") {
+            // A field named `assume` can start an assignment or a path.
+            if let Some(promise) = after_keyword(content, "assume").filter(|rest| {
+                !rest.starts_with(['[', '.'])
+                    && after_keyword(rest, "becomes").is_none()
+                    && after_keyword(rest, "goes").is_none()
+            }) {
                 if action.fairness != Fairness::Unfair {
                     return Err(Error::at(line.number, "duplicate fairness assumption"));
                 }

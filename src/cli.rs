@@ -1004,6 +1004,11 @@ fn trace(args: &[String]) -> Result<Output> {
             MAX_TRACE_BYTES,
         )?
     };
+    if report.events == 0 {
+        return Err(Error::usage(format!(
+            "{events} holds no events, so nothing was checked"
+        )));
+    }
     Ok(ok(format!(
         "ok {}: {} events in {} run(s) conform to the specification\n",
         verification.model.name, report.events, report.runs
@@ -1043,6 +1048,11 @@ fn linearize(args: &[String]) -> Result<Output> {
             search_limit,
         )?
     };
+    if report.calls == 0 {
+        return Err(Error::usage(format!(
+            "{events} holds no calls to linearize"
+        )));
+    }
     let mut text = format!(
         "ok {}: {} ({}, {}) agree with the specification\n",
         verification.model.name,
