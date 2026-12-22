@@ -2568,8 +2568,29 @@
                 "type": "FIELD",
                 "name": "value",
                 "content": {
-                  "type": "SYMBOL",
-                  "name": "_expression"
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "_name"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "member_expression"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "subscript_expression"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "call_expression"
+                    },
+                    {
+                      "type": "SYMBOL",
+                      "name": "parenthesized_expression"
+                    }
+                  ]
                 }
               }
             ]
@@ -3547,6 +3568,18 @@
               {
                 "type": "STRING",
                 "value": "delivers"
+              },
+              {
+                "type": "STRING",
+                "value": "previous"
+              },
+              {
+                "type": "STRING",
+                "value": "assume"
+              },
+              {
+                "type": "STRING",
+                "value": "expect"
               }
             ]
           },
@@ -3642,6 +3675,10 @@
     ],
     [
       "send",
+      "_name"
+    ],
+    [
+      "expect",
       "_name"
     ],
     [

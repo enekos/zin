@@ -43,6 +43,9 @@ const SOFT_KEYWORDS = [
   "send",
   "holds",
   "delivers",
+  "previous",
+  "assume",
+  "expect",
 ];
 
 const commaSeparated = (rule) => seq(rule, repeat(seq(",", rule)));
@@ -67,6 +70,8 @@ module.exports = grammar({
     [$.name_list, $._name],
     // `send` opens a send or names a field called send.
     [$.send, $._name],
+    // A field named expect may start a statement or follow an expectation.
+    [$.expect, $._name],
     // `send(m)` calls an action named send; `send (m) to box` sends.
     [$.argument_list, $.parenthesized_expression],
   ],
@@ -449,7 +454,18 @@ module.exports = grammar({
       choice(
         prec(PREC.not, seq(field("operator", "not"), field("value", $._expression))),
         prec(PREC.unary, seq(field("operator", "-"), field("value", $._expression))),
-        prec(PREC.unary, seq(field("operator", "previous"), field("value", $._expression))),
+        // The Rust parser treats `previous - 1` and `previous[k]` as
+        // operations on a field. Only a name or (expression) starts a read.
+        prec(PREC.unary, seq(
+          field("operator", "previous"),
+          field("value", choice(
+            $._name,
+            $.member_expression,
+            $.subscript_expression,
+            $.call_expression,
+            $.parenthesized_expression,
+          )),
+        )),
       ),
 
     membership_expression: ($) =>

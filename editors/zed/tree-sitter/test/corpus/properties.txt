@@ -109,3 +109,47 @@ known violation: each step ensures n <= previous n
         (identifier)
         (unary_expression
           (identifier))))))
+
+================================================================================
+Fields named previous, assume and expect
+================================================================================
+
+previous: 0..2 initially 0
+assume: 0..1 initially 0
+expect: boolean initially false
+assume each call eventually runs if it stays enabled
+assume goes from 0 to 1
+expect becomes true
+previous becomes previous - 1
+expect expect and assume is 1
+each step ensures previous previous <= previous
+
+--------------------------------------------------------------------------------
+
+(source_file
+  (field_declaration
+    (identifier)
+    (range_type (number) (number))
+    (number))
+  (field_declaration
+    (identifier)
+    (range_type (number) (number))
+    (number))
+  (field_declaration
+    (identifier)
+    (boolean_type)
+    (boolean))
+  (fairness)
+  (transition (identifier) (number) (number))
+  (assignment (identifier) (boolean))
+  (assignment
+    (identifier)
+    (binary_expression (identifier) (number)))
+  (expect
+    (binary_expression
+      (identifier)
+      (binary_expression (identifier) (number))))
+  (each_step_property
+    (binary_expression
+      (unary_expression (identifier))
+      (identifier))))
