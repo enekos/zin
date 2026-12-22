@@ -6,6 +6,9 @@
   conditions below it is an error. It used to add zero properties, so a lost
   indent made the check pass without checking anything.
 
+- `zin trace` and `zin linearize` exit 2 when the log holds no events or
+  calls. An empty file from a broken recorder used to pass.
+
 ## 0.10.0 — 2026-12-22
 
 - `zin refine OLD NEW` compares two finite models and prints the shortest
