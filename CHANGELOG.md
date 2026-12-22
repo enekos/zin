@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- A field named `assume` can be assigned in an action: `assume becomes …`
-  used to be read as a malformed fairness clause.
+- A field named `assume` can be assigned with either `becomes` or
+  `goes from … to …` alongside a fairness clause.
 
 ## 0.10.0 — 2026-12-22
 

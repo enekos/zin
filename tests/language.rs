@@ -402,24 +402,25 @@ fn parse_errors_carry_line_numbers() {
 }
 
 #[test]
-fn hostile_input_is_rejected_without_panicking() {
-    let deep = format!(
-        "system \"S\"\nstate\n  x: boolean initially false\nalways\n  {}x{}\n",
-        "(".repeat(10_000),
-        ")".repeat(10_000)
-    );
-    assert_eq!(failure(&deep).kind, ErrorKind::Spec);
-    for source in [
-        "",
-        "\u{0}",
-        "system",
-        "system \"",
-        "action",
-        "💥",
-        "state\n\tx",
-    ] {
-        let _ = check(source);
-    }
+fn assume_can_also_be_the_target_of_a_guarded_transition_or_path() {
+    let source = r#"system "Keyword"
+state
+  assume: 0..1 initially 0
+action advance
+  assume each call eventually runs if it stays enabled
+  assume goes from 0 to 1
+must reach assume is 1
+"#;
+    check(source).unwrap();
+    let map = source
+        .replace("state", "type Side is one of left, right\nstate")
+        .replace(
+            "0..1 initially 0",
+            "map from Side to 0..1 initially map {each: 0}",
+        )
+        .replace("assume goes", "assume [left] goes")
+        .replace("assume is", "assume[left] is");
+    check(&map).unwrap();
 }
 
 #[test]
@@ -446,4 +447,25 @@ scenario "Mark once"
     // A fairness clause keeps its own diagnostics.
     let err = failure(&model.replace("each call eventually runs", "every call eventually runs"));
     assert!(err.message.contains("unknown fairness assumption"), "{err}");
+}
+
+#[test]
+fn hostile_input_is_rejected_without_panicking() {
+    let deep = format!(
+        "system \"S\"\nstate\n  x: boolean initially false\nalways\n  {}x{}\n",
+        "(".repeat(10_000),
+        ")".repeat(10_000)
+    );
+    assert_eq!(failure(&deep).kind, ErrorKind::Spec);
+    for source in [
+        "",
+        "\u{0}",
+        "system",
+        "system \"",
+        "action",
+        "💥",
+        "state\n\tx",
+    ] {
+        let _ = check(source);
+    }
 }
