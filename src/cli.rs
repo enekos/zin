@@ -1049,7 +1049,7 @@ fn linearize(args: &[String]) -> Result<Output> {
     };
     if report.calls == 0 {
         return Err(Error::usage(format!(
-            "{events} holds no calls, so nothing was checked"
+            "{events} holds no calls to linearize"
         )));
     }
     let mut text = format!(

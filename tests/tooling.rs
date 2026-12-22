@@ -552,6 +552,33 @@ fn command_line_plan_report_and_diagram_render() {
 }
 
 #[test]
+fn an_empty_log_checks_nothing_and_is_refused() {
+    // An empty file from a broken recorder must not read as a passing run.
+    let dir = std::env::temp_dir().join(format!("zin-empty-log-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let log = dir.join("events.jsonl");
+    for (command, content) in [
+        ("trace", ""),
+        ("trace", "\n\n"),
+        ("trace", "{\"reset\":true}\n"),
+        ("linearize", ""),
+        ("linearize", "\n"),
+    ] {
+        std::fs::write(&log, content).unwrap();
+        let out = cli(&[command, "examples/account.zin", log.to_str().unwrap()]);
+        assert_eq!(out.code, 2, "{command} {content:?}: {}", out.stdout);
+        assert!(out.stdout.is_empty());
+        assert!(out.stderr.contains("holds no"), "{}", out.stderr);
+    }
+    std::fs::write(&log, "{\"action\":\"deposit\",\"args\":[5]}\n").unwrap();
+    assert_eq!(
+        cli(&["trace", "examples/account.zin", log.to_str().unwrap()]).code,
+        0
+    );
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
 fn trace_needs_only_the_proof_that_check_needs() {
     let dir = std::env::temp_dir().join(format!("zin-trace-symmetry-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -738,30 +765,4 @@ fn init_never_writes_code_that_cannot_spell_the_model() {
         node.stdout
     );
     let _ = std::fs::remove_dir_all(dir);
-}
-
-#[test]
-fn an_empty_log_checks_nothing_and_is_refused() {
-    // An empty file from a broken recorder must not read as a passing run.
-    let dir = std::env::temp_dir().join(format!("zin-empty-log-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let log = dir.join("events.jsonl");
-    for (command, content) in [
-        ("trace", ""),
-        ("trace", "\n\n"),
-        ("trace", "{\"reset\":true}\n"),
-        ("linearize", ""),
-        ("linearize", "\n"),
-    ] {
-        std::fs::write(&log, content).unwrap();
-        let out = cli(&[command, "examples/account.zin", log.to_str().unwrap()]);
-        assert_eq!(out.code, 2, "{command} {content:?}: {}", out.stdout);
-        assert!(out.stderr.contains("nothing was checked"), "{}", out.stderr);
-    }
-    std::fs::write(&log, "{\"action\":\"deposit\",\"args\":[5]}\n").unwrap();
-    assert_eq!(
-        cli(&["trace", "examples/account.zin", log.to_str().unwrap()]).code,
-        0
-    );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
