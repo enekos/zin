@@ -25,6 +25,7 @@ pub const USAGE: &str = "\
 zin - specifications you can prove, then run against your code
 
 usage:
+  zin help [command]                    show all commands or one command's usage
   zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
                                         prove every property over every reachable state;
                                         --inductive also asks whether every call from any
@@ -1277,9 +1278,10 @@ fn dispatch(args: &[String]) -> Result<Output> {
     {
         return Ok(ok(usage));
     }
-    if command == "help"
-        && let [topic] = rest
-    {
+    if command == "help" && !rest.is_empty() {
+        let [topic] = rest else {
+            return Err(Error::usage("help takes at most one command"));
+        };
         return command_usage(topic)
             .map(ok)
             .ok_or_else(|| Error::usage(format!("unknown command '{topic}'\n\n{USAGE}")));

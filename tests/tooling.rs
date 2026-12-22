@@ -781,4 +781,6 @@ fn every_command_explains_itself_with_help() {
     let check = cli(&["check", "--help"]).stdout;
     assert!(check.contains("--certificate FILE") && check.contains("--require-inductive"));
     assert_eq!(cli(&["help", "nonsense"]).code, 2);
+    assert_eq!(cli(&["help", "check", "extra"]).code, 2);
+    assert!(cli(&["--help"]).stdout.contains("zin help [command]"));
 }
