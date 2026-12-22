@@ -451,7 +451,7 @@ impl Model {
 
     /// As [`Model::compile`], with errors still in the parser's coordinates.
     pub(crate) fn compile_unlocated(spec: &Spec) -> Result<Self> {
-        Compiler::new(spec).compile(&[]).map(|(model, _)| model)
+        Self::compile_derived(spec, &[]).map(|(model, _)| model)
     }
 
     /// Compiles `spec` and each scalar expression in `derived` over its state,
@@ -1947,7 +1947,8 @@ impl<'a> Compiler<'a> {
                 };
                 Ok(Derived { ir, domain })
             })
-            .collect::<Result<Vec<_>>>()?;
+            .collect::<Result<Vec<_>>>()
+            .map_err(|e| Error::usage(format!("computed field: {}", e.message)))?;
         model.locals = model.locals.max(scenarios.locals);
         Ok((model, derived))
     }

@@ -161,7 +161,22 @@ fn verify_unlocated(spec: &Spec, options: Options) -> Result<Verification> {
 }
 
 fn verify_once(spec: &Spec, options: Options) -> Result<Verification> {
-    let model = Model::compile_unlocated(spec)?;
+    verify_compiled(spec, Model::compile_unlocated(spec)?, options)
+}
+
+/// Compile observations against the very model that produces the graph.
+/// Refinement needs every concrete state, so there is no symmetry retry.
+pub(crate) fn verify_derived(
+    spec: &Spec,
+    expressions: &[crate::ast::Condition],
+) -> Result<(Verification, Vec<crate::model::Derived>)> {
+    let (model, fields) = Model::compile_derived(spec, expressions).map_err(|e| spec.locate(e))?;
+    let checked =
+        verify_compiled(spec, model, Options { symmetry: false }).map_err(|e| spec.locate(e))?;
+    Ok((checked, fields))
+}
+
+fn verify_compiled(spec: &Spec, model: Model, options: Options) -> Result<Verification> {
     let mut notes = Vec::new();
     let symmetry = if options.symmetry && !model.interchangeable.is_empty() {
         reduction(&model, &mut notes)

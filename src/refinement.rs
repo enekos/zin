@@ -163,8 +163,6 @@ struct View<'a> {
 struct Comparison<'a> {
     contract: &'a Verification,
     concrete: &'a Verification,
-    /// The concrete model compiled again with the computed fields.
-    derived: Option<Model>,
     fields: Vec<View<'a>>,
     calls: Calls,
     mode: RefinementMode,
@@ -179,9 +177,7 @@ impl Comparison<'_> {
         domain: &Domain,
         state: &[i64],
     ) -> Result<Value> {
-        let Some(model) = &self.derived else {
-            return Err(Error::new("computed fields need their compiled model"));
-        };
+        let model = &self.concrete.model;
         let at_state = || crate::display_state(&model.decode(state));
         let raw = eval(&derived.ir, state, &mut model.new_locals()).map_err(|fault| {
             Error::new(format!(
@@ -496,15 +492,6 @@ fn split_fields(options: &RefinementOptions, concrete: &Spec) -> Result<FieldMap
     Ok(FieldMappings { renames, computed })
 }
 
-fn same_layout(left: &Model, right: &Model) -> bool {
-    left.fields.len() == right.fields.len()
-        && left
-            .fields
-            .iter()
-            .zip(&right.fields)
-            .all(|(a, b)| a.name == b.name && a.offset == b.offset && a.kind == b.kind)
-}
-
 /// Verify both specs on their full graphs, then compare reachable pairs.
 /// Private concrete calls must preserve all abstract observations. In
 /// [`RefinementMode::Equivalence`] each visible call must agree on acceptance
@@ -533,7 +520,6 @@ pub fn refine(
         return Err(Error::usage("refinement requires a positive pair limit"));
     }
     let contract = verify(abstract_spec)?;
-    let concrete = verify(concrete_spec)?;
     let FieldMappings { renames, computed } = split_fields(options, concrete_spec)?;
     for (name, _) in &computed {
         if !contract
@@ -547,11 +533,17 @@ pub fn refine(
             )));
         }
     }
+    let (names, conditions): (Vec<_>, Vec<_>) = computed.into_iter().unzip();
+    let (concrete, derived) = crate::check::verify_derived(concrete_spec, &conditions)?;
+    let mut mappings: BTreeMap<_, _> = names
+        .into_iter()
+        .zip(conditions.into_iter().zip(derived))
+        .collect();
     let renamed: Vec<FieldInfo> = contract
         .model
         .fields
         .iter()
-        .filter(|field| !computed.iter().any(|(name, _)| *name == field.name))
+        .filter(|field| !mappings.contains_key(&field.name))
         .cloned()
         .collect();
     let pairs = correspondence(
@@ -561,42 +553,27 @@ pub fn refine(
         |f| &f.name,
         &renames,
     )?;
-    let derived = if computed.is_empty() {
-        None
-    } else {
-        let conditions: Vec<Condition> = computed.iter().map(|(_, c)| c.clone()).collect();
-        let (model, derived) = Model::compile_derived(concrete_spec, &conditions)
-            .map_err(|e| Error::usage(format!("--field: {}", e.message)))?;
-        if !same_layout(&model, &concrete.model) {
-            return Err(Error::new(
-                "the concrete model compiled differently for computed fields",
-            ));
-        }
-        Some((model, derived))
-    };
     let mut fields = Vec::with_capacity(contract.model.fields.len());
     for field in &contract.model.fields {
-        let position = computed.iter().position(|(name, _)| *name == field.name);
-        let source = match (position, &derived) {
-            (Some(index), Some((model, derived))) => {
+        let source = match mappings.remove(&field.name) {
+            Some((condition, found)) => {
                 let FieldType::Scalar(domain) = &field.kind else {
                     return Err(Error::usage(format!(
                         "--field {}: only a number, true/false or enum field can be computed",
                         field.name
                     )));
                 };
-                let found = &derived[index];
                 let agrees = matches!(
                     (domain, &found.domain),
                     (Domain::Integer { .. }, Domain::Integer { .. })
                         | (Domain::Boolean, Domain::Boolean)
                         | (Domain::Enum(_), Domain::Enum(_))
                 );
-                let text = computed[index].1.source.clone();
+                let text = condition.source;
                 if !agrees {
                     let noun = match &found.domain {
                         Domain::Integer { .. } => "a number".to_owned(),
-                        other => model.describe(other),
+                        other => concrete.model.describe(other),
                     };
                     return Err(Error::usage(format!(
                         "--field {}: {text} is {noun}, but abstract {} is {}",
@@ -607,11 +584,11 @@ pub fn refine(
                 }
                 Source::Computed {
                     text,
-                    derived: found.clone(),
+                    derived: found,
                     domain,
                 }
             }
-            _ => {
+            None => {
                 let Some(&(_, other)) = pairs.iter().find(|(from, _)| from.name == field.name)
                 else {
                     return Err(Error::new(format!(
@@ -627,7 +604,6 @@ pub fn refine(
     let comparison = Comparison {
         contract: &contract,
         concrete: &concrete,
-        derived: derived.map(|(model, _)| model),
         fields,
         calls: match_calls(&contract.model, &concrete.model, options)?,
         mode: options.mode,

@@ -259,6 +259,19 @@ fn refinement_agrees_with_observing_every_short_word() {
         }
     }
 
+    // Inclusion compares only words the concrete machine can finish.
+    // Once a call is refused, no extension belongs to that language.
+    fn accepted(table: &[[usize; 2]; 2], word: usize, depth: usize) -> Option<usize> {
+        let mut state = 0;
+        for bit in (0..depth).rev() {
+            state = table[state][(word >> bit) & 1];
+            if state == 2 {
+                return None;
+            }
+        }
+        Some(state)
+    }
+
     let mut models = Vec::new();
     for code in 0..81 {
         let mut digits = code;
@@ -277,10 +290,28 @@ fn refinement_agrees_with_observing_every_short_word() {
         }
         let mut signature = Vec::new();
         outcomes(&table, 0, 0, &mut signature);
-        models.push((parse(&source).unwrap(), signature));
+        models.push((parse(&source).unwrap(), signature, table));
     }
-    for (a, (contract, expected)) in models.iter().enumerate() {
-        for (b, (concrete, actual)) in models.iter().enumerate() {
+    let inclusion = RefinementOptions {
+        mode: RefinementMode::Inclusion,
+        ..Default::default()
+    };
+    for (a, (contract, expected, old)) in models.iter().enumerate() {
+        for (b, (concrete, actual, new)) in models.iter().enumerate() {
+            let included = (1..=4).all(|depth| {
+                (0..1 << depth).all(|word| {
+                    accepted(new, word, depth)
+                        .is_none_or(|value| accepted(old, word, depth) == Some(value))
+                })
+            });
+            match refine(contract, concrete, &inclusion) {
+                Ok(_) => assert!(included, "inclusion of {b} in {a} should fail"),
+                Err(err) => {
+                    assert_eq!(err.kind, ErrorKind::Violation, "{err}");
+                    assert!(!included, "inclusion of {b} in {a}: {err}");
+                }
+            }
+
             let result = refine(contract, concrete, &Default::default());
             let shortest = expected
                 .iter()
