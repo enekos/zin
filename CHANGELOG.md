@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- A chain of definitions may nest at most 256 levels deep once expanded.
-  Deeper chains are refused with an error instead of overflowing the stack.
+- The compiler limits expressions to 64 nested operands after expanding
+  definitions. It reports an error for deeper chains of definitions or
+  operators that could overflow the stack.
 
 ## 0.10.0 — 2026-12-22
 

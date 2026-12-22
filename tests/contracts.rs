@@ -76,29 +76,40 @@ fn check_stdin(model: &str) -> (Option<i32>, String) {
 
 #[test]
 fn deeply_nested_definitions_are_refused_without_overflowing_the_stack() {
-    // Each body stays within the parser's nesting limit, but a chain of 63
+    // Each body stays within the parser's nesting limit, but a chain of 62
     // definitions multiplies it. Run the binary: an overflow aborts.
     let chain = |nots: usize| {
         let mut model =
             String::from("system \"Deep\"\nstate\n  x: 0..1 initially 0\ndefine d0 as x >= 0\n");
-        for i in 1..63 {
+        for i in 1..62 {
             model.push_str(&format!(
                 "define d{i} as {}d{}\n",
                 "not ".repeat(nots),
                 i - 1
             ));
         }
-        model + "always\n  d62\naction tick\n  x becomes 0\n"
+        model + "always\n  d61\naction tick\n  x becomes 0\n"
     };
-    let (code, stderr) = check_stdin(&chain(60));
-    assert_eq!(code, Some(2), "{stderr}");
-    assert!(
-        stderr.contains("at most 256 levels deep once expanded"),
-        "{stderr}"
+    let flat = format!(
+        "system \"Flat\"\nstate\n  x: boolean initially true\nalways {}\n",
+        vec!["x"; 500].join(" and ")
     );
-    // 62 bodies of depth 4 and one of depth 2 fit within 256 levels.
-    let (code, stderr) = check_stdin(&chain(3));
-    assert_eq!(code, Some(0), "{stderr}");
-    let (code, stderr) = check_stdin(&chain(4));
-    assert_eq!(code, Some(2), "{stderr}");
+    for model in [chain(60), flat] {
+        let (code, stderr) = check_stdin(&model);
+        assert_eq!(code, Some(2), "{stderr}");
+        assert!(stderr.contains("64 nested operands"), "{stderr}");
+        // Library calls on a test thread have less stack than the CLI.
+        let error = verify(&parse(&model).unwrap()).unwrap_err();
+        assert!(error.message.contains("64 nested operands"), "{error}");
+    }
+    // A long chain of aliases fits. Only the active path counts.
+    verify(&parse(&chain(0)).unwrap()).unwrap();
+    let siblings = format!(
+        "{} or {}",
+        "not ".repeat(48) + "false",
+        "not ".repeat(48) + "true"
+    );
+    let source =
+        format!("system \"Wide\"\nstate\n  x: boolean initially true\nalways {siblings}\n");
+    verify(&parse(&source).unwrap()).unwrap();
 }
