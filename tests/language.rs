@@ -421,3 +421,32 @@ fn hostile_input_is_rejected_without_panicking() {
         let _ = check(source);
     }
 }
+
+#[test]
+fn a_property_header_without_conditions_is_refused() {
+    // A forgotten indent used to leave zero properties and a passing check.
+    for header in [
+        "always",
+        "never",
+        "can reach",
+        "must reach",
+        "from any state can reach",
+        "worker alone can never cause",
+    ] {
+        let at_end = format!("{LIGHT}{header}\n");
+        let err = failure(&at_end);
+        assert!(
+            err.message.contains("needs indented conditions"),
+            "{header}: {err}"
+        );
+        assert_eq!(err.line, Some(6), "{header}");
+        let between = LIGHT.replace("action toggle", &format!("{header}\naction toggle"));
+        let err = failure(&between);
+        assert!(
+            err.message.contains("needs indented conditions"),
+            "{header}: {err}"
+        );
+        assert_eq!(err.line, Some(4), "{header}");
+    }
+    check(&format!("{LIGHT}always\n  on or not on\n")).unwrap();
+}
