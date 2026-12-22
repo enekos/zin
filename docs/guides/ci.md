@@ -55,8 +55,9 @@ binary at all.
 ## Check a contract change
 
 When existing callers must keep working, compare the proposed specification with the
-one on the base branch. Build a version of Zin that includes [`refine`](../reference/cli.md#zin-refine)
-and fetch the base revision. For a self-contained specification, run from the repository root.
+one on the base branch. Use Zin 0.10.0 or later, which includes
+[`refine`](../reference/cli.md#zin-refine), and fetch the base revision. For a self-contained
+specification, run from the repository root.
 
 ```sh
 git show origin/main:examples/account.zin | zin refine - examples/account.zin
