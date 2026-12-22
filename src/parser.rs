@@ -92,12 +92,8 @@ enum Section {
     Record(usize),
     Cases(usize),
     State,
-    /// A property header with its conditions on the indented lines, and the
-    /// actors an `<actors> alone` header restricts them to.
-    Properties(PropertyKind, Vec<String>),
-    /// An `each step ensures` header, with the actions it restricts its
-    /// conditions to.
-    Steps(StepActions),
+    /// All multi-line property headers require at least one condition.
+    Properties(PropertyBlock),
     Response(usize),
     Action(usize),
     Scenario(usize),
@@ -168,7 +164,8 @@ fn body(
     let mut completed_response = false;
     let mut channels = channel::Channels::default();
     let mut fairness_lines = BTreeMap::new();
-    for line in lines {
+    let mut lines = lines.into_iter().peekable();
+    while let Some(line) = lines.next() {
         if line.indent == 0 {
             if matches!(section, Section::Response(_)) && !completed_response {
                 return Err(Error::at(
@@ -197,6 +194,17 @@ fn body(
                 section = Section::Action(index);
             } else {
                 section = parse_top_level(&mut spec, &line, &mut seen)?;
+                if matches!(section, Section::Properties(..))
+                    && lines.peek().is_none_or(|next| next.indent == 0)
+                {
+                    return Err(Error::at(
+                        line.number,
+                        format!(
+                            "'{}' needs indented conditions on the lines below it",
+                            line.content
+                        ),
+                    ));
+                }
             }
             continue;
         }
@@ -329,7 +337,7 @@ fn parse_block_line(
             }
             spec.state.push(field);
         }
-        Section::Steps(actions) => spec.properties.push(step(
+        Section::Properties(PropertyBlock::Steps(actions)) => spec.properties.push(step(
             actions.clone(),
             parse_condition(content, line.at(content))?,
             line,
@@ -339,7 +347,7 @@ fn parse_block_line(
                 .ok_or_else(|| Error::at(line.number, "expected must reach after whenever"))?;
             spec.properties[index].condition = parse_condition(condition, line.at(condition))?;
         }
-        Section::Properties(kind, actors) => spec.properties.push(Property {
+        Section::Properties(PropertyBlock::State(kind, actors)) => spec.properties.push(Property {
             kind: *kind,
             premise: None,
             condition: parse_condition(content, line.at(content))?,
@@ -561,7 +569,7 @@ fn parse_property_declaration(spec: &mut Spec, line: &Line) -> Result<Option<Sec
     let section = parse_property(spec, line, claim)?
         .ok_or_else(|| Error::at(line.number, "expected a property after 'known violation:'"))?;
     match spec.properties.get_mut(count..) {
-        Some([property, ..]) if !matches!(section, Section::Properties(..) | Section::Steps(_)) => {
+        Some([property, ..]) if !matches!(section, Section::Properties(..)) => {
             property.known = true;
             Ok(Some(section))
         }
@@ -594,7 +602,7 @@ fn parse_property(spec: &mut Spec, line: &Line, content: &str) -> Result<Option<
     }
     if let Some((actions, source)) = step_property(content, line)? {
         if source.is_empty() {
-            return Ok(Some(Section::Steps(actions)));
+            return Ok(Some(Section::Properties(PropertyBlock::Steps(actions))));
         }
         let condition = parse_condition(source, line.at(source))?;
         spec.properties.push(step(actions, condition, line));
@@ -627,7 +635,7 @@ fn push_property(
     source: &str,
 ) -> Result<Section> {
     if source.is_empty() {
-        return Ok(Section::Properties(kind, actors));
+        return Ok(Section::Properties(PropertyBlock::State(kind, actors)));
     }
     spec.properties.push(Property {
         kind,
@@ -671,6 +679,12 @@ fn action_property(content: &str, line: &Line) -> Result<Option<Property>> {
         excluded: Vec::new(),
         known: false,
     }))
+}
+
+#[derive(Debug, Clone)]
+enum PropertyBlock {
+    State(PropertyKind, Vec<String>),
+    Steps(StepActions),
 }
 
 /// The actions an `each step` property considers.

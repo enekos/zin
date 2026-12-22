@@ -255,3 +255,19 @@ each step ensures last is nothing or x[last] is (previous x)[last] + 1
     let error = violation(&source("2"));
     assert_eq!(calls(&error), ["jump(ann)"]);
 }
+
+#[test]
+fn an_empty_step_block_cannot_silently_drop_the_rule() {
+    for header in [
+        "each step ensures",
+        "each step of deposit ensures",
+        "each step except withdraw ensures",
+    ] {
+        for tail in ["", "\n# comment\nalways not frozen or frozen"] {
+            let model = account("", &format!("{header}{tail}"));
+            let err = parse(&model).expect_err("missing step condition");
+            assert!(err.message.contains("needs indented conditions"), "{err}");
+            assert_eq!(model.lines().nth(err.line.unwrap() - 1), Some(header));
+        }
+    }
+}
