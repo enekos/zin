@@ -1,4 +1,6 @@
-use super::{Arguments, Output, load_spec, ok, read};
+use super::Output;
+use super::input::{Arguments, load_spec, read};
+use super::json::error_json;
 use crate::{Error, Json, Result, certificate};
 use std::fs;
 use std::io::Write;
@@ -125,7 +127,7 @@ pub(super) fn verify(args: &[String]) -> Result<Output> {
         } else {
             stdout.push_str("Only state invariants are certified. Other properties and scenarios are outside this proof.\n");
         }
-        Ok(ok(stdout))
+        Ok(Output::ok(stdout))
     })();
     match result {
         Err(err) if json => Ok(Output {
@@ -134,7 +136,7 @@ pub(super) fn verify(args: &[String]) -> Result<Output> {
                 ("zin", Json::str("safety-report/1")),
                 ("ok", Json::Bool(false)),
                 ("file", Json::str(current)),
-                ("error", super::error_json(&err)),
+                ("error", error_json(&err)),
             ])
             .to_compact()
                 + "\n",
@@ -202,9 +204,9 @@ pub(super) fn prove(args: &[String]) -> Result<Output> {
         )));
     }
     if emit {
-        return Ok(ok(source));
+        return Ok(Output::ok(source));
     }
-    Ok(ok(format!(
+    Ok(Output::ok(format!(
         "Lean proved preservation and initial safety for {} over mathematical integers.\nAll field and parameter bounds are dropped. Only ordinary always/never claims are covered.\nRun zin check separately for finite ranges, arithmetic faults and other properties.\n",
         spec.name
     )))

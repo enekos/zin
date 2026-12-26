@@ -1,24 +1,29 @@
 //! The `zin` command line, as a library function so it can be tested.
 
 use crate::audit::{MutantFate, audit};
-use crate::check::{Options, Verification, verify, verify_with};
-use crate::induction::{Broken, Induction, check_induction};
+use crate::check::{Options, verify_with};
+use crate::induction::check_induction;
 use crate::json::Json;
 use crate::linearize::{DEFAULT_SEARCH_LIMIT, check_history_reader};
 use crate::mermaid::{sequence_diagram, state_diagram};
 use crate::observe::adequacy;
-use crate::plan::{Cover, Plan, PlanOptions, TestKind, state_json};
+use crate::plan::{Cover, Plan, PlanOptions, TestKind};
 use crate::report::render_markdown;
 use crate::scaffold::{Framework, scaffold};
 use crate::trace::check_trace_reader;
-use crate::{Error, ErrorKind, Result, SourceSpan, Spec, parse, parse_file};
+use crate::{Error, ErrorKind, Result};
 use std::fmt::Write as _;
-use std::io::Read as _;
 
 mod assumptions;
 mod certificate;
+mod input;
+mod json;
+mod text;
 
-const MAX_SPEC_BYTES: u64 = crate::source::MAX_SPEC_BYTES as u64;
+use input::{Arguments, MAX_SPEC_BYTES, load, load_spec, open, read};
+use json::check_json;
+use text::{induction_text, known_text};
+
 const MAX_TRACE_BYTES: u64 = 1024 * 1024 * 1024;
 
 pub const USAGE: &str = "\
@@ -78,442 +83,23 @@ pub struct Output {
     pub stderr: String,
 }
 
-struct Arguments {
-    positional: Vec<String>,
-    options: Vec<(String, String)>,
-    flags: Vec<String>,
-}
-
-impl Arguments {
-    fn parse(args: &[String], valued: &[&str]) -> Result<Self> {
-        Self::parse_with_flags(args, valued, &[])
-    }
-
-    /// As [`Arguments::parse`], where the options in `flags` take no value.
-    fn parse_with_flags(args: &[String], valued: &[&str], flags: &[&str]) -> Result<Self> {
-        let mut parsed = Self {
-            positional: Vec::new(),
-            options: Vec::new(),
-            flags: Vec::new(),
-        };
-        let mut rest = args.iter();
-        while let Some(argument) = rest.next() {
-            if let Some(name) = argument.strip_prefix("--") {
-                if flags.contains(&name) {
-                    parsed.flags.push(name.to_string());
-                    continue;
-                }
-                if !valued.contains(&name) {
-                    return Err(Error::usage(format!("unknown option --{name}")));
-                }
-                let value = rest
-                    .next()
-                    .ok_or_else(|| Error::usage(format!("--{name} needs a value")))?;
-                parsed.options.push((name.to_string(), value.clone()));
-            } else {
-                parsed.positional.push(argument.clone());
-            }
-        }
-        Ok(parsed)
-    }
-
-    fn option(&self, name: &str) -> Option<&str> {
-        self.options
-            .iter()
-            .rev()
-            .find(|(option, _)| option == name)
-            .map(|(_, value)| value.as_str())
-    }
-
-    fn flag(&self, name: &str) -> bool {
-        self.flags.iter().any(|flag| flag == name)
-    }
-
-    fn one(&self, what: &str) -> Result<&str> {
-        match self.positional.as_slice() {
-            [only] => Ok(only),
-            _ => Err(Error::usage(format!("expected exactly one {what}"))),
+impl Output {
+    fn new(code: u8, stdout: String) -> Self {
+        Self {
+            code,
+            stdout,
+            stderr: String::new(),
         }
     }
-}
 
-fn read(path: &str, limit: u64) -> Result<String> {
-    let fail = |error: std::io::Error| Error::usage(format!("cannot read {path}: {error}"));
-    let mut text = String::new();
-    if path == "-" {
-        std::io::stdin()
-            .take(limit + 1)
-            .read_to_string(&mut text)
-            .map_err(fail)?;
-    } else {
-        std::fs::File::open(path)
-            .map_err(fail)?
-            .take(limit + 1)
-            .read_to_string(&mut text)
-            .map_err(fail)?;
+    fn ok(stdout: String) -> Self {
+        Self::new(0, stdout)
     }
-    if u64::try_from(text.len()).unwrap_or(u64::MAX) > limit {
-        return Err(Error::usage(format!("{path} is larger than {limit} bytes")));
+
+    /// A report that exits 1 when it `found` something wrong.
+    fn finding(found: bool, stdout: String) -> Self {
+        Self::new(u8::from(found), stdout)
     }
-    Ok(text)
-}
-
-fn load(path: &str) -> Result<Verification> {
-    verify(&load_spec(path)?)
-}
-
-/// A file with its includes, or a self-contained specification on standard input.
-fn load_spec(path: &str) -> Result<Spec> {
-    if path == "-" {
-        parse(&read(path, MAX_SPEC_BYTES)?)
-    } else {
-        parse_file(path)
-    }
-}
-
-fn span_json(span: &SourceSpan) -> Json {
-    Json::object([
-        ("file", Json::str(&span.file)),
-        ("line", Json::count(span.line)),
-        ("column", Json::count(span.column)),
-        ("end_column", Json::count(span.end_column)),
-    ])
-}
-
-fn trace_json(trace: &crate::Trace) -> Json {
-    Json::object([
-        ("initial", state_json(&trace.initial)),
-        (
-            "steps",
-            Json::Array(
-                trace
-                    .steps
-                    .iter()
-                    .map(|step| {
-                        Json::object([
-                            ("call", Json::str(step.call.clone())),
-                            ("state", state_json(&step.state)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        ("loop_from", trace.loop_from.map_or(Json::Null, Json::count)),
-    ])
-}
-
-fn error_json(error: &Error) -> Json {
-    let trace = error.trace.as_ref().map_or(Json::Null, trace_json);
-    Json::object([
-        ("kind", Json::str(error.kind.label())),
-        ("code", Json::str(error.code())),
-        ("line", error.line.map_or(Json::Null, Json::count)),
-        ("span", error.source_span().map_or(Json::Null, span_json)),
-        (
-            "related",
-            error.related_span().map_or(Json::Null, span_json),
-        ),
-        ("message", Json::str(error.message.clone())),
-        ("trace", trace),
-        (
-            "fixes",
-            Json::Array(
-                error
-                    .fixes()
-                    .map(|fix| {
-                        Json::object([
-                            ("span", span_json(&fix.span)),
-                            ("replacement", Json::str(fix.replacement.clone())),
-                            ("label", Json::str(fix.label.clone())),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-    ])
-}
-
-fn check_json(
-    path: &str,
-    spec: Option<&Spec>,
-    result: &Result<Verification>,
-    induction: Option<&Induction>,
-) -> Json {
-    let mut json = match result {
-        Ok(verification) => verification_json(path, spec, verification),
-        Err(error) => Json::object([
-            ("file", Json::str(path)),
-            ("ok", Json::Bool(false)),
-            ("error", error_json(error)),
-        ]),
-    };
-    if let (Json::Object(entries), Some(induction)) = (&mut json, induction) {
-        entries.push(("inductive".to_string(), induction_json(spec, induction)));
-    }
-    json
-}
-
-/// Each known violation, how it fails, and the run that shows it.
-fn known_text(verification: &Verification) -> String {
-    let mut text = String::new();
-    for known in &verification.known {
-        let _ = writeln!(text, "  {} fails: {}", known.text, known.reason);
-        if let Some(trace) = &known.trace {
-            let _ = writeln!(text, "    run: {}", run_text(trace));
-        }
-    }
-    text
-}
-
-fn run_text(trace: &crate::Trace) -> String {
-    if trace.steps.is_empty() {
-        return "the initial state".to_string();
-    }
-    let calls: Vec<&str> = trace.steps.iter().map(|step| step.call.as_str()).collect();
-    match trace.loop_from {
-        Some(from) => format!(
-            "{}, then forever {}",
-            calls.get(..from).unwrap_or_default().join(", "),
-            calls.get(from..).unwrap_or_default().join(", ")
-        ),
-        None => calls.join(", "),
-    }
-}
-
-fn verification_json(path: &str, spec: Option<&Spec>, verification: &Verification) -> Json {
-    Json::object([
-        ("file", Json::str(path)),
-        ("ok", Json::Bool(true)),
-        ("system", Json::str(verification.model.name.clone())),
-        ("states", Json::count(verification.graph.state_count())),
-        ("calls", Json::count(verification.model.call_count())),
-        (
-            "attempted_calls",
-            Json::count(
-                verification
-                    .graph
-                    .state_count()
-                    .saturating_mul(verification.model.call_count()),
-            ),
-        ),
-        ("relabelings", Json::count(verification.graph.relabelings())),
-        (
-            "transitions",
-            Json::count(verification.graph.transition_count()),
-        ),
-        ("up_to_symmetry", Json::Bool(verification.reduced)),
-        ("terminal_states", Json::count(verification.terminal_states)),
-        (
-            "properties",
-            Json::Array(
-                verification
-                    .properties
-                    .iter()
-                    .map(|property| {
-                        let span = spec.and_then(|spec| spec.statement_span(property.line));
-                        Json::object([
-                            ("property", Json::str(property.text.clone())),
-                            (
-                                "line",
-                                Json::count(span.as_ref().map_or(property.line, |s| s.line)),
-                            ),
-                            ("span", span.as_ref().map_or(Json::Null, span_json)),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "known_violations",
-            Json::Array(
-                verification
-                    .known
-                    .iter()
-                    .map(|known| {
-                        let span = spec.and_then(|spec| spec.statement_span(known.line));
-                        Json::object([
-                            ("property", Json::str(known.text.clone())),
-                            ("reason", Json::str(known.reason.clone())),
-                            (
-                                "line",
-                                Json::count(span.as_ref().map_or(known.line, |s| s.line)),
-                            ),
-                            ("span", span.as_ref().map_or(Json::Null, span_json)),
-                            (
-                                "run",
-                                known.trace.as_ref().map_or(Json::Null, |trace| {
-                                    Json::Array(
-                                        trace
-                                            .steps
-                                            .iter()
-                                            .map(|step| Json::str(step.call.clone()))
-                                            .collect(),
-                                    )
-                                }),
-                            ),
-                            (
-                                "loop_from",
-                                known
-                                    .trace
-                                    .as_ref()
-                                    .and_then(|trace| trace.loop_from)
-                                    .map_or(Json::Null, Json::count),
-                            ),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-        (
-            "scenarios",
-            Json::Array(
-                verification
-                    .scenarios
-                    .iter()
-                    .map(|scenario| Json::str(scenario.name.clone()))
-                    .collect(),
-            ),
-        ),
-        (
-            "notes",
-            Json::Array(verification.notes.iter().map(Json::str).collect()),
-        ),
-        (
-            "unguarded_reads",
-            Json::Array(
-                verification
-                    .unguarded
-                    .iter()
-                    .map(|read| {
-                        Json::object([
-                            ("code", Json::str("read.unguarded")),
-                            ("read", Json::str(read.read.clone())),
-                            ("subject", Json::str(read.subject.clone())),
-                            ("span", read.span.as_ref().map_or(Json::Null, span_json)),
-                            ("message", Json::str(read.message.clone())),
-                        ])
-                    })
-                    .collect(),
-            ),
-        ),
-    ])
-}
-
-/// The file and line of a statement, or `line N` for standard input.
-fn statement_line(spec: Option<&Spec>, line: usize) -> (String, usize) {
-    spec.and_then(|spec| spec.statement_span(line))
-        .map_or((String::new(), line), |span| (span.file, span.line))
-}
-
-fn induction_json(spec: Option<&Spec>, induction: &Induction) -> Json {
-    let counterexample = induction
-        .counterexample
-        .as_ref()
-        .map_or(Json::Null, |found| {
-            let (property, message, line) = match &found.broken {
-                Broken::Property { text, line } => (Json::str(text.clone()), Json::Null, *line),
-                Broken::Fault { message, line } => (Json::Null, Json::str(message.clone()), *line),
-            };
-            let (file, line) = statement_line(spec, line);
-            Json::object([
-                ("state", state_json(&found.state)),
-                ("call", Json::str(found.call.clone())),
-                ("next", found.next.as_ref().map_or(Json::Null, state_json)),
-                ("property", property),
-                ("fault", message),
-                ("file", Json::str(file)),
-                ("line", Json::count(line)),
-            ])
-        });
-    Json::object([
-        ("holds", Json::Bool(induction.holds())),
-        ("properties", Json::count(induction.properties)),
-        (
-            "well_typed_states",
-            Json::count(induction.well_typed_states),
-        ),
-        (
-            "satisfying_states",
-            Json::count(induction.satisfying_states),
-        ),
-        ("counterexample", counterexample),
-    ])
-}
-
-fn induction_text(spec: Option<&Spec>, induction: &Induction) -> String {
-    if induction.properties == 0 {
-        return "  note: there are no always or never properties to check for induction\n"
-            .to_string();
-    }
-    let (properties, hold) = if induction.properties == 1 {
-        ("the always/never property".to_string(), "holds")
-    } else {
-        (
-            format!("the {} always/never properties", induction.properties),
-            "hold",
-        )
-    };
-    let Some(found) = &induction.counterexample else {
-        return format!(
-            "  inductive: {properties} still {hold} after every call from any of the {} of {} well-typed states where {} {hold}\n",
-            induction.satisfying_states,
-            induction.well_typed_states,
-            if induction.properties == 1 {
-                "it"
-            } else {
-                "they"
-            },
-        );
-    };
-    let place = |line: usize| match statement_line(spec, line) {
-        (file, line) if !file.is_empty() => format!("{file}:{line}"),
-        (_, line) => format!("line {line}"),
-    };
-    let mut text = match &found.broken {
-        Broken::Property { text, line } => format!(
-            "  not inductive: {} breaks '{text}' ({}) from a state where {properties} {hold}\n",
-            found.call,
-            place(*line)
-        ),
-        Broken::Fault { message, line } => format!(
-            "  not inductive: {} faults ({}) from a state where {properties} {hold}: {message}\n",
-            found.call,
-            place(*line)
-        ),
-    };
-    let _ = writeln!(text, "    state: {}", crate::display_state(&found.state));
-    let _ = writeln!(
-        text,
-        "    {}  ->  {}",
-        found.call,
-        found.next.as_ref().map_or_else(
-            || "fault".to_string(),
-            |next| crate::display_changes(&found.state, next)
-        )
-    );
-    text.push_str(match found.broken {
-        Broken::Property { .. } => {
-            "  no reachable state looks like this one, but the properties do not rule it out; add an 'always' that does, so that each call preserves them on its own\n"
-        }
-        Broken::Fault { .. } => {
-            "  no reachable state looks like this one, but the properties do not rule it out; add an 'always' that does, or an 'only when' guard that refuses the call there\n"
-        }
-    });
-    text
-}
-
-/// How `check` and `trace` verify: with symmetry reduction unless `--symmetry off`.
-fn verify_options(arguments: &Arguments) -> Result<Options> {
-    let symmetry = match arguments.option("symmetry") {
-        None | Some("on") => true,
-        Some("off") => false,
-        Some(other) => {
-            return Err(Error::usage(format!(
-                "--symmetry is on or off, not '{other}'"
-            )));
-        }
-    };
-    Ok(Options { symmetry })
 }
 
 fn check(args: &[String]) -> Result<Output> {
@@ -525,12 +111,8 @@ fn check(args: &[String]) -> Result<Output> {
     let require_inductive = arguments.flag("require-inductive");
     let inductive = require_inductive || arguments.flag("inductive");
     let fix = arguments.flag("fix");
-    let json = match arguments.option("format") {
-        None | Some("text") => false,
-        Some("json") => true,
-        Some(other) => return Err(Error::usage(format!("unknown format '{other}'"))),
-    };
-    let mut options = verify_options(&arguments)?;
+    let json = arguments.json()?;
+    let mut options = arguments.verify_options()?;
     let proof = arguments.option("certificate");
     if let Some(output) = proof {
         arguments.one("specification for --certificate")?;
@@ -555,11 +137,7 @@ fn check(args: &[String]) -> Result<Output> {
     if arguments.positional.is_empty() {
         return Err(Error::usage("check needs at least one specification file"));
     }
-    let mut output = Output {
-        code: 0,
-        stdout: String::new(),
-        stderr: String::new(),
-    };
+    let mut output = Output::ok(String::new());
     let mut results = Vec::new();
     for path in &arguments.positional {
         if fix {
@@ -726,7 +304,7 @@ fn explain(args: &[String]) -> Result<Output> {
         for explanation in crate::explanations() {
             let _ = writeln!(out, "{:<30}{}", explanation.code, explanation.summary);
         }
-        return Ok(ok(out));
+        return Ok(Output::ok(out));
     };
     let explanation = crate::explanation(code).ok_or_else(|| {
         Error::usage(format!("unknown code '{code}'; zin explain lists them")).suggest_closest(
@@ -736,7 +314,7 @@ fn explain(args: &[String]) -> Result<Output> {
                 .map(|explanation| explanation.code),
         )
     })?;
-    Ok(ok(format!(
+    Ok(Output::ok(format!(
         "{}: {}\n{}",
         explanation.code,
         explanation.summary,
@@ -765,31 +343,20 @@ fn plan(args: &[String]) -> Result<Output> {
     if let Some(cover) = arguments.option("cover") {
         options.cover = Cover::parse(cover)?;
     }
-    let positive = |name: &str| -> Result<Option<usize>> {
-        arguments
-            .option(name)
-            .map(|value| {
-                value
-                    .parse::<usize>()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| Error::usage(format!("--{name} needs a positive integer")))
-            })
-            .transpose()
-    };
-    options.max_steps = positive("max-steps")?.unwrap_or(options.max_steps);
-    options.step_budget = positive("step-budget")?.unwrap_or(options.step_budget);
-    if let Some(limit) = positive("pair-limit")? {
+    options.max_steps = arguments
+        .positive("max-steps")?
+        .unwrap_or(options.max_steps);
+    options.step_budget = arguments
+        .positive("step-budget")?
+        .unwrap_or(options.step_budget);
+    if let Some(limit) = arguments.positive("pair-limit")? {
         let Cover::Pairs { .. } = options.cover else {
             return Err(Error::usage("--pair-limit needs --cover pairs"));
         };
         options.cover = Cover::Pairs { limit: Some(limit) };
     }
     let spec = load_spec(arguments.one("specification file")?)?;
-    let verification = match arguments.option("component") {
-        Some(name) => crate::verify_component(&spec, name)?,
-        None => verify(&spec)?,
-    };
+    let verification = arguments.verify_component(&spec)?;
     let plan = match arguments.option("observe") {
         Some(fields) => Plan::build_observing(&verification, &options, &field_list(fields))?,
         None => Plan::build(&verification, &options)?,
@@ -831,26 +398,22 @@ fn plan(args: &[String]) -> Result<Output> {
     }
     let mut text = json.to_compact();
     text.push('\n');
-    match arguments.option("out") {
+    let stdout = match arguments.option("out") {
         Some(path) => {
             std::fs::write(path, text)
                 .map_err(|error| Error::usage(format!("cannot write {path}: {error}")))?;
-            Ok(Output {
-                code: 0,
-                stdout: format!(
-                    "ok {}\nplan: {} -> {path}\n",
-                    verification.summary(),
-                    plan.summary()
-                ),
-                stderr,
-            })
+            format!(
+                "ok {}\nplan: {} -> {path}\n",
+                verification.summary(),
+                plan.summary()
+            )
         }
-        None => Ok(Output {
-            code: 0,
-            stdout: text,
-            stderr,
-        }),
-    }
+        None => text,
+    };
+    Ok(Output {
+        stderr,
+        ..Output::ok(stdout)
+    })
 }
 
 /// The names in a comma-separated option value; an empty value names none.
@@ -867,10 +430,7 @@ fn observe(args: &[String]) -> Result<Output> {
     let arguments = Arguments::parse(args, &["fields", "component"])?;
     let fields = field_list(arguments.option("fields").unwrap_or(""));
     let spec = load_spec(arguments.one("specification file")?)?;
-    let verification = match arguments.option("component") {
-        Some(name) => crate::verify_component(&spec, name)?,
-        None => verify(&spec)?,
-    };
+    let verification = arguments.verify_component(&spec)?;
     let adequacy = adequacy(&verification, &fields)?;
     let mut stdout = String::new();
     let _ = writeln!(stdout, "ok {}", verification.summary());
@@ -964,19 +524,7 @@ fn observe(args: &[String]) -> Result<Output> {
             crate::counted(adequacy.blind_groups, "blind group", "blind groups")
         );
     }
-    Ok(Output {
-        code: u8::from(!adequacy.adequate()),
-        stdout,
-        stderr: String::new(),
-    })
-}
-
-fn ok(stdout: String) -> Output {
-    Output {
-        code: 0,
-        stdout,
-        stderr: String::new(),
-    }
+    Ok(Output::finding(!adequacy.adequate(), stdout))
 }
 
 fn trace(args: &[String]) -> Result<Output> {
@@ -987,28 +535,14 @@ fn trace(args: &[String]) -> Result<Output> {
         ));
     };
     // Replay steps the model directly, so it needs the same proof as check, not the full graph.
-    let verification = verify_with(&load_spec(spec)?, verify_options(&arguments)?)?;
-    let report = if events == "-" {
-        check_trace_reader(
-            &verification.model,
-            std::io::stdin().lock(),
-            MAX_TRACE_BYTES,
-        )?
-    } else {
-        let file = std::fs::File::open(events)
-            .map_err(|e| Error::usage(format!("cannot read {events}: {e}")))?;
-        check_trace_reader(
-            &verification.model,
-            std::io::BufReader::new(file),
-            MAX_TRACE_BYTES,
-        )?
-    };
+    let verification = verify_with(&load_spec(spec)?, arguments.verify_options()?)?;
+    let report = check_trace_reader(&verification.model, open(events)?, MAX_TRACE_BYTES)?;
     if report.events == 0 {
         return Err(Error::usage(format!(
             "{events} holds no events, so nothing was checked"
         )));
     }
-    Ok(ok(format!(
+    Ok(Output::ok(format!(
         "ok {}: {} events in {} run(s) conform to the specification\n",
         verification.model.name, report.events, report.runs
     )))
@@ -1021,32 +555,16 @@ fn linearize(args: &[String]) -> Result<Output> {
             "linearize needs a specification file and a history file (or - for stdin)",
         ));
     };
-    let search_limit = match arguments.option("search-limit") {
-        None => DEFAULT_SEARCH_LIMIT,
-        Some(raw) => raw
-            .parse::<usize>()
-            .ok()
-            .filter(|limit| *limit > 0)
-            .ok_or_else(|| Error::usage("--search-limit must be a positive integer"))?,
-    };
-    let verification = verify_with(&load_spec(spec)?, verify_options(&arguments)?)?;
-    let report = if events == "-" {
-        check_history_reader(
-            &verification.model,
-            std::io::stdin().lock(),
-            MAX_TRACE_BYTES,
-            search_limit,
-        )?
-    } else {
-        let file = std::fs::File::open(events)
-            .map_err(|e| Error::usage(format!("cannot read {events}: {e}")))?;
-        check_history_reader(
-            &verification.model,
-            std::io::BufReader::new(file),
-            MAX_TRACE_BYTES,
-            search_limit,
-        )?
-    };
+    let search_limit = arguments
+        .positive("search-limit")?
+        .unwrap_or(DEFAULT_SEARCH_LIMIT);
+    let verification = verify_with(&load_spec(spec)?, arguments.verify_options()?)?;
+    let report = check_history_reader(
+        &verification.model,
+        open(events)?,
+        MAX_TRACE_BYTES,
+        search_limit,
+    )?;
     if report.calls == 0 {
         return Err(Error::usage(format!(
             "{events} holds no calls to linearize"
@@ -1076,7 +594,7 @@ fn linearize(args: &[String]) -> Result<Output> {
     if report.orders.len() > SHOWN {
         let _ = writeln!(text, "  ({} keys in all)", report.orders.len());
     }
-    Ok(ok(text))
+    Ok(Output::ok(text))
 }
 
 fn run_audit(args: &[String]) -> Result<Output> {
@@ -1128,11 +646,7 @@ fn run_audit(args: &[String]) -> Result<Output> {
         );
     }
     let _ = writeln!(stdout, "{}", audit.summary());
-    Ok(Output {
-        code: u8::from(!survivors.is_empty()),
-        stdout,
-        stderr: String::new(),
-    })
+    Ok(Output::finding(!survivors.is_empty(), stdout))
 }
 
 fn browser_tool(command: &str, spec: &str, argument: &str) -> Result<Output> {
@@ -1181,7 +695,7 @@ fn init(args: &[String]) -> Result<Output> {
         .and_then(|name| name.to_str())
         .unwrap_or(spec);
     crate::scaffold::check(&verification.model)?;
-    Ok(ok(scaffold(&verification.model, file, framework)))
+    Ok(Output::ok(scaffold(&verification.model, file, framework)))
 }
 
 fn diagram(args: &[String]) -> Result<Output> {
@@ -1197,14 +711,14 @@ fn diagram(args: &[String]) -> Result<Output> {
     };
     let verification = load(spec)?;
     let Some(name) = scenario else {
-        return Ok(ok(state_diagram(&verification)));
+        return Ok(Output::ok(state_diagram(&verification)));
     };
     let run = verification
         .scenarios
         .iter()
         .find(|run| &run.name == name)
         .ok_or_else(|| Error::usage(format!("no scenario named \"{name}\"")))?;
-    Ok(ok(sequence_diagram(&verification, run)))
+    Ok(Output::ok(sequence_diagram(&verification, run)))
 }
 
 fn refinement(args: &[String]) -> Result<Output> {
@@ -1218,10 +732,10 @@ fn refinement(args: &[String]) -> Result<Output> {
         return Err(Error::usage("only one specification can come from stdin"));
     }
     let mut options = crate::RefinementOptions::default();
-    let mut limit = None;
+    let mut limited = false;
     for (flag, value) in &arguments.options {
         if flag == "max-pairs" {
-            if limit.replace(value).is_some() {
+            if std::mem::replace(&mut limited, true) {
                 return Err(Error::usage("give --max-pairs only once"));
             }
             continue;
@@ -1241,15 +755,11 @@ fn refinement(args: &[String]) -> Result<Output> {
             )));
         }
     }
-    if let Some(value) = limit {
-        options.max_pairs = value
-            .parse()
-            .ok()
-            .filter(|n| *n > 0)
-            .ok_or_else(|| Error::usage("--max-pairs needs a positive integer"))?;
-    }
+    options.max_pairs = arguments
+        .positive("max-pairs")?
+        .unwrap_or(options.max_pairs);
     let checked = crate::refine(&load_spec(contract)?, &load_spec(concrete)?, &options)?;
-    Ok(ok(format!(
+    Ok(Output::ok(format!(
         "ok {concrete} refines {contract}: {}\n",
         crate::counted(
             checked.state_pairs,
@@ -1276,7 +786,7 @@ fn dispatch(args: &[String]) -> Result<Output> {
             let arguments = Arguments::parse(rest, &[])?;
             let spec = load_spec(arguments.one("specification file")?)?;
             let model = crate::Model::compile(&spec)?;
-            Ok(ok(crate::typescript::declarations(&model)))
+            Ok(Output::ok(crate::typescript::declarations(&model)))
         }
         "init" => init(rest),
         "doctor" => {
@@ -1288,15 +798,17 @@ fn dispatch(args: &[String]) -> Result<Output> {
         }
         "report" => {
             let arguments = Arguments::parse(rest, &[])?;
-            Ok(ok(render_markdown(&load(
+            Ok(Output::ok(render_markdown(&load(
                 arguments.one("specification file")?,
             )?)))
         }
         "refine" => refinement(rest),
         "diagram" => diagram(rest),
         "explain" => explain(rest),
-        "--version" | "-V" | "version" => Ok(ok(format!("zin {}\n", env!("CARGO_PKG_VERSION")))),
-        "--help" | "-h" | "help" => Ok(ok(format!("{USAGE}\n"))),
+        "--version" | "-V" | "version" => {
+            Ok(Output::ok(format!("zin {}\n", env!("CARGO_PKG_VERSION"))))
+        }
+        "--help" | "-h" | "help" => Ok(Output::ok(format!("{USAGE}\n"))),
         other => Err(Error::usage(format!(
             "unknown command '{other}'\n\n{USAGE}"
         ))),
