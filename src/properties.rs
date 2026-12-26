@@ -222,9 +222,9 @@ fn check_property(
 
 /// The shortest run whose last step breaks an `each step ensures` property.
 /// The condition is evaluated on the state the step reaches followed by the
-/// state it leaves from, where `previous` reads. The step is taken again
-/// rather than read off the edge: with symmetry reduction an edge leads to a
-/// representative, a renaming of the state the step actually reaches.
+/// state it leaves from, where `previous` reads. With symmetry reduction an
+/// edge leads to a representative, a renaming of the state the step actually
+/// reaches, so the step is taken again rather than read off the edge.
 fn broken_step(
     model: &Model,
     graph: &Graph,
@@ -244,11 +244,15 @@ fn broken_step(
                 Error::of(ErrorKind::Model, Some(fault.line), fault.message)
                     .with_counterexample(graph.trace(model, &path, None))
             };
-            let Some(after) = model.step(edge.call, before, &mut locals).map_err(fault)? else {
-                continue;
-            };
             pair.clear();
-            pair.extend_from_slice(&after);
+            if graph.reduced() {
+                let Some(after) = model.step(edge.call, before, &mut locals).map_err(fault)? else {
+                    continue;
+                };
+                pair.extend_from_slice(&after);
+            } else {
+                pair.extend_from_slice(graph.state(edge.to));
+            }
             pair.extend_from_slice(before);
             if !model
                 .holds(&property.condition, &pair, &mut locals)
