@@ -1637,7 +1637,7 @@ fn read_span(expr: &Expr) -> Option<Span> {
         Expr::Name { span, .. } | Expr::Member { span, .. } | Expr::Call { span, .. } => {
             Some(*span)
         }
-        Expr::Subscript { base, .. } => read_span(base),
+        Expr::Subscript { base, .. } | Expr::Previous { value: base, .. } => read_span(base),
         _ => None,
     }
 }
@@ -1664,7 +1664,7 @@ fn can_be_absent(ir: &Ir) -> bool {
 pub(crate) fn describe_expr(expr: &Expr) -> String {
     match expr {
         Expr::Name { name, .. } => name.clone(),
-        Expr::Member { base, name, .. } => format!("{}.{name}", describe_expr(base)),
+        Expr::Member { base, name, .. } => format!("{}.{name}", describe_base(base)),
         Expr::Call {
             base,
             method,
@@ -1672,11 +1672,11 @@ pub(crate) fn describe_expr(expr: &Expr) -> String {
             ..
         } => format!(
             "{}.{}({})",
-            describe_expr(base),
+            describe_base(base),
             method.name(),
             argument.as_deref().map(describe_expr).unwrap_or_default()
         ),
-        Expr::Subscript { base, key } => format!("{}[{}]", describe_expr(base), describe_expr(key)),
+        Expr::Subscript { base, key } => format!("{}[{}]", describe_base(base), describe_expr(key)),
         Expr::Literal(value) => value.source(),
         Expr::OrElse { value, default } => {
             format!(
@@ -1685,7 +1685,19 @@ pub(crate) fn describe_expr(expr: &Expr) -> String {
                 describe_expr(default)
             )
         }
+        Expr::Previous { value, .. } => format!("previous {}", describe_expr(value)),
         _ => "a value".to_string(),
+    }
+}
+
+/// As [`describe_expr`], for the base of a path: `previous m[k]` reads both
+/// `m` and `k` before the step, so `(previous m)[k]` keeps its parentheses.
+fn describe_base(expr: &Expr) -> String {
+    let text = describe_expr(expr);
+    if matches!(expr, Expr::Previous { .. }) {
+        format!("({text})")
+    } else {
+        text
     }
 }
 
@@ -2807,13 +2819,13 @@ impl<'a> Compiler<'a> {
         }
         if let Some(span) = read_span(expr) {
             let saved = self.reading.replace(span);
-            self.partial(&describe_expr(expr), Absence::Nothing);
+            self.partial(&self.subject(expr), Absence::Nothing);
             self.reading = saved;
         }
         Ok(unwrap(
             ir,
             ty,
-            &format!("{} is nothing", describe_expr(expr)),
+            &format!("{} is nothing", self.subject(expr)),
         ))
     }
 
@@ -3364,7 +3376,7 @@ impl<'a> Compiler<'a> {
     /// `base.name`: the member `name` of a record or of a case. A record that
     /// may be nothing is read first; reading a member of nothing is a fault.
     fn access(&mut self, name: &str, base: &Expr, line: usize) -> Result<Operand> {
-        let subject = describe_expr(base);
+        let subject = self.subject(base);
         let operand = match self.operand(base, None, line)? {
             Operand::Place(place)
                 if matches!(
@@ -3518,7 +3530,7 @@ impl<'a> Compiler<'a> {
         argument: Option<&Expr>,
         line: usize,
     ) -> Result<(Ir, Ty)> {
-        let subject = describe_expr(base);
+        let subject = self.subject(base);
         let (mut ir, mut ty) = self.expr_as(base, None, line)?;
         if matches!(ty, Ty::Optional(_)) {
             self.partial(&subject, Absence::Nothing);
@@ -4120,6 +4132,15 @@ impl<'a> Compiler<'a> {
     }
 
     /// Records that the read being compiled faults when `subject` is absent.
+    /// How messages name the value `expr` reads, in the state it is read from.
+    fn subject(&self, expr: &Expr) -> String {
+        let text = describe_expr(expr);
+        match self.step {
+            StepReads::Before { .. } => format!("previous {text}"),
+            StepReads::One | StepReads::After => text,
+        }
+    }
+
     fn partial(&mut self, subject: &str, absence: Absence) {
         if let Some(span) = self.reading {
             self.partial_reads.push(PartialRead {
@@ -4147,7 +4168,7 @@ impl<'a> Compiler<'a> {
         let (fallback, fallback_ty) = unwrap(
             fallback,
             fallback_ty,
-            &format!("{} is nothing", describe_expr(default)),
+            &format!("{} is nothing", self.subject(default)),
         );
         let Some(joined) = ty.join(&fallback_ty) else {
             return Err(Error::at(

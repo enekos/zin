@@ -322,3 +322,84 @@ fn a_failed_save_must_preserve_edits_made_while_waiting() {
         ["increase", "save", "increase", "server_fails"]
     );
 }
+
+fn lease(rule: &str) -> String {
+    format!(
+        r#"system "Lease"
+type Key is one of p, q
+state
+  last: Key or nothing initially nothing
+  x: map from Key to 0..3 initially map {{each: 0}}
+action set(k: Key)
+  last becomes k
+action clear
+  last becomes nothing
+{rule}
+"#
+    )
+}
+
+fn notes(source: &str) -> Vec<String> {
+    let verification = check(source).unwrap();
+    let unguarded = verification.unguarded.into_iter();
+    unguarded.map(|read| read.message).collect()
+}
+
+#[test]
+fn a_guard_on_the_previous_state_guards_reads_of_that_state() {
+    for rule in [
+        "each step ensures previous last is not nothing implies previous x[last] >= 0",
+        "each step ensures previous last is nothing or previous x[last] >= 0",
+        "each step ensures previous (last is not nothing implies x[last] >= 0)",
+        "each step ensures if previous last is nothing then true else previous x[last] >= 0",
+    ] {
+        assert_eq!(notes(&lease(rule)), Vec::<String>::new(), "{rule}");
+    }
+}
+
+#[test]
+fn an_unguarded_previous_read_is_told_apart_from_a_read_after_the_step() {
+    // `clear` is refused when nothing is held, so the read never faults.
+    let source = lease("each step of clear ensures previous x[last] >= 0").replace(
+        "action clear\n",
+        "action clear\n  only when last is not nothing\n",
+    );
+    let notes = notes(&source);
+    assert_eq!(notes.len(), 1, "{notes:?}");
+    assert!(
+        notes[0].contains("write 'previous last is not nothing and ...'"),
+        "{notes:?}"
+    );
+
+    let after = lease("each step ensures previous last is not nothing implies x[last] >= 0");
+    let error = check(&after).unwrap_err();
+    assert!(
+        error.message.starts_with("last is nothing"),
+        "{}",
+        error.message
+    );
+    let before = lease("each step ensures last is not nothing implies previous x[last] >= 0");
+    let error = check(&before).unwrap_err();
+    assert!(
+        error.message.starts_with("previous last is nothing"),
+        "{}",
+        error.message
+    );
+}
+
+#[test]
+fn arithmetic_on_a_previous_value_keeps_symmetry_reduction() {
+    let source = r#"system "Balances"
+interchangeable type Who is one of a, b, c, d
+state
+  balance: map from Who to 0..5 initially map {each: 0}
+action deposit(w: Who)
+  only when balance[w] < 5
+  balance[w] becomes balance[w] + 1
+each step ensures every w in Who satisfies (balance[w] <= previous balance[w] + 1)
+"#;
+    let reduced = verify_with(&parse(source).unwrap(), Options::default()).unwrap();
+    assert!(reduced.reduced, "{:?}", reduced.notes);
+    assert_eq!(reduced.graph.state_count(), 126);
+    assert_eq!(check(source).unwrap().graph.state_count(), 1296);
+}
