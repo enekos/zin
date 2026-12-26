@@ -1,4 +1,4 @@
-use zin::ast::PropertyKind;
+use zin::ast::{PropertyKind, PropertyScope};
 use zin::{ErrorKind, parse, verify};
 
 fn check(source: &str) -> zin::Result<zin::Verification> {
@@ -83,7 +83,10 @@ fn action_properties_display_as_written() {
         ]
     );
     assert!(spec.properties.iter().all(|p| p.kind == PropertyKind::Take));
-    assert_eq!(spec.properties[0].actions, ["approve", "send"]);
+    assert_eq!(
+        spec.properties[0].scope,
+        PropertyScope::Only(vec!["approve".into(), "send".into()])
+    );
 }
 
 #[test]

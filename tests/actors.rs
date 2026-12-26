@@ -1,4 +1,4 @@
-use zin::ast::{ActionCall, CallArguments, PropertyKind, Value};
+use zin::ast::{ActionCall, CallArguments, PropertyKind, PropertyScope, Value};
 use zin::{ErrorKind, Model, Monitor, check_trace, parse, verify};
 
 fn check(source: &str) -> zin::Result<zin::Verification> {
@@ -42,6 +42,10 @@ agent and harness alone can never cause ran
     )
 }
 
+fn alone(names: &[&str]) -> PropertyScope {
+    PropertyScope::Actors(names.iter().map(ToString::to_string).collect())
+}
+
 #[test]
 fn actions_carry_their_actor_and_properties_their_actors() {
     let spec = parse(&tool("pending and approved")).unwrap();
@@ -49,7 +53,7 @@ fn actions_carry_their_actor_and_properties_their_actors() {
     assert_eq!(actors, [Some("agent"), Some("human"), Some("harness")]);
     let property = &spec.properties[0];
     assert_eq!(property.kind, PropertyKind::Cause);
-    assert_eq!(property.actors, ["agent", "harness"]);
+    assert_eq!(property.scope, alone(&["agent", "harness"]));
     assert_eq!(
         property.display(),
         "agent and harness alone can never cause ran"
@@ -157,9 +161,13 @@ b alone can never cause
 "#,
     )
     .unwrap();
-    assert_eq!(spec.properties[0].actors, ["a", "b", "c"]);
+    assert_eq!(spec.properties[0].scope, alone(&["a", "b", "c"]));
     assert_eq!(spec.properties.len(), 3);
-    assert!(spec.properties[1..].iter().all(|p| p.actors == ["b"]));
+    assert!(
+        spec.properties[1..]
+            .iter()
+            .all(|p| p.scope == alone(&["b"]))
+    );
 }
 
 #[test]

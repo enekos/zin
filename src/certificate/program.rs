@@ -209,7 +209,8 @@ impl<'a> Program<'a> {
                 | PropertyKind::Eventually
                 | PropertyKind::LeadsTo
                 | PropertyKind::Cause
-                | PropertyKind::Take => {}
+                | PropertyKind::Take
+                | PropertyKind::Step => {}
             }
         }
         if claims.is_empty() {

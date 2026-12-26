@@ -212,7 +212,7 @@ fn foreign_name<'a>(
                     return Some((name.clone(), owner, *span));
                 }
             }
-            Expr::Unary { value, .. } => pending.push(value),
+            Expr::Unary { value, .. } | Expr::Previous { value, .. } => pending.push(value),
             Expr::Binary { left, right, .. } => {
                 pending.push(left);
                 pending.push(right);

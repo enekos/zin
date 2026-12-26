@@ -71,6 +71,11 @@ scenarios, using the same idea as mutation testing of code.
   is unrolled until a concrete state recurs. Per-call fairness is not
   invariant (a representative's edge stands for different calls along a
   run), so liveness under fairness is checked on the full graph.
+- `each step ensures` is checked on every edge after exploration. The
+  condition is compiled against two states side by side, the state a step
+  reaches and then the state it leaves from; `previous` shifts every slot it
+  reads into the second half. Under symmetry the step is taken again from its
+  representative, since the edge's target is a renaming of the real successor.
 - `from any state can reach` is backward reachability from the goal states.
 - `must reach q` and `whenever p` with an indented `must reach q` reduce to: is there, from the
   initial state (or from a `p` state), a maximal path that stays outside `q`?

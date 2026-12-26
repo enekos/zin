@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- `each step ensures P` states a rule about change. P reads the state before
+  the step through `previous` and the state after it otherwise.
+  `each step of X ensures P` and `each step except X ensures P` restrict it to
+  some actions. `(previous m)[k]` reads the old map at the key `k` has after the
+  step.
+- In a component, step rules and `never take` now follow a local action even
+  when a shared action elsewhere has the same name.
+- In Rust, `Property::scope` says whose steps a property considers. It replaces
+  `Property::actors` and `Property::actions`. Exhaustive matches must handle `PropertyKind::Step` and `Expr::Previous`.
+
 - The compiler limits expressions to 64 nested operands after expanding
   definitions. It reports an error for deeper chains of definitions or
   operators that could overflow the stack.

@@ -1,6 +1,6 @@
 //! Resolve explicit component agreements before building the synchronized product.
 use super::{Line, Token, Tokens, after_keyword, body, parse_action, split_at_word};
-use crate::ast::{Action, Expr, ScenarioStep, Spec, TypeExpr};
+use crate::ast::{Action, Expr, PropertyScope, ScenarioStep, Spec, TypeExpr};
 use crate::explain::Code;
 use crate::{Error, Result};
 use std::collections::{BTreeMap, BTreeSet};
@@ -368,6 +368,17 @@ impl Names {
             bindings.clear();
         }
         for property in &mut part.properties {
+            // A local action can share its spelling with a synchronized
+            // action elsewhere. Resolve selectors just like scenario calls.
+            if let PropertyScope::Only(actions) | PropertyScope::Except(actions) =
+                &mut property.scope
+            {
+                for action in actions {
+                    if let Some(name) = own_actions.and_then(|ns| ns.get(action)) {
+                        action.clone_from(name);
+                    }
+                }
+            }
             for condition in property.premise.iter_mut().chain([&mut property.condition]) {
                 self.expr(&mut condition.expr, owner, &mut bindings, true)?;
             }
