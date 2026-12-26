@@ -9,6 +9,7 @@
 
 use crate::explore::Edge;
 use crate::model::{Call, Domain, FieldType, Model, at};
+use crate::per_state::PerState;
 use crate::{Error, Result, Trace, TraceStep};
 use std::cmp::Ordering;
 
@@ -475,13 +476,13 @@ impl Symmetry {
     pub(crate) fn lift_fault(
         &self,
         model: &Model,
-        states: &[Box<[i64]>],
+        states: &PerState<Box<[i64]>>,
         path: &[Edge],
         call: u32,
     ) -> Option<Error> {
         let (trace, concrete) = self.lift(model, states, path, None)?;
         let end = path.last().map_or(0, |edge| edge.to);
-        let renaming = self.relabeling_onto(states.get(at(end))?, &concrete)?;
+        let renaming = self.relabeling_onto(&states[end], &concrete)?;
         let call = self.relabel_call(model, renaming, call)?;
         let fault = model.step(call, &concrete, &mut model.new_locals()).err()?;
         Some(
@@ -504,13 +505,12 @@ impl Symmetry {
     pub(crate) fn lift(
         &self,
         model: &Model,
-        states: &[Box<[i64]>],
+        states: &PerState<Box<[i64]>>,
         path: &[Edge],
         loop_from: Option<usize>,
     ) -> Option<(Trace, Box<[i64]>)> {
-        let representative = |state: u32| states.get(at(state)).map(|state| &**state);
         let mut locals = model.new_locals();
-        let mut concrete: Box<[i64]> = representative(0)?.into();
+        let mut concrete: Box<[i64]> = states[0].clone();
         let mut from = 0;
         let mut trace = Trace {
             initial: model.decode(&concrete),
@@ -523,7 +523,7 @@ impl Symmetry {
                         steps: &mut Vec<TraceStep>|
          -> Option<()> {
             for edge in edges {
-                let relabeling = self.relabeling_onto(representative(*from)?, concrete)?;
+                let relabeling = self.relabeling_onto(&states[*from], concrete)?;
                 let call = self.relabel_call(model, relabeling, edge.call)?;
                 *concrete = model.step(call, concrete, &mut locals).ok()??;
                 steps.push(TraceStep {

@@ -1,6 +1,6 @@
 use crate::ast::{Fairness, PropertyKind, Spec};
 use crate::explore::{Graph, explore};
-use crate::model::{Absence, CompiledStep, Model, index32};
+use crate::model::{Absence, CompiledStep, Model, at};
 use crate::properties::check_properties;
 use crate::symmetry::Symmetry;
 use crate::{Error, ErrorKind, Result, Trace, TraceStep};
@@ -174,10 +174,7 @@ fn verify_once(spec: &Spec, options: Options) -> Result<Verification> {
     notes.extend(checked.notes);
     let mut used = vec![false; model.actions.len()];
     for edge in &graph.edges {
-        let action = model.calls.get(crate::model::at(edge.call));
-        if let Some(seen) = action.and_then(|call| used.get_mut(call.action)) {
-            *seen = true;
-        }
+        used[model.calls[at(edge.call)].action] = true;
     }
     for (action, used) in model.actions.iter().zip(used) {
         if !used {
@@ -248,8 +245,7 @@ fn unguarded_reads(spec: &Spec, model: &Model) -> Vec<UnguardedRead> {
 fn check_terminal(model: &Model, graph: &Graph) -> Result<usize> {
     let mut locals = model.new_locals();
     let mut count = 0;
-    for state in 0..graph.state_count() {
-        let id = index32(state);
+    for id in graph.numbers() {
         if !graph.out(id).is_empty() {
             continue;
         }
