@@ -2,6 +2,7 @@ use crate::ast::{Fairness, PropertyKind};
 use crate::check::{KnownViolation, PropertyResult};
 use crate::explore::{Counterexample, Edge, Graph};
 use crate::model::{CompiledCondition, CompiledProperty, Model, at, index32};
+use crate::per_state::PerState;
 use crate::{Error, ErrorKind, Result};
 use std::collections::{HashMap, VecDeque};
 
@@ -19,19 +20,20 @@ pub(crate) fn evaluate(
     model: &Model,
     graph: &Graph,
     condition: &CompiledCondition,
-) -> Result<Vec<bool>> {
+) -> Result<PerState<bool>> {
     let mut locals = model.new_locals();
-    let mut result = Vec::with_capacity(graph.states.len());
-    for (index, state) in graph.states.iter().enumerate() {
-        let holds = model
-            .holds(condition, state, &mut locals)
-            .map_err(|fault| {
-                Error::of(ErrorKind::Model, Some(fault.line), fault.message)
-                    .with_counterexample(graph.trace_to(model, index32(index)))
-            })?;
-        result.push(holds);
-    }
-    Ok(result)
+    graph
+        .states
+        .iter()
+        .map(|(state, values)| {
+            model
+                .holds(condition, values, &mut locals)
+                .map_err(|fault| {
+                    Error::of(ErrorKind::Model, Some(fault.line), fault.message)
+                        .with_counterexample(graph.trace_to(model, state))
+                })
+        })
+        .collect()
 }
 
 /// Checks every property the exploration has not. A `known violation:`
@@ -136,17 +138,17 @@ fn check_property(
     model: &Model,
     graph: &Graph,
     property: &CompiledProperty,
-    predecessors: &mut Option<Vec<Vec<u32>>>,
+    predecessors: &mut Option<PerState<Vec<u32>>>,
 ) -> Result<Verdict> {
     match property.kind {
         PropertyKind::Always | PropertyKind::Never if property.invariant().is_some() => Ok(HOLDS),
         PropertyKind::Always | PropertyKind::Never => {
             let wanted = property.kind == PropertyKind::Always;
             let holds = evaluate(model, graph, &property.condition)?;
-            Ok(match holds.iter().position(|holds| *holds != wanted) {
+            Ok(match holds.find(|holds| *holds != wanted) {
                 Some(state) => Failure::verdict(
                     "a reachable state breaks it",
-                    Some(graph.trace_to(model, index32(state))),
+                    Some(graph.trace_to(model, state)),
                 ),
                 None => HOLDS,
             })
@@ -160,9 +162,12 @@ fn check_property(
                 ""
             };
             Ok(
-                match (0..holds.len()).find(|&state| holds[state] && reachable[state]) {
+                match graph
+                    .numbers()
+                    .find(|state| holds[*state] && reachable[*state])
+                {
                     Some(first) => Verdict::Holds {
-                        witness: Some(index32(first)),
+                        witness: Some(first),
                         note: None,
                     },
                     None => Failure::verdict(format!("no reachable state satisfies it{by}"), None),
@@ -182,10 +187,10 @@ fn check_property(
                 let predecessors = predecessors.get_or_insert_with(|| graph.predecessors());
                 backward(&goal, predecessors, |_| true)
             };
-            Ok(match can_reach.iter().position(|reachable| !reachable) {
+            Ok(match can_reach.find(|reachable| !reachable) {
                 Some(stuck) => Failure::verdict(
                     "after this execution it can never happen again",
-                    Some(graph.trace_to(model, index32(stuck))),
+                    Some(graph.trace_to(model, stuck)),
                 ),
                 None => HOLDS,
             })
@@ -232,8 +237,7 @@ fn broken_step(
 ) -> Result<Option<Vec<Edge>>> {
     let mut locals = model.new_locals();
     let mut pair = Vec::new();
-    for (index, before) in graph.states.iter().enumerate() {
-        let state = index32(index);
+    for (state, before) in graph.states.iter() {
         for edge in graph.out(state) {
             if !admits(model, property, edge.call) {
                 continue;
@@ -274,14 +278,12 @@ fn taken(
     model: &Model,
     graph: &Graph,
     property: &CompiledProperty,
-    holds: &[bool],
+    holds: &PerState<bool>,
 ) -> Option<Vec<Edge>> {
-    (0..graph.states.len()).find_map(|state| {
-        let state = index32(state);
-        let edge = graph
-            .out(state)
-            .iter()
-            .find(|edge| flag(holds, state) && admits(model, property, edge.call))?;
+    let mut matching = graph.numbers().filter(|state| holds[*state]);
+    matching.find_map(|state| {
+        let mut out = graph.out(state).iter();
+        let edge = out.find(|edge| admits(model, property, edge.call))?;
         let mut path = graph.path_to(state);
         path.push(*edge);
         Some(path)
@@ -289,26 +291,17 @@ fn taken(
 }
 
 fn admits(model: &Model, property: &CompiledProperty, call: u32) -> bool {
-    model
-        .calls
-        .get(at(call))
-        .is_some_and(|call| property.admits(call.action))
+    property.admits(model.calls[at(call)].action)
 }
 
 /// The states reachable from the initial state along edges whose call `admits`.
-fn forward(graph: &Graph, admits: impl Fn(u32) -> bool) -> Vec<bool> {
-    let mut reached = vec![false; graph.states.len()];
-    let mut queue = VecDeque::new();
-    if let Some(initial) = reached.first_mut() {
-        *initial = true;
-        queue.push_back(0_u32);
-    }
+fn forward(graph: &Graph, admits: impl Fn(u32) -> bool) -> PerState<bool> {
+    let mut reached = graph.per_state(false);
+    reached.mark(0);
+    let mut queue = VecDeque::from([0]);
     while let Some(state) = queue.pop_front() {
         for edge in graph.out(state).iter().filter(|edge| admits(edge.call)) {
-            if let Some(mark) = reached.get_mut(at(edge.to))
-                && !*mark
-            {
-                *mark = true;
+            if reached.mark(edge.to) {
                 queue.push_back(edge.to);
             }
         }
@@ -327,35 +320,35 @@ fn caused(
     model: &Model,
     graph: &Graph,
     property: &CompiledProperty,
-    holds: &[bool],
+    holds: &PerState<bool>,
 ) -> Option<Vec<Edge>> {
-    let node = |state: u32, others: bool| at(state) * 2 + usize::from(others);
-    let mut parent: Vec<Option<(usize, Edge)>> = vec![None; graph.states.len() * 2];
-    let mut seen = vec![false; graph.states.len() * 2];
-    let mut queue = VecDeque::from([(0_u32, false)]);
-    *seen.first_mut()? = true;
+    /// How the search first reached a state, one entry per value of the bit.
+    #[derive(Clone, Copy)]
+    enum Seen {
+        No,
+        Start,
+        From(u32, bool, Edge),
+    }
+    let mut seen = graph.per_state([Seen::No; 2]);
+    seen[0][0] = Seen::Start;
+    let mut queue = VecDeque::from([(0, false)]);
     while let Some((from, others)) = queue.pop_front() {
         for edge in graph.out(from) {
             let alone = admits(model, property, edge.call);
-            let next = !alone || (others && !flag(holds, from));
-            if alone && !next && flag(holds, edge.to) && !flag(holds, from) {
+            let next = !alone || (others && !holds[from]);
+            if alone && !next && holds[edge.to] && !holds[from] {
                 let mut path = vec![*edge];
-                let mut at_node = node(from, others);
-                while let Some((previous, edge)) = parent.get(at_node).copied().flatten() {
+                let mut here = (from, others);
+                while let Seen::From(state, others, edge) = seen[here.0][usize::from(here.1)] {
                     path.push(edge);
-                    at_node = previous;
+                    here = (state, others);
                 }
                 path.reverse();
                 return Some(path);
             }
-            let to = node(edge.to, next);
-            if let Some(mark) = seen.get_mut(to)
-                && !*mark
-            {
-                *mark = true;
-                if let Some(slot) = parent.get_mut(to) {
-                    *slot = Some((node(from, others), *edge));
-                }
+            let to = &mut seen[edge.to][usize::from(next)];
+            if matches!(to, Seen::No) {
+                *to = Seen::From(from, others, *edge);
                 queue.push_back((edge.to, next));
             }
         }
@@ -363,44 +356,33 @@ fn caused(
     None
 }
 
+/// The states that can reach a seed through `allowed` states.
 fn backward(
-    seeds: &[bool],
-    predecessors: &[Vec<u32>],
-    allowed: impl Fn(usize) -> bool,
-) -> Vec<bool> {
-    let mut marked = seeds.to_vec();
-    let mut queue: VecDeque<usize> = seeds
+    seeds: &PerState<bool>,
+    predecessors: &PerState<Vec<u32>>,
+    allowed: impl Fn(u32) -> bool,
+) -> PerState<bool> {
+    let mut marked = seeds.clone();
+    let mut queue: VecDeque<u32> = seeds
         .iter()
-        .enumerate()
         .filter(|(_, seed)| **seed)
-        .map(|(index, _)| index)
+        .map(|(state, _)| state)
         .collect();
     while let Some(state) = queue.pop_front() {
-        for previous in predecessors.get(state).map_or(&[][..], |list| list) {
-            let previous = at(*previous);
-            if !allowed(previous) {
-                continue;
-            }
-            if let Some(mark) = marked.get_mut(previous)
-                && !*mark
-            {
-                *mark = true;
-                queue.push_back(previous);
+        for previous in &predecessors[state] {
+            if allowed(*previous) && marked.mark(*previous) {
+                queue.push_back(*previous);
             }
         }
     }
     marked
 }
 
-fn flag(flags: &[bool], state: u32) -> bool {
-    flags.get(at(state)).copied().unwrap_or(false)
-}
-
 fn liveness(
     model: &Model,
     graph: &Graph,
     property: &CompiledProperty,
-    predecessors: &[Vec<u32>],
+    predecessors: &PerState<Vec<u32>>,
 ) -> Result<Verdict> {
     let Some(obligation) = Liveness::evaluate(model, graph, property)? else {
         return Ok(Verdict::Holds {
@@ -433,57 +415,47 @@ struct BadRun {
 /// Only the fair components change between trials. Keep the trigger and
 /// goal evaluation fixed even for quantified conditions on large graphs.
 struct Liveness {
-    starts: Vec<bool>,
-    region: Vec<bool>,
+    /// The states that must be followed by a goal state.
+    starts: PerState<bool>,
+    /// The states where the goal does not hold.
+    region: PerState<bool>,
 }
 
 impl Liveness {
     fn evaluate(model: &Model, graph: &Graph, property: &CompiledProperty) -> Result<Option<Self>> {
         let goal = evaluate(model, graph, &property.condition)?;
-        let region = goal.into_iter().map(|goal| !goal).collect();
+        let region = goal.iter().map(|(_, goal)| !goal).collect();
         let starts = match &property.premise {
             Some(premise) => evaluate(model, graph, premise)?,
-            None => (0..graph.states.len()).map(|state| state == 0).collect(),
+            None => graph.numbers().map(|state| state == 0).collect(),
         };
-        Ok(starts
-            .iter()
-            .any(|start| *start)
-            .then_some(Self { starts, region }))
+        Ok(starts.find(|start| *start).map(|_| Self { starts, region }))
     }
 
     fn failure(
         &self,
         graph: &Graph,
-        predecessors: &[Vec<u32>],
+        predecessors: &PerState<Vec<u32>>,
         fair: &[Promise],
     ) -> Option<BadRun> {
         let Self { starts, region } = self;
         let component_of = fair_components(graph, fair, region);
-        let mut doomed: Vec<bool> = component_of
-            .iter()
-            .map(|component| *component != UNVISITED)
+        let doomed: PerState<bool> = graph
+            .numbers()
+            .map(|state| {
+                component_of[state] != UNVISITED || region[state] && graph.out(state).is_empty()
+            })
             .collect();
-        for (state, in_region) in region.iter().enumerate() {
-            if *in_region
-                && graph.out(index32(state)).is_empty()
-                && let Some(mark) = doomed.get_mut(state)
-            {
-                *mark = true;
-            }
-        }
-        let can_fail = backward(&doomed, predecessors, |state| {
-            region.get(state).copied().unwrap_or(false)
-        });
-        let start = (0..graph.states.len())
-            .find(|state| flag(starts, index32(*state)) && flag(&can_fail, index32(*state)))?;
-
-        let start = index32(start);
+        let can_fail = backward(&doomed, predecessors, |state| region[state]);
+        let start = graph
+            .numbers()
+            .find(|state| starts[*state] && can_fail[*state])?;
         let mut path = graph.path_to(start);
         let to_doom = route(
             graph,
             start,
-            |state| flag(region, state),
-            |state| flag(&doomed, state),
+            |state| region[state],
+            |state| doomed[state],
             false,
         );
         let end = to_doom.last().map_or(start, |edge| edge.to);
@@ -494,9 +466,8 @@ impl Liveness {
                 loop_from: None,
             });
         }
-        let component = component_of.get(at(end)).copied().unwrap_or(UNVISITED);
         let loop_from = path.len();
-        path.extend(fair_cycle(graph, fair, &component_of, component, end));
+        path.extend(fair_cycle(graph, fair, &component_of, end));
         Some(BadRun {
             path,
             loop_from: Some(loop_from),
@@ -526,16 +497,7 @@ impl Promise {
 }
 
 fn promises(model: &Model) -> Vec<Promise> {
-    expand_promises(
-        model,
-        |i| {
-            model
-                .actions
-                .get(i)
-                .map_or(Fairness::Unfair, |a| a.fairness)
-        },
-        |_| true,
-    )
+    expand_promises(model, |i| model.actions[i].fairness, |_| true)
 }
 
 fn expand_promises(
@@ -543,12 +505,12 @@ fn expand_promises(
     per_call: impl Fn(usize) -> Fairness,
     include_actor: impl Fn(usize) -> bool,
 ) -> Vec<Promise> {
-    let action = |call: u32| model.calls.get(at(call)).map(|call| call.action);
+    let action = |call: u32| model.calls[at(call)].action;
     let calls = 0..index32(model.calls.len());
     let mut promises: Vec<Promise> = calls
         .clone()
         .filter_map(|call| {
-            let kind = action(call).map_or(Fairness::Unfair, &per_call);
+            let kind = per_call(action(call));
             (kind != Fairness::Unfair).then(|| Promise {
                 kind,
                 calls: vec![call],
@@ -561,7 +523,7 @@ fn expand_promises(
         }
         let calls = calls
             .clone()
-            .filter(|call| action(*call).is_some_and(|action| actions.get(action) == Some(&true)))
+            .filter(|call| actions[action(*call)])
             .collect();
         promises.push(Promise { kind: *kind, calls });
     }
@@ -579,14 +541,14 @@ fn expand_promises(
 /// removed and the rest is decomposed again (Emerson and Lei). Each round
 /// removes at least one state, and a component's set of enabled strongly fair
 /// calls shrinks on every round it survives, so this terminates quickly.
-fn fair_components(graph: &Graph, fair: &[Promise], region: &[bool]) -> Vec<u32> {
-    let mut alive = region.to_vec();
+fn fair_components(graph: &Graph, fair: &[Promise], region: &PerState<bool>) -> PerState<u32> {
+    let mut alive = region.clone();
     loop {
         let component_of = components(graph, &alive);
         let mut members: HashMap<u32, Vec<u32>> = HashMap::new();
-        for (state, component) in component_of.iter().enumerate() {
+        for (state, component) in component_of.iter() {
             if *component != UNVISITED {
-                members.entry(*component).or_default().push(index32(state));
+                members.entry(*component).or_default().push(state);
             }
         }
         let mut changed = false;
@@ -594,11 +556,11 @@ fn fair_components(graph: &Graph, fair: &[Promise], region: &[bool]) -> Vec<u32>
             let usage = &usage(graph, fair, &component_of, *component, states);
             let starved = |kind: Fairness, everywhere: bool| {
                 fair.iter().enumerate().filter(move |(index, promise)| {
-                    let enabled = usage.enabled.get(*index).copied().unwrap_or(0);
+                    let enabled = usage.enabled[*index];
                     promise.kind == kind
                         && enabled > 0
                         && (!everywhere || enabled == states.len())
-                        && usage.taken.get(*index).is_some_and(Option::is_none)
+                        && usage.taken[*index].is_none()
                 })
             };
             let removed: Vec<u32> =
@@ -619,10 +581,8 @@ fn fair_components(graph: &Graph, fair: &[Promise], region: &[bool]) -> Vec<u32>
                         .collect()
                 };
             for state in removed {
-                if let Some(mark) = alive.get_mut(at(state)) {
-                    *mark = false;
-                    changed = true;
-                }
+                alive[state] = false;
+                changed = true;
             }
         }
         if !changed {
@@ -631,70 +591,50 @@ fn fair_components(graph: &Graph, fair: &[Promise], region: &[bool]) -> Vec<u32>
     }
 }
 
-fn components(graph: &Graph, region: &[bool]) -> Vec<u32> {
-    let count = graph.states.len();
-    let mut order = vec![UNVISITED; count];
-    let mut low = vec![UNVISITED; count];
-    let mut component = vec![UNVISITED; count];
-    let mut on_stack = vec![false; count];
+fn components(graph: &Graph, region: &PerState<bool>) -> PerState<u32> {
+    let mut order = graph.per_state(UNVISITED);
+    let mut low = graph.per_state(UNVISITED);
+    let mut component = graph.per_state(UNVISITED);
+    let mut on_stack = graph.per_state(false);
     let mut stack: Vec<u32> = Vec::new();
     let mut work: Vec<(u32, usize)> = Vec::new();
     let mut next_order: u32 = 0;
     let mut next_component: u32 = 0;
 
-    for root in 0..count {
-        if !region.get(root).copied().unwrap_or(false)
-            || order.get(root).copied() != Some(UNVISITED)
-        {
+    for root in graph.numbers() {
+        if !region[root] || order[root] != UNVISITED {
             continue;
         }
-        work.push((index32(root), 0));
-        while let Some((state, position)) = work.last().copied() {
-            let here = at(state);
-            if position == 0 {
-                if let (Some(order), Some(low)) = (order.get_mut(here), low.get_mut(here)) {
-                    *order = next_order;
-                    *low = next_order;
-                }
+        work.push((root, 0));
+        while let Some((state, position)) = work.last_mut() {
+            let state = *state;
+            if *position == 0 {
+                order[state] = next_order;
+                low[state] = next_order;
                 next_order += 1;
                 stack.push(state);
-                if let Some(mark) = on_stack.get_mut(here) {
-                    *mark = true;
-                }
+                on_stack[state] = true;
             }
-            if let Some(edge) = graph.out(state).get(position) {
-                if let Some(top) = work.last_mut() {
-                    top.1 += 1;
-                }
-                let to = at(edge.to);
-                if !region.get(to).copied().unwrap_or(false) {
+            if let Some(edge) = graph.out(state).get(*position) {
+                *position += 1;
+                if !region[edge.to] {
                     continue;
                 }
-                let to_order = order.get(to).copied().unwrap_or(UNVISITED);
-                if to_order == UNVISITED {
+                if order[edge.to] == UNVISITED {
                     work.push((edge.to, 0));
-                } else if on_stack.get(to).copied().unwrap_or(false)
-                    && let Some(low) = low.get_mut(here)
-                {
-                    *low = (*low).min(to_order);
+                } else if on_stack[edge.to] {
+                    low[state] = low[state].min(order[edge.to]);
                 }
                 continue;
             }
             work.pop();
-            let here_low = low.get(here).copied().unwrap_or(UNVISITED);
-            if let Some((parent, _)) = work.last()
-                && let Some(low) = low.get_mut(at(*parent))
-            {
-                *low = (*low).min(here_low);
+            if let Some((parent, _)) = work.last() {
+                low[*parent] = low[*parent].min(low[state]);
             }
-            if order.get(here).copied() == Some(here_low) {
+            if order[state] == low[state] {
                 while let Some(member) = stack.pop() {
-                    if let Some(mark) = on_stack.get_mut(at(member)) {
-                        *mark = false;
-                    }
-                    if let Some(slot) = component.get_mut(at(member)) {
-                        *slot = next_component;
-                    }
+                    on_stack[member] = false;
+                    component[member] = next_component;
                     if member == state {
                         break;
                     }
@@ -717,7 +657,7 @@ struct Usage {
 fn usage(
     graph: &Graph,
     fair: &[Promise],
-    component_of: &[u32],
+    component_of: &PerState<u32>,
     component: u32,
     states: &[u32],
 ) -> Usage {
@@ -730,17 +670,15 @@ fn usage(
     for state in states {
         enabled.fill(false);
         for edge in graph.out(*state) {
-            let internal = component_of.get(at(edge.to)).copied() == Some(component);
+            let internal = component_of[edge.to] == component;
             usage.internal_edges += usize::from(internal);
             for (index, promise) in fair.iter().enumerate() {
                 if !promise.covers(edge.call) {
                     continue;
                 }
-                if let Some(mark) = enabled.get_mut(index) {
-                    *mark = true;
-                }
-                if internal && let Some(slot @ None) = usage.taken.get_mut(index) {
-                    *slot = Some((*state, *edge));
+                enabled[index] = true;
+                if internal {
+                    usage.taken[index].get_or_insert((*state, *edge));
                 }
             }
         }
@@ -761,29 +699,24 @@ fn route(
     graph
         .shortest_path(from, inside, accept, must_move)
         .into_iter()
-        .filter_map(|index| graph.edges.get(index).copied())
+        .map(|index| graph.edges[index])
         .collect()
 }
 
 fn fair_cycle(
     graph: &Graph,
     fair: &[Promise],
-    component_of: &[u32],
-    component: u32,
+    component_of: &PerState<u32>,
     entry: u32,
 ) -> Vec<Edge> {
-    let states: Vec<u32> = component_of
-        .iter()
-        .enumerate()
-        .filter(|(_, id)| **id == component)
-        .map(|(state, _)| index32(state))
-        .collect();
+    let component = component_of[entry];
+    let inside = |state: u32| component_of[state] == component;
+    let states: Vec<u32> = graph.numbers().filter(|state| inside(*state)).collect();
     let usage = usage(graph, fair, component_of, component, &states);
-    let inside = |state: u32| component_of.get(at(state)).copied() == Some(component);
     let mut cycle: Vec<Edge> = Vec::new();
     let mut current = entry;
     for (index, promise) in fair.iter().enumerate() {
-        let enabled = usage.enabled.get(index).copied().unwrap_or(0);
+        let enabled = usage.enabled[index];
         if enabled == 0 {
             continue;
         }
@@ -795,7 +728,7 @@ fn fair_cycle(
             continue;
         }
         if enabled == states.len() || strong {
-            let Some((from, edge)) = usage.taken.get(index).copied().flatten() else {
+            let Some((from, edge)) = usage.taken[index] else {
                 continue;
             };
             cycle.extend(route(graph, current, inside, |state| state == from, false));
@@ -836,7 +769,7 @@ mod tests {
     fn random_graph(rng: &mut Rng, states: usize, calls: u32) -> Graph {
         let mut graph = Graph {
             states: (0..states).map(|_| Box::from([])).collect(),
-            parents: vec![None; states],
+            parents: PerState::filled(states, None),
             edges: Vec::new(),
             first_edge: Vec::new(),
             index: HashMap::new(),
@@ -946,15 +879,15 @@ mod tests {
                     });
                 }
             }
-            let region: Vec<bool> = (0..states).map(|_| rng.below(4) != 0).collect();
+            let region: PerState<bool> = (0..states).map(|_| rng.below(4) != 0).collect();
 
             let mut expected = vec![false; states];
             for mask in 1u32..(1 << states) {
                 let subset: Vec<bool> = (0..states).map(|state| mask & (1 << state) != 0).collect();
                 if subset
                     .iter()
-                    .zip(&region)
-                    .any(|(member, allowed)| *member && !allowed)
+                    .zip(region.iter())
+                    .any(|(member, (_, allowed))| *member && !allowed)
                 {
                     continue;
                 }
@@ -965,7 +898,7 @@ mod tests {
                 }
             }
             let component_of = fair_components(&graph, &fair, &region);
-            let actual: Vec<bool> = component_of.iter().map(|c| *c != UNVISITED).collect();
+            let actual: Vec<bool> = component_of.iter().map(|(_, c)| *c != UNVISITED).collect();
             assert_eq!(actual, expected, "fairness {fair:?}, region {region:?}");
 
             for (state, member) in actual.iter().enumerate() {
@@ -973,8 +906,7 @@ mod tests {
                     continue;
                 }
                 let entry = index32(state);
-                let component = component_of[state];
-                let cycle = fair_cycle(&graph, &fair, &component_of, component, entry);
+                let cycle = fair_cycle(&graph, &fair, &component_of, entry);
                 assert!(!cycle.is_empty());
                 assert_eq!(cycle.last().map(|edge| edge.to), Some(entry));
                 let mut on_cycle = vec![false; states];
