@@ -1391,18 +1391,11 @@ fn coerce(parts: Vec<Ir>, from: &Ty, to: &Ty) -> Vec<Ir> {
 /// Whether two values laid out as `ty` are equal. An absent optional equals
 /// another absent one whatever its slots hold.
 fn equal_as(left: Vec<Ir>, right: Vec<Ir>, ty: &Ty) -> Ir {
-    let all = |checks: Vec<Ir>| {
-        checks
-            .into_iter()
-            .reduce(|all, next| Ir::Binary(BinaryOperator::And, Box::new(all), Box::new(next)))
-            .unwrap_or(Ir::Const(1))
-    };
+    let all = |checks: Vec<Ir>| checks.into_iter().reduce(and).unwrap_or(Ir::Const(1));
     match ty {
         Ty::Int | Ty::Bool | Ty::Enum(_) => {
             match (left.into_iter().next(), right.into_iter().next()) {
-                (Some(left), Some(right)) => {
-                    Ir::Binary(BinaryOperator::Equal, Box::new(left), Box::new(right))
-                }
+                (Some(left), Some(right)) => equal(left, right),
                 _ => Ir::Const(1),
             }
         }
@@ -1410,19 +1403,14 @@ fn equal_as(left: Vec<Ir>, right: Vec<Ir>, ty: &Ty) -> Ir {
         Ty::Variant(cases) => {
             let (left_tag, left) = split_variant(left, cases);
             let (right_tag, right) = split_variant(right, cases);
-            let mut checks = vec![Ir::Binary(
-                BinaryOperator::Equal,
-                Box::new(left_tag.clone()),
-                Box::new(right_tag),
-            )];
+            let mut checks = vec![equal(left_tag.clone(), right_tag)];
             for (((tag, members), left), right) in cases.iter().zip(left).zip(right) {
                 if members.is_empty() {
                     continue;
                 }
-                checks.push(Ir::Binary(
-                    BinaryOperator::Implies,
-                    Box::new(is_raw(&left_tag, i64::from(*tag))),
-                    Box::new(equal_as(left, right, &Ty::Record(members.clone()))),
+                checks.push(implies(
+                    is_raw(&left_tag, i64::from(*tag)),
+                    equal_as(left, right, &Ty::Record(members.clone())),
                 ));
             }
             all(checks)
@@ -1433,51 +1421,31 @@ fn equal_as(left: Vec<Ir>, right: Vec<Ir>, ty: &Ty) -> Ir {
                 return Ir::Const(1);
             };
             let width = element.width();
-            let mut checks = vec![Ir::Binary(
-                BinaryOperator::Equal,
-                Box::new(length.clone()),
-                Box::new(other),
-            )];
+            let mut checks = vec![equal(length.clone(), other)];
             for position in 0..*capacity {
                 let same = equal_as(
                     left.by_ref().take(width).collect(),
                     right.by_ref().take(width).collect(),
                     element,
                 );
-                checks.push(Ir::Binary(
-                    BinaryOperator::Implies,
-                    Box::new(longer(&length, position)),
-                    Box::new(same),
-                ));
+                checks.push(implies(longer(&length, position), same));
             }
             all(checks)
         }
         Ty::Set(_) => all(left
             .into_iter()
             .zip(right)
-            .map(|(left, right)| Ir::Binary(BinaryOperator::Equal, Box::new(left), Box::new(right)))
+            .map(|(left, right)| equal(left, right))
             .collect()),
         Ty::Optional(value) => {
             let (mut left, mut right) = (left.into_iter(), right.into_iter());
             let (Some(left_tag), Some(right_tag)) = (left.next(), right.next()) else {
                 return Ir::Const(1);
             };
-            let same_tag = Ir::Binary(
-                BinaryOperator::Equal,
-                Box::new(left_tag.clone()),
-                Box::new(right_tag),
-            );
+            let same_tag = equal(left_tag.clone(), right_tag);
             let values = equal_as(left.collect(), right.collect(), value);
-            let absent_or_equal = Ir::Binary(
-                BinaryOperator::Or,
-                Box::new(Ir::Not(Box::new(left_tag))),
-                Box::new(values),
-            );
-            Ir::Binary(
-                BinaryOperator::And,
-                Box::new(same_tag),
-                Box::new(absent_or_equal),
-            )
+            let absent_or_equal = or(not(left_tag), values);
+            and(same_tag, absent_or_equal)
         }
         Ty::Record(members) => {
             let (mut left, mut right) = (left.into_iter(), right.into_iter());
@@ -1519,19 +1487,9 @@ fn canonical(parts: Vec<Ir>, kind: &FieldType) -> Vec<Ir> {
             let tag = parts.next().unwrap_or(Ir::Const(0));
             let inner = canonical(parts.collect(), value);
             let mut out = vec![tag.clone()];
-            out.extend(
-                inner
-                    .into_iter()
-                    .zip(value.defaults())
-                    .map(|(part, default)| match part {
-                        Ir::Const(raw) if raw == default => part,
-                        part => Ir::If(
-                            Box::new(tag.clone()),
-                            Box::new(part),
-                            Box::new(Ir::Const(default)),
-                        ),
-                    }),
-            );
+            for (part, default) in inner.into_iter().zip(value.defaults()) {
+                out.push(or_default(&tag, part, default));
+            }
             out
         }
         FieldType::Record(members) => {
@@ -1557,18 +1515,9 @@ fn canonical(parts: Vec<Ir>, kind: &FieldType) -> Vec<Ir> {
                 let record = FieldType::Record(members.clone());
                 let payload = canonical(parts.by_ref().take(record.width()).collect(), &record);
                 let taken = is_raw(&tag, raw);
-                out.extend(payload.into_iter().zip(record.defaults()).map(
-                    |(part, default)| match (&taken, part) {
-                        (Ir::Const(0), _) => Ir::Const(default),
-                        (Ir::Const(_), part) => part,
-                        (_, Ir::Const(raw)) if raw == default => Ir::Const(raw),
-                        (taken, part) => Ir::If(
-                            Box::new(taken.clone()),
-                            Box::new(part),
-                            Box::new(Ir::Const(default)),
-                        ),
-                    },
-                ));
+                for (part, default) in payload.into_iter().zip(record.defaults()) {
+                    out.push(or_default(&taken, part, default));
+                }
             }
             out
         }
@@ -1579,20 +1528,9 @@ fn canonical(parts: Vec<Ir>, kind: &FieldType) -> Vec<Ir> {
             for position in 0..*capacity {
                 let item = canonical(parts.by_ref().take(element.width()).collect(), element);
                 let shown = longer(&length, position);
-                out.extend(
-                    item.into_iter()
-                        .zip(element.defaults())
-                        .map(|(part, default)| match (&shown, part) {
-                            (Ir::Const(0), _) => Ir::Const(default),
-                            (Ir::Const(_), part) => part,
-                            (_, Ir::Const(raw)) if raw == default => Ir::Const(raw),
-                            (shown, part) => Ir::If(
-                                Box::new(shown.clone()),
-                                Box::new(part),
-                                Box::new(Ir::Const(default)),
-                            ),
-                        }),
-                );
+                for (part, default) in item.into_iter().zip(element.defaults()) {
+                    out.push(or_default(&shown, part, default));
+                }
             }
             out
         }
@@ -1604,11 +1542,7 @@ fn longer(length: &Ir, position: usize) -> Ir {
     let position = i64::try_from(position).unwrap_or(i64::MAX);
     match length {
         Ir::Const(length) => Ir::Const(i64::from(*length > position)),
-        length => Ir::Binary(
-            BinaryOperator::Greater,
-            Box::new(length.clone()),
-            Box::new(Ir::Const(position)),
-        ),
+        length => binary(BinaryOperator::Greater, length.clone(), Ir::Const(position)),
     }
 }
 
@@ -1620,13 +1554,7 @@ fn unwrap(ir: Ir, ty: Ty, message: &str) -> (Ir, Ty) {
     let mut parts = parts(ir).into_iter();
     let tag = parts.next().unwrap_or(Ir::Const(0));
     let inner = parts
-        .map(|part| {
-            Ir::If(
-                Box::new(tag.clone()),
-                Box::new(part),
-                Box::new(Ir::Absent(message.to_string())),
-            )
-        })
+        .map(|part| choose(tag.clone(), part, Ir::Absent(message.to_string())))
         .collect();
     unwrap(tuple(inner), *value, message)
 }
@@ -1979,27 +1907,14 @@ impl<'a> Compiler<'a> {
         };
         crate::symmetry::validate(&model)?;
         let mut scenarios = Compiler {
-            spec,
             symbols: model.symbols.clone(),
             symbol_ids: self.symbol_ids,
             types: self.types,
             fields: model.fields.clone(),
             field_ids: self.field_ids,
-            slots: Vec::new(),
-            scope: Vec::new(),
-            expanding: Vec::new(),
-            definition_budget: 100_000,
-            operand_depth: 0,
-            quantified: 1,
-            views: Vec::new(),
             variants: self.variants,
             locals: model.locals,
-            constant_only: false,
-            step: StepReads::One,
-            unnamed: HashMap::new(),
-            enums: Vec::new(),
-            reading: None,
-            partial_reads: Vec::new(),
+            ..Compiler::new(spec)
         };
         for scenario in &spec.scenarios {
             let mut steps = Vec::new();
@@ -3044,7 +2959,7 @@ impl<'a> Compiler<'a> {
                 match operator {
                     UnaryOperator::Not => {
                         expect(&ty, &Ty::Bool, "'not'", line)?;
-                        Ok((Ir::Not(Box::new(value)), Ty::Bool))
+                        Ok((not(value), Ty::Bool))
                     }
                     UnaryOperator::Negate => {
                         expect(&ty, &Ty::Int, "'-'", line)?;
@@ -3081,13 +2996,7 @@ impl<'a> Compiler<'a> {
                 let branches = then
                     .into_iter()
                     .zip(otherwise)
-                    .map(|(then, otherwise)| {
-                        Ir::If(
-                            Box::new(condition.clone()),
-                            Box::new(then),
-                            Box::new(otherwise),
-                        )
-                    })
+                    .map(|(then, otherwise)| choose(condition.clone(), then, otherwise))
                     .collect();
                 Ok((tuple(branches), ty))
             }
@@ -3571,7 +3480,7 @@ impl<'a> Compiler<'a> {
                         (Ir::Const(_), true) => Ir::Const(1),
                         (Ir::Const(_), false) => Ir::Const(0),
                         (hit, true) => or(hit, mine),
-                        (hit, false) => and(Ir::Not(Box::new(hit)), mine),
+                        (hit, false) => and(not(hit), mine),
                     })
                     .collect();
                 Ok((tuple(held), ty))
@@ -3598,7 +3507,7 @@ impl<'a> Compiler<'a> {
                         if union {
                             or(mine, theirs)
                         } else {
-                            and(mine, Ir::Not(Box::new(theirs)))
+                            and(mine, not(theirs))
                         }
                     })
                     .collect();
@@ -3757,7 +3666,7 @@ impl<'a> Compiler<'a> {
                 Ty::Int
             }
         };
-        Ok((Ir::Binary(operator, Box::new(left), Box::new(right)), ty))
+        Ok((binary(operator, left, right), ty))
     }
 
     /// `=` and `!=` on records and maps: every slot equal. Encodings are
@@ -3797,15 +3706,8 @@ impl<'a> Compiler<'a> {
             };
             let tag = parts(tag).into_iter().next().unwrap_or(Ir::Const(0));
             let value = parts(value).into_iter().next().unwrap_or(Ir::Const(0));
-            let is_case = Ir::Binary(BinaryOperator::Equal, Box::new(tag), Box::new(value));
-            return Ok((
-                if negate {
-                    Ir::Not(Box::new(is_case))
-                } else {
-                    is_case
-                },
-                Ty::Bool,
-            ));
+            let is_case = equal(tag, value);
+            return Ok((if negate { not(is_case) } else { is_case }, Ty::Bool));
         }
         let Some(joined) = left_ty.join(&right_ty) else {
             return Err(Error::at(
@@ -3823,11 +3725,7 @@ impl<'a> Compiler<'a> {
             coerce(parts(right), &right_ty, &joined),
             &joined,
         );
-        let ir = if negate {
-            Ir::Not(Box::new(equal))
-        } else {
-            equal
-        };
+        let ir = if negate { not(equal) } else { equal };
         Ok((ir, Ty::Bool))
     }
 
@@ -3942,11 +3840,7 @@ impl<'a> Compiler<'a> {
             .collect();
         let range = Range {
             ty: element,
-            guard: Some(Ir::Binary(
-                BinaryOperator::Greater,
-                Box::new(length),
-                Box::new(Ir::Local(local)),
-            )),
+            guard: Some(binary(BinaryOperator::Greater, length, Ir::Local(local))),
             item: Some(tuple(item)),
             values: at,
         };
@@ -4072,10 +3966,10 @@ impl<'a> Compiler<'a> {
                     .iter()
                     .rev()
                     .fold(missing.clone(), |otherwise, (case, slice)| {
-                        Ir::If(
-                            Box::new(is_raw(&tag, i64::from(*case))),
-                            Box::new(slice.get(part).cloned().unwrap_or(Ir::Const(0))),
-                            Box::new(otherwise),
+                        choose(
+                            is_raw(&tag, i64::from(*case)),
+                            slice.get(part).cloned().unwrap_or(Ir::Const(0)),
+                            otherwise,
                         )
                     })
             })
@@ -4299,27 +4193,54 @@ impl<'a> Compiler<'a> {
     }
 }
 
+fn binary(operator: BinaryOperator, left: Ir, right: Ir) -> Ir {
+    Ir::Binary(operator, Box::new(left), Box::new(right))
+}
+
 fn or(left: Ir, right: Ir) -> Ir {
-    Ir::Binary(BinaryOperator::Or, Box::new(left), Box::new(right))
+    binary(BinaryOperator::Or, left, right)
 }
 
 fn and(left: Ir, right: Ir) -> Ir {
-    Ir::Binary(BinaryOperator::And, Box::new(left), Box::new(right))
+    binary(BinaryOperator::And, left, right)
 }
 
 fn implies(left: Ir, right: Ir) -> Ir {
-    Ir::Binary(BinaryOperator::Implies, Box::new(left), Box::new(right))
+    binary(BinaryOperator::Implies, left, right)
+}
+
+fn equal(left: Ir, right: Ir) -> Ir {
+    binary(BinaryOperator::Equal, left, right)
+}
+
+fn add(left: Ir, right: Ir) -> Ir {
+    binary(BinaryOperator::Add, left, right)
+}
+
+fn not(value: Ir) -> Ir {
+    Ir::Not(Box::new(value))
+}
+
+fn choose(condition: Ir, then: Ir, otherwise: Ir) -> Ir {
+    Ir::If(Box::new(condition), Box::new(then), Box::new(otherwise))
+}
+
+/// `part` where `present` holds, and `default`, the value an absent slot
+/// has, elsewhere.
+fn or_default(present: &Ir, part: Ir, default: i64) -> Ir {
+    match (present, part) {
+        (Ir::Const(0), _) => Ir::Const(default),
+        (Ir::Const(_), part) => part,
+        (_, Ir::Const(raw)) if raw == default => Ir::Const(raw),
+        (present, part) => choose(present.clone(), part, Ir::Const(default)),
+    }
 }
 
 /// Whether `value` is `raw`, folded when `value` is a constant.
 fn is_raw(value: &Ir, raw: i64) -> Ir {
     match value {
         Ir::Const(constant) => Ir::Const(i64::from(*constant == raw)),
-        value => Ir::Binary(
-            BinaryOperator::Equal,
-            Box::new(value.clone()),
-            Box::new(Ir::Const(raw)),
-        ),
+        value => equal(value.clone(), Ir::Const(raw)),
     }
 }
 
@@ -4379,10 +4300,7 @@ fn no_method(subject: &str, ty: &Ty, method: Method) -> String {
 
 /// `s.size()`: how many members the set holds.
 fn set_size(set: Ir) -> Ir {
-    parts(set)
-        .into_iter()
-        .reduce(|sum, next| Ir::Binary(BinaryOperator::Add, Box::new(sum), Box::new(next)))
-        .unwrap_or(Ir::Const(0))
+    parts(set).into_iter().reduce(add).unwrap_or(Ir::Const(0))
 }
 
 /// `size()`, `first()`, `last()` or `rest()` of a list. `what` names the list
@@ -4390,13 +4308,7 @@ fn set_size(set: Ir) -> Ir {
 fn list_property(method: Method, list: Ir, capacity: usize, element: &Ty, what: &str) -> (Ir, Ty) {
     let (length, items) = split_list(list, element.width());
     let empty = format!("{what} is empty");
-    let guarded = |part: Ir| {
-        Ir::If(
-            Box::new(longer(&length, 0)),
-            Box::new(part),
-            Box::new(Ir::Absent(empty.clone())),
-        )
-    };
+    let guarded = |part: Ir| choose(longer(&length, 0), part, Ir::Absent(empty.clone()));
     match method {
         Method::First => (
             tuple(
@@ -4412,11 +4324,7 @@ fn list_property(method: Method, list: Ir, capacity: usize, element: &Ty, what: 
         ),
         Method::Last => {
             let at = positions(capacity);
-            let last = Ir::Binary(
-                BinaryOperator::Subtract,
-                Box::new(length.clone()),
-                Box::new(Ir::Const(1)),
-            );
+            let last = binary(BinaryOperator::Subtract, length.clone(), Ir::Const(1));
             let item = (0..element.width())
                 .map(|part| {
                     guarded(select(
@@ -4430,10 +4338,10 @@ fn list_property(method: Method, list: Ir, capacity: usize, element: &Ty, what: 
             (tuple(item), element.clone())
         }
         Method::Rest => {
-            let mut out = vec![guarded(Ir::Binary(
+            let mut out = vec![guarded(binary(
                 BinaryOperator::Subtract,
-                Box::new(length.clone()),
-                Box::new(Ir::Const(1)),
+                length.clone(),
+                Ir::Const(1),
             ))];
             for item in items.iter().skip(1) {
                 out.extend(item.iter().cloned());
@@ -4455,24 +4363,20 @@ fn list_property(method: Method, list: Ir, capacity: usize, element: &Ty, what: 
 /// list is a fault; `what` names the list in it.
 fn list_append(list: Ir, capacity: usize, element: &Ty, value: Vec<Ir>, what: &str) -> Ir {
     let (length, items) = split_list(list, element.width());
-    let room = Ir::Binary(
+    let room = binary(
         BinaryOperator::Less,
-        Box::new(length.clone()),
-        Box::new(Ir::Const(i64::try_from(capacity).unwrap_or(i64::MAX))),
+        length.clone(),
+        Ir::Const(i64::try_from(capacity).unwrap_or(i64::MAX)),
     );
-    let grown = Ir::Binary(
-        BinaryOperator::Add,
-        Box::new(length.clone()),
-        Box::new(Ir::Const(1)),
-    );
+    let grown = add(length.clone(), Ir::Const(1));
     let full = Ir::Fail(format!("{what} is full"));
-    let mut out = vec![Ir::If(Box::new(room), Box::new(grown), Box::new(full))];
+    let mut out = vec![choose(room, grown, full)];
     for (position, item) in items.into_iter().enumerate() {
         let here = is_raw(&length, i64::try_from(position).unwrap_or(i64::MAX));
         out.extend(item.into_iter().zip(&value).map(|(old, new)| match &here {
             Ir::Const(0) => old,
             Ir::Const(_) => new.clone(),
-            here => Ir::If(Box::new(here.clone()), Box::new(new.clone()), Box::new(old)),
+            here => choose(here.clone(), new.clone(), old),
         }));
     }
     tuple(out)
@@ -4495,15 +4399,13 @@ fn list_remove(list: Ir, capacity: usize, element: &Ty, value: &[Ir], every: boo
             let dropped = if every {
                 same
             } else {
-                let first = and(same.clone(), Ir::Not(Box::new(earlier.clone())));
+                let first = and(same.clone(), not(earlier.clone()));
                 earlier = or(std::mem::replace(&mut earlier, Ir::Const(0)), same);
                 first
             };
-            and(longer(&length, position), Ir::Not(Box::new(dropped)))
+            and(longer(&length, position), not(dropped))
         })
         .collect();
-    let add =
-        |left: Ir, right: Ir| Ir::Binary(BinaryOperator::Add, Box::new(left), Box::new(right));
     let before: Vec<Ir> = (0..capacity)
         .map(|position| {
             kept.iter()
@@ -4520,10 +4422,10 @@ fn list_remove(list: Ir, capacity: usize, element: &Ty, value: &[Ir], every: boo
         for source in (target..capacity).rev() {
             let lands = and(kept[source].clone(), is_raw(&before[source], target_raw));
             for (slot, part) in chosen.iter_mut().zip(&items[source]) {
-                *slot = Ir::If(
-                    Box::new(lands.clone()),
-                    Box::new(part.clone()),
-                    Box::new(std::mem::replace(slot, Ir::Const(0))),
+                *slot = choose(
+                    lands.clone(),
+                    part.clone(),
+                    std::mem::replace(slot, Ir::Const(0)),
                 );
             }
         }
