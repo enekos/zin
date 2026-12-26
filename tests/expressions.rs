@@ -131,14 +131,42 @@ fn a_wrong_method_call_names_the_methods_that_fit() {
     }
 }
 
+/// A quantifier over each kind of thing it can range over: a type, a set and
+/// a list, all of `top + 1` values.
+fn quantified(top: usize, over: &str, condition: &str) -> Result<zin::Verification, zin::Error> {
+    let items = top + 1;
+    let source = format!(
+        "system \"Nest\"\ntype N is 0..{top}\nstate\n  n: 0..1 initially 0\n  held: set of N initially set {{}}\n  queue: list of at most {items} N initially []\nalways {}\naction step\n  n becomes 1\n",
+        condition.replace("RANGE", over)
+    );
+    verify(&parse(&source)?)
+}
+
 #[test]
 fn nested_quantifiers_are_bounded_by_the_combinations_they_visit() {
-    let source = |top: usize| {
-        format!(
-            "system \"Nest\"\ntype N is 0..{top}\nstate\n  n: 0..1 initially 0\nalways every a in N satisfies (every b in N satisfies (every c in N satisfies (a + b + c + 1 >= n)))\naction step\n  n becomes 1\n"
-        )
-    };
-    assert!(zin::verify(&zin::parse(&source(99)).unwrap()).is_ok());
-    let error = zin::verify(&zin::parse(&source(999)).unwrap()).unwrap_err();
-    assert!(error.message.contains("nested quantifiers"), "{error}");
+    let nested = "every a in RANGE satisfies (every b in RANGE satisfies (every c in RANGE satisfies (a + b + c + 1 >= n)))";
+    for over in ["N", "held", "queue"] {
+        assert!(quantified(99, over, nested).is_ok(), "{over}");
+        let error = quantified(299, over, nested).unwrap_err();
+        assert!(
+            error.message.contains("nested quantifiers"),
+            "{over}: {error}"
+        );
+    }
+}
+
+#[test]
+fn a_quantifier_variable_cannot_hide_a_state_field() {
+    for over in ["N", "held", "queue"] {
+        for quantifier in ["every", "some"] {
+            let condition = format!("not ({quantifier} n in RANGE satisfies (n > 5))");
+            let error = quantified(3, over, &condition).unwrap_err();
+            assert!(
+                error
+                    .message
+                    .contains("n has the same name as a state field"),
+                "{over}: {error}"
+            );
+        }
+    }
 }
