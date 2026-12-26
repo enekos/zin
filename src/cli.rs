@@ -25,6 +25,7 @@ pub const USAGE: &str = "\
 zin - specifications you can prove, then run against your code
 
 usage:
+  zin help [command]                    show all commands or one command's usage
   zin check <spec>... [--format json] [--symmetry on|off] [--inductive | --require-inductive] [--fix]
                                         prove every property over every reachable state;
                                         --inductive also asks whether every call from any
@@ -1259,10 +1260,42 @@ fn refinement(args: &[String]) -> Result<Output> {
     )))
 }
 
+/// The usage entries of one command, with their indented explanations.
+fn command_usage(command: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut inside = false;
+    for line in USAGE.lines() {
+        if let Some(entry) = line.strip_prefix("  zin ") {
+            inside = entry.split_whitespace().next() == Some(command);
+        } else if !line.starts_with("   ") {
+            inside = false;
+        }
+        if inside {
+            text.push_str(line);
+            text.push('\n');
+        }
+    }
+    let codes = USAGE.lines().last().unwrap_or_default();
+    (!text.is_empty()).then(|| format!("usage:\n{text}\n{codes}\n"))
+}
+
 fn dispatch(args: &[String]) -> Result<Output> {
     let Some((command, rest)) = args.split_first() else {
         return Err(Error::usage(USAGE));
     };
+    if rest.iter().any(|a| a == "--help" || a == "-h")
+        && let Some(usage) = command_usage(command)
+    {
+        return Ok(ok(usage));
+    }
+    if command == "help" && !rest.is_empty() {
+        let [topic] = rest else {
+            return Err(Error::usage("help takes at most one command"));
+        };
+        return command_usage(topic)
+            .map(ok)
+            .ok_or_else(|| Error::usage(format!("unknown command '{topic}'\n\n{USAGE}")));
+    }
     match command.as_str() {
         "check" => check(rest),
         "verify" => certificate::verify(rest),

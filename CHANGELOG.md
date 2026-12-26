@@ -16,6 +16,9 @@
 - A field named `assume` can be assigned with either `becomes` or
   `goes from … to …` alongside a fairness clause.
 
+- `zin <command> --help` (or `-h`, or `zin help <command>`) prints that
+  command's usage instead of `unknown option --help`.
+
 ## 0.10.0 — 2026-12-22
 
 - `zin refine OLD NEW` compares two finite models and prints the shortest
