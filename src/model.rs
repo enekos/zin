@@ -1,7 +1,7 @@
 use crate::ast::{
     Action, ActionCall, Assignment, BinaryOperator, CallArguments, Condition, Expr, Fairness,
-    Method, Property, PropertyKind, Quantifier, ScenarioStep, Span, Spec, TypeDecl, TypeExpr,
-    UnaryOperator, Value, display_call,
+    Method, Property, PropertyKind, PropertyScope, Quantifier, ScenarioStep, Span, Spec, TypeDecl,
+    TypeExpr, UnaryOperator, Value, display_call,
 };
 use crate::explain::{self, Code};
 use crate::{Error, Result, State};
@@ -300,8 +300,8 @@ pub(crate) struct CompiledProperty {
     pub condition: CompiledCondition,
     pub text: String,
     pub line: usize,
-    /// Which actions (by index) the property considers: those the actors of
-    /// `<actors> alone` take, or the actions `never take` names.
+    /// Which actions (by index) the property's scope covers, or `None` for
+    /// every action.
     pub restriction: Option<Box<[bool]>>,
     /// Expected to fail: `known violation:`.
     pub known: bool,
@@ -4779,11 +4779,13 @@ pub(crate) fn named_values(model: &Model, call: u32) -> BTreeMap<String, Value> 
 
 /// The actions a property considers, or `None` for every action.
 fn restriction(property: &Property, actions: &[ActionInfo]) -> Result<Option<Box<[bool]>>> {
-    let (named, wanted) = match (property.actions.is_empty(), property.excluded.is_empty()) {
-        (false, _) => (&property.actions, true),
-        (true, false) => (&property.excluded, false),
-        (true, true) if property.actors.is_empty() => return Ok(None),
-        (true, true) => return actions_of(&property.actors, property.line, actions).map(Some),
+    let (named, wanted) = match &property.scope {
+        PropertyScope::All => return Ok(None),
+        PropertyScope::Actors(actors) => {
+            return actions_of(actors, property.line, actions).map(Some);
+        }
+        PropertyScope::Only(names) => (names, true),
+        PropertyScope::Except(names) => (names, false),
     };
     let names: Vec<&str> = actions.iter().map(|action| action.name.as_str()).collect();
     if let Some(unknown) = named.iter().find(|name| !names.contains(&name.as_str())) {

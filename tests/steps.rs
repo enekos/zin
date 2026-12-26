@@ -1,4 +1,4 @@
-use zin::ast::PropertyKind;
+use zin::ast::{PropertyKind, PropertyScope};
 use zin::{ErrorKind, Options, parse, verify, verify_with};
 
 fn check(source: &str) -> zin::Result<zin::Verification> {
@@ -56,8 +56,11 @@ fn step_properties_parse_with_their_actions() {
     let spec = parse(&account("", RULES)).unwrap();
     let kinds: Vec<_> = spec.properties.iter().map(|p| p.kind).collect();
     assert_eq!(kinds, [PropertyKind::Step; 3]);
-    assert_eq!(spec.properties[0].actions, ["deposit"]);
-    assert!(spec.properties[1].actions.is_empty());
+    assert_eq!(
+        spec.properties[0].scope,
+        PropertyScope::Only(vec!["deposit".into()])
+    );
+    assert_eq!(spec.properties[1].scope, PropertyScope::All);
     assert_eq!(
         spec.properties[2].display(),
         "each step of freeze ensures balance is previous balance"
@@ -217,7 +220,10 @@ action jump(w: Worker)
 fn each_step_except_names_the_only_actions_that_may_change_a_field() {
     let only_money = "each step except deposit, withdraw ensures balance is previous balance";
     let spec = parse(&account("", only_money)).unwrap();
-    assert_eq!(spec.properties[0].excluded, ["deposit", "withdraw"]);
+    assert_eq!(
+        spec.properties[0].scope,
+        PropertyScope::Except(vec!["deposit".into(), "withdraw".into()])
+    );
     assert_eq!(spec.properties[0].display(), only_money);
     check(&account("", only_money)).unwrap();
     let error = violation(&account("balance[ben] becomes 0", only_money));

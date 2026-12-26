@@ -1,7 +1,7 @@
 use crate::ast::{
     Action, ActionCall, ActorFairness, Assignment, BinaryOperator, CallArguments, Condition, Expr,
-    Fairness, Field, Method, Property, PropertyKind, Quantifier, Scenario, ScenarioStep, Span,
-    Spec, TypeDecl, TypeExpr, UnaryOperator, Value, is_reserved_word,
+    Fairness, Field, Method, Property, PropertyKind, PropertyScope, Quantifier, Scenario,
+    ScenarioStep, Span, Spec, TypeDecl, TypeExpr, UnaryOperator, Value, is_reserved_word,
 };
 use crate::{Error, Result};
 use std::collections::BTreeMap;
@@ -92,8 +92,9 @@ enum Section {
     Record(usize),
     Cases(usize),
     State,
-    /// All multi-line property headers require at least one condition.
-    Properties(PropertyBlock),
+    /// A property header with its conditions, at least one, on the indented
+    /// lines below it.
+    Properties(PropertyKind, PropertyScope),
     Response(usize),
     Action(usize),
     Scenario(usize),
@@ -337,26 +338,16 @@ fn parse_block_line(
             }
             spec.state.push(field);
         }
-        Section::Properties(PropertyBlock::Steps(actions)) => spec.properties.push(step(
-            actions.clone(),
-            parse_condition(content, line.at(content))?,
-            line,
-        )),
         &Section::Response(index) => {
             let condition = after_keyword(content, "must reach")
                 .ok_or_else(|| Error::at(line.number, "expected must reach after whenever"))?;
             spec.properties[index].condition = parse_condition(condition, line.at(condition))?;
         }
-        Section::Properties(PropertyBlock::State(kind, actors)) => spec.properties.push(Property {
-            kind: *kind,
-            premise: None,
-            condition: parse_condition(content, line.at(content))?,
-            line: line.number,
-            actors: actors.clone(),
-            actions: Vec::new(),
-            excluded: Vec::new(),
-            known: false,
-        }),
+        Section::Properties(kind, scope) => {
+            let condition = parse_condition(content, line.at(content))?;
+            spec.properties
+                .push(Property::new(*kind, scope.clone(), condition, line.number));
+        }
         &Section::Action(index) => {
             let action = spec
                 .actions
@@ -590,14 +581,13 @@ fn parse_property(spec: &mut Spec, line: &Line, content: &str) -> Result<Option<
         let premise = parse_condition(rest, line.at(rest))?;
         let index = spec.properties.len();
         spec.properties.push(Property {
-            kind: PropertyKind::LeadsTo,
             premise: Some(premise.clone()),
-            condition: premise,
-            line: line.number,
-            actors: Vec::new(),
-            actions: Vec::new(),
-            excluded: Vec::new(),
-            known: false,
+            ..Property::new(
+                PropertyKind::LeadsTo,
+                PropertyScope::All,
+                premise,
+                line.number,
+            )
         });
         return Ok(Some(Section::Response(index)));
     }
@@ -605,13 +595,8 @@ fn parse_property(spec: &mut Spec, line: &Line, content: &str) -> Result<Option<
         spec.properties.push(property);
         return Ok(Some(Section::None));
     }
-    if let Some((actions, source)) = step_property(content, line)? {
-        if source.is_empty() {
-            return Ok(Some(Section::Properties(PropertyBlock::Steps(actions))));
-        }
-        let condition = parse_condition(source, line.at(source))?;
-        spec.properties.push(step(actions, condition, line));
-        return Ok(Some(Section::None));
+    if let Some((scope, source)) = step_property(content, line)? {
+        return push_property(spec, line, PropertyKind::Step, scope, source).map(Some);
     }
     let (kind, source) = if let Some(rest) = after_keyword(content, "from any state can reach") {
         (PropertyKind::AlwaysPossible, rest)
@@ -624,11 +609,12 @@ fn parse_property(spec: &mut Spec, line: &Line, content: &str) -> Result<Option<
     } else if let Some(rest) = after_keyword(content, "never") {
         (PropertyKind::Never, rest)
     } else if let Some((actors, kind, rest)) = restricted_property(content, line)? {
-        return Ok(Some(push_property(spec, line, kind, actors, rest)?));
+        let scope = PropertyScope::Actors(actors);
+        return push_property(spec, line, kind, scope, rest).map(Some);
     } else {
         return Ok(None);
     };
-    Ok(Some(push_property(spec, line, kind, Vec::new(), source)?))
+    push_property(spec, line, kind, PropertyScope::All, source).map(Some)
 }
 
 /// A property line, or the header of a block of them when `source` is empty.
@@ -636,22 +622,15 @@ fn push_property(
     spec: &mut Spec,
     line: &Line,
     kind: PropertyKind,
-    actors: Vec<String>,
+    scope: PropertyScope,
     source: &str,
 ) -> Result<Section> {
     if source.is_empty() {
-        return Ok(Section::Properties(PropertyBlock::State(kind, actors)));
+        return Ok(Section::Properties(kind, scope));
     }
-    spec.properties.push(Property {
-        kind,
-        premise: None,
-        condition: parse_condition(source, line.at(source))?,
-        line: line.number,
-        actors,
-        actions: Vec::new(),
-        excluded: Vec::new(),
-        known: false,
-    });
+    let condition = parse_condition(source, line.at(source))?;
+    spec.properties
+        .push(Property::new(kind, scope, condition, line.number));
     Ok(Section::None)
 }
 
@@ -674,59 +653,23 @@ fn action_property(content: &str, line: &Line) -> Result<Option<Property>> {
             ..parse_condition("true", line.at(content))?
         },
     };
-    Ok(Some(Property {
-        kind: PropertyKind::Take,
-        premise: None,
+    Ok(Some(Property::new(
+        PropertyKind::Take,
+        PropertyScope::Only(actions),
         condition,
-        line: line.number,
-        actors: Vec::new(),
-        actions,
-        excluded: Vec::new(),
-        known: false,
-    }))
-}
-
-#[derive(Debug, Clone)]
-enum PropertyBlock {
-    State(PropertyKind, Vec<String>),
-    Steps(StepActions),
-}
-
-/// The actions an `each step` property considers.
-#[derive(Debug, Clone)]
-enum StepActions {
-    All,
-    Only(Vec<String>),
-    Except(Vec<String>),
-}
-
-fn step(actions: StepActions, condition: Condition, line: &Line) -> Property {
-    let (actions, excluded) = match actions {
-        StepActions::All => (Vec::new(), Vec::new()),
-        StepActions::Only(actions) => (actions, Vec::new()),
-        StepActions::Except(excluded) => (Vec::new(), excluded),
-    };
-    Property {
-        kind: PropertyKind::Step,
-        premise: None,
-        condition,
-        line: line.number,
-        actors: Vec::new(),
-        actions,
-        excluded,
-        known: false,
-    }
+        line.number,
+    )))
 }
 
 /// `each step ensures P`, `each step of <actions> ensures P` or `each step
 /// except <actions> ensures P`, with the actions joined by `and` or commas.
 /// An empty condition is a block header.
-fn step_property<'a>(content: &'a str, line: &Line) -> Result<Option<(StepActions, &'a str)>> {
+fn step_property<'a>(content: &'a str, line: &Line) -> Result<Option<(PropertyScope, &'a str)>> {
     let Some(rest) = after_keyword(content, "each step") else {
         return Ok(None);
     };
     if let Some(source) = after_keyword(rest, "ensures") {
-        return Ok(Some((StepActions::All, source)));
+        return Ok(Some((PropertyScope::All, source)));
     }
     let expected = || {
         Error::at(
@@ -742,9 +685,9 @@ fn step_property<'a>(content: &'a str, line: &Line) -> Result<Option<(StepAction
     let (actions, source) = split_at_word(rest, "ensures").ok_or_else(expected)?;
     let actions = name_list(actions, line, "action")?;
     let actions = if only {
-        StepActions::Only(actions)
+        PropertyScope::Only(actions)
     } else {
-        StepActions::Except(actions)
+        PropertyScope::Except(actions)
     };
     Ok(Some((actions, source)))
 }

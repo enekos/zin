@@ -230,9 +230,8 @@ pub enum PropertyKind {
     /// `never take <actions> when P`: no reachable state where P holds takes
     /// one of those steps.
     Take,
-    /// `each step ensures P`: every step, or every step of
-    /// [`Property::actions`], satisfies P, which reads the state the step
-    /// leaves from through `previous`.
+    /// `each step ensures P`: every step in [`Property::scope`] satisfies P,
+    /// which reads the state the step leaves from through `previous`.
     Step,
 }
 
@@ -253,28 +252,51 @@ impl PropertyKind {
     }
 }
 
+/// Whose steps a property considers.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PropertyScope {
+    /// Every step.
+    #[default]
+    All,
+    /// `<actors> alone ...`: the steps of these actors' actions.
+    Actors(Vec<String>),
+    /// `never take <actions>` and `each step of <actions>`: the steps of
+    /// these actions.
+    Only(Vec<String>),
+    /// `each step except <actions>`: the steps of every other action.
+    Except(Vec<String>),
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Property {
     pub kind: PropertyKind,
     pub premise: Option<Condition>,
     pub condition: Condition,
     pub line: usize,
-    /// `<actors> alone ...`: the property considers only the steps of these
-    /// actors' actions. Empty means every action, unless [`Self::actions`]
-    /// names some.
-    pub actors: Vec<String>,
-    /// `never take <actions>` and `each step of <actions>`: the property
-    /// considers only these actions.
-    pub actions: Vec<String>,
-    /// `each step except <actions>`: the property considers every other
-    /// action.
-    pub excluded: Vec<String>,
+    /// Whose steps the property considers.
+    pub scope: PropertyScope,
     /// `known violation:`: the property is expected to fail. The check
     /// reports how it fails, and fails itself once the property holds.
     pub known: bool,
 }
 
 impl Property {
+    pub(crate) fn new(
+        kind: PropertyKind,
+        scope: PropertyScope,
+        condition: Condition,
+        line: usize,
+    ) -> Self {
+        Self {
+            kind,
+            premise: None,
+            condition,
+            line,
+            scope,
+            known: false,
+        }
+    }
+
     #[must_use]
     pub fn display(&self) -> String {
         let text = self.claim();
@@ -292,37 +314,35 @@ impl Property {
                 premise.source, self.condition.source
             );
         }
-        if self.kind == PropertyKind::Step {
-            let condition = &self.condition.source;
-            return match (self.actions.as_slice(), self.excluded.as_slice()) {
-                ([], []) => format!("each step ensures {condition}"),
-                ([], excluded) => {
-                    format!(
-                        "each step except {} ensures {condition}",
-                        excluded.join(", ")
-                    )
+        let condition = self.condition.source.as_str();
+        let keyword = self.kind.keyword();
+        match (self.kind, &self.scope) {
+            (PropertyKind::Step, PropertyScope::Only(actions)) => {
+                format!("each step of {} ensures {condition}", actions.join(", "))
+            }
+            (PropertyKind::Step, PropertyScope::Except(actions)) => {
+                format!(
+                    "each step except {} ensures {condition}",
+                    actions.join(", ")
+                )
+            }
+            (PropertyKind::AlwaysPossible, PropertyScope::Actors(actors)) => {
+                let actors = actors.join(" and ");
+                format!("from any state {actors} alone can reach {condition}")
+            }
+            (_, PropertyScope::Actors(actors)) => {
+                format!("{} alone {keyword} {condition}", actors.join(" and "))
+            }
+            (_, PropertyScope::Only(actions)) => {
+                let subject = format!("{keyword} {}", actions.join(", "));
+                if condition.is_empty() {
+                    subject
+                } else {
+                    format!("{subject} when {condition}")
                 }
-                (actions, _) => {
-                    format!("each step of {} ensures {condition}", actions.join(", "))
-                }
-            };
+            }
+            (_, PropertyScope::All | PropertyScope::Except(_)) => format!("{keyword} {condition}"),
         }
-        if self.kind == PropertyKind::Take {
-            let subject = format!("never take {}", self.actions.join(", "));
-            return match self.condition.source.as_str() {
-                "" => subject,
-                condition => format!("{subject} when {condition}"),
-            };
-        }
-        if self.actors.is_empty() {
-            return format!("{} {}", self.kind.keyword(), self.condition.source);
-        }
-        let actors = self.actors.join(" and ");
-        let claim = match self.kind {
-            PropertyKind::AlwaysPossible => format!("from any state {actors} alone can reach"),
-            kind => format!("{actors} alone {}", kind.keyword()),
-        };
-        format!("{claim} {}", self.condition.source)
     }
 }
 

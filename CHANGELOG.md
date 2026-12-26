@@ -9,8 +9,8 @@
   step.
 - In a component, step rules and `never take` now follow a local action even
   when a shared action elsewhere has the same name.
-- Rust callers constructing `Property` now supply `excluded` (empty by default).
-  Exhaustive matches must handle `PropertyKind::Step` and `Expr::Previous`.
+- In Rust, `Property::scope` says whose steps a property considers. It replaces
+  `Property::actors` and `Property::actions`. Exhaustive matches must handle `PropertyKind::Step` and `Expr::Previous`.
 
 - The compiler limits expressions to 64 nested operands after expanding
   definitions. It reports an error for deeper chains of definitions or
