@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.1 — 2026-12-28
 
 - The JavaScript runner and the page monitor reject an observed list or set
   with a missing element, such as `new Array(1)`. The empty slot used to
