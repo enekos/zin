@@ -54,6 +54,10 @@ function same(expected, observed, type) {
       return observed.size === expected.length && paired(expected, [...observed]);
     }
     if (!Array.isArray(observed) || observed.length !== expected.length) return false;
+    // Array.every skips holes. Each position must be present, even for an optional element.
+    for (let i = 0; i < observed.length; i++) {
+      if (!Object.hasOwn(observed, i)) return false;
+    }
     if (type?.kind === "set") return paired(expected, observed);
     return observed.every((item, index) =>
       same(expected[index], item, type?.kind === "list" ? type.element : undefined),
