@@ -323,7 +323,7 @@ impl CompiledProperty {
     pub(crate) fn admits(&self, action: usize) -> bool {
         self.restriction
             .as_ref()
-            .is_none_or(|allowed| allowed.get(action).copied().unwrap_or(false))
+            .is_none_or(|allowed| allowed[action])
     }
 }
 
@@ -431,12 +431,13 @@ pub struct Model {
     pub(crate) partial_reads: Vec<PartialRead>,
 }
 
+/// The number of a state, a call or a symbol, all counted in `u32`.
 pub(crate) fn index32(value: usize) -> u32 {
-    u32::try_from(value).unwrap_or(u32::MAX)
+    u32::try_from(value).expect("states, calls and symbols are limited far below 2^32")
 }
 
 pub(crate) fn at(value: u32) -> usize {
-    usize::try_from(value).unwrap_or(usize::MAX)
+    usize::try_from(value).expect("a u32 fits in the address space")
 }
 
 impl Model {

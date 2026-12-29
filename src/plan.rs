@@ -1,9 +1,10 @@
 use crate::ast::{PropertyKind, Value};
 use crate::check::{ScenarioEvent, Verification};
-use crate::explore::Graph;
+use crate::explore::{Graph, Parent};
 use crate::json::Json;
 use crate::model::{Domain, FieldType, Model, at, index32};
 use crate::observe::Classes;
+use crate::per_state::PerState;
 use crate::{Error, ErrorKind, Result};
 use std::collections::{BTreeSet, HashMap};
 
@@ -193,8 +194,8 @@ pub struct Plan {
 
 struct Pending {
     edges: Vec<bool>,
-    refusals: Vec<Vec<u32>>,
-    at_state: Vec<usize>,
+    refusals: PerState<Vec<u32>>,
+    at_state: PerState<usize>,
     total: usize,
 }
 
@@ -202,57 +203,41 @@ impl Pending {
     fn new(graph: &Graph) -> Self {
         Self {
             edges: vec![false; graph.transition_count()],
-            refusals: vec![Vec::new(); graph.state_count()],
-            at_state: vec![0; graph.state_count()],
+            refusals: graph.per_state(Vec::new()),
+            at_state: graph.per_state(0),
             total: 0,
         }
     }
 
     fn add(&mut self, state: u32) {
-        if let Some(count) = self.at_state.get_mut(at(state)) {
-            *count += 1;
-        }
+        self.at_state[state] += 1;
         self.total += 1;
     }
 
     fn done(&mut self, state: u32) {
-        if let Some(count) = self.at_state.get_mut(at(state)) {
-            *count = count.saturating_sub(1);
-        }
-        self.total = self.total.saturating_sub(1);
+        self.at_state[state] -= 1;
+        self.total -= 1;
     }
 
     fn need_edge(&mut self, state: u32, edge: usize) {
-        if let Some(needed) = self.edges.get_mut(edge)
-            && !*needed
-        {
-            *needed = true;
+        if !std::mem::replace(&mut self.edges[edge], true) {
             self.add(state);
         }
     }
 
     fn need_refusal(&mut self, state: u32, call: u32) {
-        if let Some(list) = self.refusals.get_mut(at(state)) {
-            list.push(call);
-        }
+        self.refusals[state].push(call);
         self.add(state);
     }
 
-    fn cover_edge(&mut self, state: u32, edge: usize) -> bool {
-        match self.edges.get_mut(edge) {
-            Some(needed) if *needed => {
-                *needed = false;
-                self.done(state);
-                true
-            }
-            _ => false,
+    fn cover_edge(&mut self, state: u32, edge: usize) {
+        if std::mem::take(&mut self.edges[edge]) {
+            self.done(state);
         }
     }
 
     fn cover_refusal(&mut self, state: u32, call: u32) {
-        let Some(list) = self.refusals.get_mut(at(state)) else {
-            return;
-        };
+        let list = &mut self.refusals[state];
         if let Some(position) = list.iter().position(|pending| *pending == call) {
             list.swap_remove(position);
             self.done(state);
@@ -260,11 +245,7 @@ impl Pending {
     }
 
     fn take_refusals(&mut self, state: u32) -> Vec<u32> {
-        let mut calls = self
-            .refusals
-            .get_mut(at(state))
-            .map(std::mem::take)
-            .unwrap_or_default();
+        let mut calls = std::mem::take(&mut self.refusals[state]);
         calls.sort_unstable();
         for _ in &calls {
             self.done(state);
@@ -273,17 +254,16 @@ impl Pending {
     }
 
     fn waiting(&self, state: u32) -> bool {
-        self.at_state.get(at(state)).copied().unwrap_or(0) > 0
+        self.at_state[state] > 0
     }
 }
 
 fn edge_index(graph: &Graph, state: u32, call: u32) -> Option<usize> {
-    let start = graph.first_edge.get(at(state)).copied()?;
     graph
         .out(state)
         .binary_search_by_key(&call, |edge| edge.call)
         .ok()
-        .map(|position| start + position)
+        .map(|position| graph.edges_from(state).start + position)
 }
 
 fn pending_for(options: &PlanOptions, model: &Model, graph: &Graph) -> Result<Pending> {
@@ -306,14 +286,11 @@ fn pending_for(options: &PlanOptions, model: &Model, graph: &Graph) -> Result<Pe
                     ),
                 ));
             }
-            for state in 0..graph.state_count() {
-                let state = index32(state);
-                let start = graph.first_edge.get(at(state)).copied().unwrap_or(0);
-                let out = graph.out(state);
-                for position in 0..out.len() {
-                    pending.need_edge(state, start + position);
+            for state in graph.numbers() {
+                for edge in graph.edges_from(state) {
+                    pending.need_edge(state, edge);
                 }
-                let mut enabled = out.iter().map(|edge| edge.call).peekable();
+                let mut enabled = graph.out(state).iter().map(|edge| edge.call).peekable();
                 for call in 0..calls {
                     if enabled.peek() == Some(&call) {
                         enabled.next();
@@ -324,42 +301,35 @@ fn pending_for(options: &PlanOptions, model: &Model, graph: &Graph) -> Result<Pe
             }
         }
         Cover::States => {
-            for parent in graph.parents.iter().flatten() {
-                if let Some(edge) = edge_index(graph, parent.0, parent.1) {
-                    pending.need_edge(parent.0, edge);
+            for (_, parent) in graph.parents.iter() {
+                if let Some(Parent { from, call }) = *parent
+                    && let Some(edge) = edge_index(graph, from, call)
+                {
+                    pending.need_edge(from, edge);
                 }
             }
         }
         Cover::Actions => {
             let mut accepted = vec![false; model.actions.len()];
             let mut refused = vec![false; model.actions.len()];
-            for state in 0..graph.state_count() {
-                let state = index32(state);
-                let start = graph.first_edge.get(at(state)).copied().unwrap_or(0);
-                let out = graph.out(state);
-                for (position, edge) in out.iter().enumerate() {
-                    let action = model.calls.get(at(edge.call)).map_or(0, |call| call.action);
-                    if let Some(seen) = accepted.get_mut(action)
-                        && !*seen
-                    {
-                        *seen = true;
-                        pending.need_edge(state, start + position);
+            let action = |call: u32| model.calls[at(call)].action;
+            for state in graph.numbers() {
+                for index in graph.edges_from(state) {
+                    let seen = &mut accepted[action(graph.edges[index].call)];
+                    if !std::mem::replace(seen, true) {
+                        pending.need_edge(state, index);
                     }
                 }
                 if refused.iter().all(|seen| *seen) {
                     continue;
                 }
-                let mut enabled = out.iter().map(|edge| edge.call).peekable();
+                let mut enabled = graph.out(state).iter().map(|edge| edge.call).peekable();
                 for call in 0..calls {
                     if enabled.peek() == Some(&call) {
                         enabled.next();
                         continue;
                     }
-                    let action = model.calls.get(at(call)).map_or(0, |call| call.action);
-                    if let Some(seen) = refused.get_mut(action)
-                        && !*seen
-                    {
-                        *seen = true;
+                    if !std::mem::replace(&mut refused[action(call)], true) {
                         pending.need_refusal(state, call);
                     }
                 }
@@ -397,12 +367,13 @@ impl Budget {
     }
 }
 
-fn access_depths(graph: &Graph) -> Vec<usize> {
-    let mut depths = vec![0; graph.state_count()];
+/// How many steps the shortest run to each state takes.
+fn access_depths(graph: &Graph) -> PerState<usize> {
+    let mut depths = graph.per_state(0);
     // A BFS parent is always discovered before its child.
-    for (state, parent) in graph.parents.iter().enumerate() {
-        if let Some((from, _)) = parent {
-            depths[state] = depths[at(*from)] + 1;
+    for (state, parent) in graph.parents.iter() {
+        if let Some(Parent { from, .. }) = *parent {
+            depths[state] = depths[from] + 1;
         }
     }
     depths
@@ -412,7 +383,7 @@ fn tours(
     graph: &Graph,
     pending: &mut Pending,
     options: &PlanOptions,
-    depths: &[usize],
+    depths: &PerState<usize>,
     budget: &mut Budget,
 ) -> Result<Vec<(u32, Vec<PlanStep>)>> {
     let max_steps = options.max_steps;
@@ -431,15 +402,11 @@ fn tours(
             let refused = pending.take_refusals(state);
             budget.charge(refused.len())?;
             steps.extend(refused.into_iter().map(|call| PlanStep { call, to: None }));
-            let start = graph.first_edge[at(state)];
-            if let Some((position, edge)) = graph
-                .out(state)
-                .iter()
-                .enumerate()
-                .find(|(position, _)| pending.edges[start + position])
-            {
+            let mut out = graph.edges_from(state);
+            if let Some(index) = out.find(|index| pending.edges[*index]) {
+                let edge = graph.edges[index];
                 budget.charge(1)?;
-                pending.cover_edge(state, start + position);
+                pending.cover_edge(state, index);
                 steps.push(PlanStep {
                     call: edge.call,
                     to: Some(edge.to),
@@ -458,8 +425,7 @@ fn tours(
                 let destination = graph.edges[*last].to;
                 // Restart only when a fresh setup is cheaper than continuing.
                 if pending.total < initial_pending
-                    && steps.len() + route.len()
-                        >= max_steps.saturating_add(depths[at(destination)])
+                    && steps.len() + route.len() >= max_steps.saturating_add(depths[destination])
                 {
                     break;
                 }
@@ -476,11 +442,10 @@ fn tours(
             }
             if pending.total == 0
                 || (pending.total < initial_pending
-                    && steps.len().saturating_sub(if options.restore {
-                        0
-                    } else {
-                        depths[at(state)]
-                    }) >= max_steps)
+                    && steps
+                        .len()
+                        .saturating_sub(if options.restore { 0 } else { depths[state] })
+                        >= max_steps)
             {
                 break;
             }
@@ -733,12 +698,7 @@ impl Plan {
                 if !used.insert(state) {
                     break;
                 }
-                current = graph
-                    .parents
-                    .get(at(state))
-                    .copied()
-                    .flatten()
-                    .map(|(from, _)| from);
+                current = graph.parents[state].map(|parent| parent.from);
             }
         }
         let renumbered: HashMap<u32, usize> = used
@@ -746,7 +706,7 @@ impl Plan {
             .enumerate()
             .map(|(new, old)| (*old, new))
             .collect();
-        let renumber = |state: u32| Json::count(renumbered.get(&state).copied().unwrap_or(0));
+        let renumber = |state: u32| Json::count(renumbered[&state]);
 
         let states = used
             .iter()
@@ -754,14 +714,12 @@ impl Plan {
             .collect();
         let parents = used
             .iter()
-            .map(
-                |state| match graph.parents.get(at(*state)).copied().flatten() {
-                    Some((from, call)) => {
-                        Json::Array(vec![renumber(from), Json::Int(i64::from(call))])
-                    }
-                    None => Json::Null,
-                },
-            )
+            .map(|state| match graph.parents[*state] {
+                Some(Parent { from, call }) => {
+                    Json::Array(vec![renumber(from), Json::Int(i64::from(call))])
+                }
+                None => Json::Null,
+            })
             .collect();
         let calls = (0..model.calls.len())
             .map(|call| {

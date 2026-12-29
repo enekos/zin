@@ -498,20 +498,14 @@ fn valid_loop(
         state = edge.to;
         visited.push(state);
     }
-    let flag = |flags: &[bool], state: &u32| {
-        flags
-            .get(crate::model::at(*state))
-            .copied()
-            .unwrap_or(false)
-    };
     // The first position after which the goal never holds again.
     let waiting_from = visited
         .iter()
-        .rposition(|state| !flag(&obligation.region, state))
+        .rposition(|state| !obligation.region[*state])
         .map_or(0, |goal| goal + 1);
     let triggered = visited
         .get(waiting_from..=loop_from)
-        .is_some_and(|states| states.iter().any(|s| flag(&obligation.starts, s)));
+        .is_some_and(|states| states.iter().any(|state| obligation.starts[*state]));
     visited.get(loop_from) == Some(&state)
         && triggered
         && fair.iter().all(|promise| {
@@ -548,8 +542,8 @@ action answer
         let back = Edge { call: 0, to: 0 };
         let answer = Edge { call: 1, to: 0 };
         let waiting = |starts: [bool; 2], region: [bool; 2]| Liveness {
-            starts: starts.to_vec(),
-            region: region.to_vec(),
+            starts: starts.iter().copied().collect(),
+            region: region.iter().copied().collect(),
         };
         let anywhere = waiting([true, false], [true, true]);
         let fair = |path: &[Edge], kind| {
