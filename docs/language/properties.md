@@ -21,6 +21,9 @@ A property on a heading can also introduce a block. Each indented condition then
 | `from any state A alone can reach P` | Every reachable state has a route to P through A's actions alone. |
 | `A alone can never cause P` | Whenever P starts to hold, someone other than A has acted since P last held, or since the start. |
 | `never take X, Y when P` | No reachable state where P holds takes a step of action X or Y. Without `when P`, no reachable state does. |
+| `each step ensures P` | Every step from a reachable state satisfies P, which compares the state after the step with the state before it through `previous`. |
+| `each step of X, Y ensures P` | Every step of action X or Y satisfies P. |
+| `each step except X, Y ensures P` | Every step of an action other than X and Y satisfies P. |
 | `known violation: <property>` | The property fails, as recorded. The check reports how, and fails once the property holds. |
 
 ## Actors
@@ -72,6 +75,39 @@ never take read, propose, finish when agent is stopped
 
 The condition is read in the state the step leaves from. A failure shows the shortest run that ends
 with a step it rules out.
+
+## Each step
+
+`each step ensures` relates two states: the one a step leaves from and the one it reaches. `previous`
+reads the first, everything else the second. It states a rule about change directly, such as a total
+that never falls, a status that never goes back, or a field only certain actions may touch:
+
+```zin
+each step of deposit ensures
+  every c in Customer satisfies (balance[c] >= previous balance[c])
+each step ensures previous frozen implies frozen
+each step except deposit, withdraw ensures balance is previous balance
+```
+
+Inside a component, `of` and `except` use that component's local action names. If two components
+have a local `tick`, put the rule in the component whose `tick` it describes. A counterexample
+uses the qualified name, such as `Clock.tick`.
+
+`previous` applies to the whole operand after it: `previous x[last]` reads both `x` and `last` before the
+step. To read the old map at the key `last` has after the step, write `(previous x)[last]`:
+
+```zin
+each step ensures last is nothing or x[last] is (previous x)[last] + 1
+```
+
+`previous` appears only in these properties, does not nest, and cannot read a list item that a
+quantifier outside it stands for. A field called `previous` is still read as a field. A failure
+shows the shortest run that ends with a step breaking the condition. A step that leaves the state
+unchanged is still a step: a condition such as `n > previous n` fails on it.
+
+Under symmetry reduction each step is taken again from its representative, so the condition sees the
+state the step actually reaches, not the renamed one exploration stored. `--inductive`, safety
+certificates and `zin prove` cover state invariants only and leave these properties out.
 
 ## Known violations
 

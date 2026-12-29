@@ -263,11 +263,10 @@ fn distinguish(original: &Verification, mutated: &Verification) -> Option<Distin
     {
         return None;
     }
-    for (id, state) in left.states.iter().enumerate() {
+    for (from, state) in left.states.iter() {
         let Some(&other) = right.index.get(state) else {
             continue;
         };
-        let from = crate::model::index32(id);
         let mut a = left.out(from).iter().peekable();
         let mut b = right.out(other).iter().peekable();
         while let Some(call) = [a.peek().map(|e| e.call), b.peek().map(|e| e.call)]

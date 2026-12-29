@@ -1250,6 +1250,108 @@
     }
   },
   {
+    "type": "each_step_property",
+    "named": true,
+    "fields": {
+      "actions": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "name_list",
+            "named": true
+          }
+        ]
+      },
+      "condition": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "binary_expression",
+            "named": true
+          },
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "call_expression",
+            "named": true
+          },
+          {
+            "type": "conditional_expression",
+            "named": true
+          },
+          {
+            "type": "identifier",
+            "named": true
+          },
+          {
+            "type": "list_literal",
+            "named": true
+          },
+          {
+            "type": "map_literal",
+            "named": true
+          },
+          {
+            "type": "matches_expression",
+            "named": true
+          },
+          {
+            "type": "member_expression",
+            "named": true
+          },
+          {
+            "type": "membership_expression",
+            "named": true
+          },
+          {
+            "type": "nothing",
+            "named": true
+          },
+          {
+            "type": "number",
+            "named": true
+          },
+          {
+            "type": "or_else_expression",
+            "named": true
+          },
+          {
+            "type": "parenthesized_expression",
+            "named": true
+          },
+          {
+            "type": "quantified_expression",
+            "named": true
+          },
+          {
+            "type": "record_literal",
+            "named": true
+          },
+          {
+            "type": "set_literal",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          },
+          {
+            "type": "subscript_expression",
+            "named": true
+          },
+          {
+            "type": "unary_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "entry",
     "named": true,
     "fields": {
@@ -2104,6 +2206,10 @@
       "multiple": false,
       "required": true,
       "types": [
+        {
+          "type": "each_step_property",
+          "named": true
+        },
         {
           "type": "property",
           "named": true
@@ -4085,6 +4191,10 @@
           "named": true
         },
         {
+          "type": "each_step_property",
+          "named": true
+        },
+        {
           "type": "expect",
           "named": true
         },
@@ -4912,6 +5022,10 @@
           {
             "type": "not",
             "named": false
+          },
+          {
+            "type": "previous",
+            "named": false
           }
         ]
       },
@@ -5265,6 +5379,10 @@
     "named": false
   },
   {
+    "type": "ensures",
+    "named": false
+  },
+  {
     "type": "escape_sequence",
     "named": true
   },
@@ -5278,6 +5396,10 @@
   },
   {
     "type": "exactly",
+    "named": false
+  },
+  {
+    "type": "except",
     "named": false
   },
   {
@@ -5433,6 +5555,10 @@
     "named": false
   },
   {
+    "type": "previous",
+    "named": false
+  },
+  {
     "type": "reach",
     "named": false
   },
@@ -5486,6 +5612,10 @@
   },
   {
     "type": "stays",
+    "named": false
+  },
+  {
+    "type": "step",
     "named": false
   },
   {

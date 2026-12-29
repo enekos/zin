@@ -2,7 +2,7 @@
 //! obligation, chained into tours instead of replayed from a fresh setup.
 use super::{Budget, PlanStep};
 use crate::explore::Graph;
-use crate::model::at;
+use crate::per_state::PerState;
 use crate::{Error, ErrorKind, Result};
 use std::collections::{BTreeSet, HashSet};
 
@@ -10,7 +10,7 @@ use std::collections::{BTreeSet, HashSet};
 pub(super) type Pair = (u32, u32, u32);
 
 pub(super) struct Pairs {
-    by_state: Vec<BTreeSet<(u32, u32)>>,
+    by_state: PerState<BTreeSet<(u32, u32)>>,
     total: usize,
     pub(super) covered: HashSet<Pair>,
 }
@@ -19,16 +19,16 @@ impl Pairs {
     /// Selects `target` obligations deterministically: repetitions first, then
     /// each rotation of the second call, interleaving states.
     pub(super) fn select(graph: &Graph, calls: u32, target: usize) -> Self {
-        let mut by_state = vec![BTreeSet::new(); graph.state_count()];
+        let mut by_state = graph.per_state(BTreeSet::new());
         let mut total = 0;
         'select: for offset in 0..calls {
             for first in 0..calls {
                 let second = (first + offset) % calls;
-                for state in by_state.iter_mut() {
+                for state in graph.numbers() {
                     if total == target {
                         break 'select;
                     }
-                    state.insert((first, second));
+                    by_state[state].insert((first, second));
                     total += 1;
                 }
             }
@@ -50,24 +50,24 @@ impl Pairs {
 
     fn cover(&mut self, (state, first, second): Pair) {
         self.covered.insert((state, first, second));
-        if self.by_state[at(state)].remove(&(first, second)) {
+        if self.by_state[state].remove(&(first, second)) {
             self.total -= 1;
         }
     }
 
     fn waiting(&self, state: u32) -> bool {
-        !self.by_state[at(state)].is_empty()
+        !self.by_state[state].is_empty()
     }
 
     /// A second call for `(from, first)` that leaves the walk where another pair can start.
     fn completion(&self, from: u32, first: u32, here: u32) -> Option<u32> {
-        let open = &self.by_state[at(from)];
+        let open = &self.by_state[from];
         let mut seconds = open
             .range((first, 0)..=(first, u32::MAX))
             .map(|(_, second)| *second);
         let fallback = seconds.clone().next()?;
         let starts = |call: u32| {
-            self.by_state[at(here)]
+            self.by_state[here]
                 .range((call, 0)..=(call, u32::MAX))
                 .next()
                 .is_some()
@@ -101,7 +101,7 @@ pub(super) fn pair_tours(
     graph: &Graph,
     pairs: &mut Pairs,
     max_steps: usize,
-    depths: &[usize],
+    depths: &PerState<usize>,
     budget: &mut Budget,
 ) -> Result<Vec<Vec<PlanStep>>> {
     // Each step completes at most one pair, so this bound is exact for a single chain.
@@ -128,7 +128,7 @@ pub(super) fn pair_tours(
             let completion = walk
                 .last
                 .and_then(|(from, first)| pairs.completion(from, first, walk.state));
-            let start = pairs.by_state[at(walk.state)]
+            let start = pairs.by_state[walk.state]
                 .iter()
                 .next()
                 .map(|(first, _)| *first);
@@ -146,7 +146,7 @@ pub(super) fn pair_tours(
                 let destination = graph.edges[*last].to;
                 if pairs.total < initial_pending
                     && walk.steps.len() + route.len()
-                        >= max_steps.saturating_add(depths[at(destination)])
+                        >= max_steps.saturating_add(depths[destination])
                 {
                     break;
                 }
@@ -159,7 +159,7 @@ pub(super) fn pair_tours(
                     && walk.last.is_none_or(|(from, first)| {
                         pairs.completion(from, first, walk.state).is_none()
                     })
-                    && walk.steps.len().saturating_sub(depths[at(walk.state)]) >= max_steps)
+                    && walk.steps.len().saturating_sub(depths[walk.state]) >= max_steps)
             {
                 break;
             }

@@ -2,6 +2,34 @@
 
 ## Unreleased
 
+- `each step ensures P` states a rule about change. P reads the state before
+  the step through `previous` and the state after it otherwise.
+  `each step of X ensures P` and `each step except X ensures P` restrict it to
+  some actions. `(previous m)[k]` reads the old map at the key `k` has after the
+  step.
+- In a component, step rules and `never take` now follow a local action even
+  when a shared action elsewhere has the same name.
+- In Rust, `Property::scope` says whose steps a property considers. It replaces
+  `Property::actors` and `Property::actions`. Exhaustive matches must handle `PropertyKind::Step` and `Expr::Previous`.
+
+- A quantifier over a set or a list now has the limits of one over a type: its
+  variable cannot be named like a state field, which it used to hide, and
+  nested quantifiers may visit at most 10 million combinations. Four nested
+  over a large set could run without end.
+
+- In Rust, `Graph::out`, `Graph::target` and `Verification::state` panic when
+  the graph has no such state. They used to answer as if it had no steps and no
+  values.
+
+- `zin <command> --help` (or `-h`, or `zin help <command>`) prints that
+  command's usage instead of `unknown option --help`.
+
+## 0.10.1 — 2026-12-28
+
+- The JavaScript runner and the page monitor reject an observed list or set
+  with a missing element, such as `new Array(1)`. The empty slot used to
+  match any expected value, so a broken implementation could pass.
+
 - The compiler limits expressions to 64 nested operands after expanding
   definitions. It reports an error for deeper chains of definitions or
   operators that could overflow the stack.
@@ -15,9 +43,6 @@
 
 - A field named `assume` can be assigned with either `becomes` or
   `goes from … to …` alongside a fairness clause.
-
-- `zin <command> --help` (or `-h`, or `zin help <command>`) prints that
-  command's usage instead of `unknown option --help`.
 
 ## 0.10.0 — 2026-12-22
 

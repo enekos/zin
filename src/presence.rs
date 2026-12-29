@@ -52,6 +52,7 @@ pub(crate) fn unguarded(spec: &Spec, model: &Model) -> Vec<Unguarded> {
     let mut walk = Walk {
         sites,
         fields: spec.state.iter().map(|field| field.name.as_str()).collect(),
+        before: false,
         found: BTreeMap::new(),
     };
     for property in &spec.properties {
@@ -67,7 +68,7 @@ pub(crate) fn unguarded(spec: &Spec, model: &Model) -> Vec<Unguarded> {
         let mut facts = Vec::new();
         for condition in &action.requires {
             walk.visit(&condition.expr, &mut facts);
-            assume(&condition.expr, true, &walk.fields, &mut facts);
+            walk.assume(&condition.expr, true, &mut facts);
         }
         for assignment in &action.assignments {
             walk.visit(&assignment.value, &mut facts);
@@ -91,6 +92,8 @@ struct Walk<'a> {
     /// State fields, which may be absent themselves, so comparing with one
     /// establishes nothing.
     fields: HashSet<&'a str>,
+    /// Inside `previous`, where every path reads the state before the step.
+    before: bool,
     found: BTreeMap<(usize, usize, String), Unguarded>,
 }
 
@@ -140,6 +143,11 @@ impl Walk<'_> {
                 }
             }
             Expr::Unary { value, .. } => self.visit(value, facts),
+            Expr::Previous { value, .. } => {
+                self.before = true;
+                self.visit(value, facts);
+                self.before = false;
+            }
             Expr::Binary {
                 operator,
                 left,
@@ -149,9 +157,9 @@ impl Walk<'_> {
                 let mark = facts.len();
                 match operator {
                     BinaryOperator::And | BinaryOperator::Implies => {
-                        assume(left, true, &self.fields, facts);
+                        self.assume(left, true, facts);
                     }
-                    BinaryOperator::Or => assume(left, false, &self.fields, facts),
+                    BinaryOperator::Or => self.assume(left, false, facts),
                     _ => {}
                 }
                 self.visit(right, facts);
@@ -164,10 +172,10 @@ impl Walk<'_> {
             } => {
                 self.visit(condition, facts);
                 let mark = facts.len();
-                assume(condition, true, &self.fields, facts);
+                self.assume(condition, true, facts);
                 self.visit(then, facts);
                 facts.truncate(mark);
-                assume(condition, false, &self.fields, facts);
+                self.assume(condition, false, facts);
                 self.visit(otherwise, facts);
                 facts.truncate(mark);
             }
@@ -183,6 +191,15 @@ impl Walk<'_> {
         }
     }
 
+    /// Adds what `expr` evaluating to `holds` establishes where the walk is.
+    fn assume(&self, expr: &Expr, holds: bool, facts: &mut Vec<Fact>) {
+        let known = facts.len();
+        assume(expr, holds, &self.fields, facts);
+        if self.before {
+            mark_previous(facts, known);
+        }
+    }
+
     fn check(&mut self, expr: &Expr, span: Span, facts: &[Fact]) {
         let Some(reads) = self.sites.get(&span) else {
             return;
@@ -193,7 +210,11 @@ impl Walk<'_> {
                     .entry((span.line, span.column, read.subject.clone()))
                     .or_insert_with(|| Unguarded {
                         span,
-                        read: describe_expr(expr),
+                        read: if self.before {
+                            format!("previous {}", describe_expr(expr))
+                        } else {
+                            describe_expr(expr)
+                        },
                         subject: read.subject.clone(),
                         absence: read.absence.clone(),
                     });
@@ -234,6 +255,13 @@ fn present(read: &PartialRead, facts: &[Fact]) -> bool {
     }
 }
 
+/// Names the subjects of the facts from `start` on as `previous` reads them.
+fn mark_previous(facts: &mut [Fact], start: usize) {
+    for fact in facts.iter_mut().skip(start) {
+        fact.subject.insert_str(0, "previous ");
+    }
+}
+
 /// Adds what `expr` evaluating to `holds` establishes.
 fn assume(expr: &Expr, holds: bool, fields: &HashSet<&str>, facts: &mut Vec<Fact>) {
     match expr {
@@ -241,6 +269,11 @@ fn assume(expr: &Expr, holds: bool, fields: &HashSet<&str>, facts: &mut Vec<Fact
             operator: UnaryOperator::Not,
             value,
         } => assume(value, !holds, fields, facts),
+        Expr::Previous { value, .. } => {
+            let known = facts.len();
+            assume(value, holds, fields, facts);
+            mark_previous(facts, known);
+        }
         Expr::Binary {
             operator,
             left,
@@ -376,6 +409,7 @@ fn path(expr: &Expr) -> Option<String> {
             | Expr::Member { .. }
             | Expr::Subscript { .. }
             | Expr::Call { argument: None, .. }
+            | Expr::Previous { .. }
     )
     .then(|| describe_expr(expr))
 }
