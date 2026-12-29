@@ -16,9 +16,16 @@
   variable cannot be named like a state field, which it used to hide, and
   nested quantifiers may visit at most 10 million combinations. Four nested
   over a large set could run without end.
+
 - In Rust, `Graph::out`, `Graph::target` and `Verification::state` panic when
   the graph has no such state. They used to answer as if it had no steps and no
   values.
+
+## 0.10.1 — 2026-12-28
+
+- The JavaScript runner and the page monitor reject an observed list or set
+  with a missing element, such as `new Array(1)`. The empty slot used to
+  match any expected value, so a broken implementation could pass.
 
 - The compiler limits expressions to 64 nested operands after expanding
   definitions. It reports an error for deeper chains of definitions or
