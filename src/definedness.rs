@@ -130,11 +130,12 @@ impl Analysis<'_> {
             .any(|group| group.contains(&raw))
     }
 
-    /// Every slot an index can reach has the domain of the first one.
+    /// Every slot an index can reach has the domain of the first one. A
+    /// `previous` read is one state further on, at a slot of the same domain.
     fn slot_values(&self, slot: usize) -> Values {
-        self.model
-            .slots
-            .get(slot)
+        let slots = &self.model.slots;
+        slot.checked_rem(slots.len())
+            .and_then(|slot| slots.get(slot))
             .map_or(ANY, |slot| Values::of(&slot.domain))
     }
 

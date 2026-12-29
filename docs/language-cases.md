@@ -15,6 +15,22 @@ always some w in worker satisfies (load[w] is 2) and 2 + 1 * 2 is 4
 always every w in worker satisfies (load[w] is 0 or 2 / load[w] is 1) # fails: always every w in worker satisfies (2 / load[w] is 1)
 ```
 
+## Rules about steps
+
+```zin
+system "Ratchet"
+state
+  n: 0..2 initially 0
+  locked: boolean initially false
+action up
+  only when n < 2 and not locked
+  n becomes n + 1
+action lock
+  locked becomes true
+each step ensures previous n <= n and (previous locked implies locked)
+each step except up ensures n is previous n # fails: each step except lock ensures n is previous n
+```
+
 ## Simultaneous writes and map overrides
 
 ```zin
