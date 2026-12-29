@@ -12,6 +12,11 @@
 - In Rust, `Property::scope` says whose steps a property considers. It replaces
   `Property::actors` and `Property::actions`. Exhaustive matches must handle `PropertyKind::Step` and `Expr::Previous`.
 
+- A quantifier over a set or a list now has the limits of one over a type: its
+  variable cannot be named like a state field, which it used to hide, and
+  nested quantifiers may visit at most 10 million combinations. Four nested
+  over a large set could run without end.
+
 ## 0.10.1 — 2026-12-28
 
 - The JavaScript runner and the page monitor reject an observed list or set

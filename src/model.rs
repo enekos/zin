@@ -1814,6 +1814,18 @@ struct Compiler<'a> {
     step: StepReads,
 }
 
+/// What a quantifier variable ranges over.
+struct Range {
+    /// The values the variable's local takes.
+    values: Domain,
+    ty: Ty,
+    /// Whether the current value takes part: the set holds it, or the list
+    /// is that long. `None` when every value does.
+    guard: Option<Ir>,
+    /// For a list, the item at the position the local holds.
+    item: Option<Ir>,
+}
+
 /// Which state a read refers to. Only an `each step ensures` condition sees
 /// two: it is evaluated on the state a step reaches followed by the state it
 /// leaves from, and `previous` shifts its reads into the second half.
@@ -3839,34 +3851,15 @@ impl<'a> Compiler<'a> {
         };
         let elements = elements.clone();
         let (held, _) = self.read(place, line)?;
-        let local = self.scope.len();
-        self.scope.push((variable.to_string(), Ty::of(&elements)));
-        self.locals = self.locals.max(self.scope.len());
-        let body = self.expr(body, line);
-        self.scope.pop();
-        let (body, ty) = body?;
-        expect(&ty, &Ty::Bool, "the condition of a quantifier", line)?;
         let what = format!("one of {}", self.describe(&elements));
-        let member = select(Ir::Local(local), &elements, parts(held), what);
-        let body = match quantifier {
-            Quantifier::Every => {
-                Ir::Binary(BinaryOperator::Implies, Box::new(member), Box::new(body))
-            }
-            Quantifier::Some | Quantifier::Count => and(member, body),
+        let member = Ir::Local(self.scope.len());
+        let range = Range {
+            ty: Ty::of(&elements),
+            guard: Some(select(member, &elements, parts(held), what)),
+            item: None,
+            values: elements,
         };
-        Ok((
-            Ir::Quantified {
-                quantifier,
-                local,
-                values: elements.raws(),
-                body: Box::new(body),
-            },
-            if quantifier == Quantifier::Count {
-                Ty::Int
-            } else {
-                Ty::Bool
-            },
-        ))
+        self.quantify(quantifier, variable, range, body, line)
     }
 
     /// `[a, b]` where a list is expected.
@@ -3947,38 +3940,17 @@ impl<'a> Compiler<'a> {
                 )
             })
             .collect();
-        self.scope.push((variable.to_string(), element.clone()));
-        self.views.push((local, tuple(item), element));
-        self.locals = self.locals.max(self.scope.len());
-        let body = self.expr(body, line);
-        self.views.pop();
-        self.scope.pop();
-        let (body, ty) = body?;
-        expect(&ty, &Ty::Bool, "the condition of a quantifier", line)?;
-        let present = Ir::Binary(
-            BinaryOperator::Greater,
-            Box::new(length),
-            Box::new(Ir::Local(local)),
-        );
-        let body = match quantifier {
-            Quantifier::Every => {
-                Ir::Binary(BinaryOperator::Implies, Box::new(present), Box::new(body))
-            }
-            Quantifier::Some | Quantifier::Count => and(present, body),
+        let range = Range {
+            ty: element,
+            guard: Some(Ir::Binary(
+                BinaryOperator::Greater,
+                Box::new(length),
+                Box::new(Ir::Local(local)),
+            )),
+            item: Some(tuple(item)),
+            values: at,
         };
-        Ok((
-            Ir::Quantified {
-                quantifier,
-                local,
-                values: at.raws(),
-                body: Box::new(body),
-            },
-            if quantifier == Quantifier::Count {
-                Ty::Int
-            } else {
-                Ty::Bool
-            },
-        ))
+        self.quantify(quantifier, variable, range, body, line)
     }
 
     /// Construct a tagged value using the expected type when several types share a case.
@@ -4243,7 +4215,32 @@ impl<'a> Compiler<'a> {
                 ));
             }
         };
-        if domain.size() > MAX_QUANTIFIER_VALUES {
+        let range = Range {
+            ty: Ty::of(&domain),
+            guard: None,
+            item: None,
+            values: domain,
+        };
+        self.quantify(quantifier, variable, range, body, line)
+    }
+
+    /// Compiles `body` with `variable` ranging over `range`. Every quantifier
+    /// ends here, so the limits hold whatever it ranges over.
+    fn quantify(
+        &mut self,
+        quantifier: Quantifier,
+        variable: &str,
+        range: Range,
+        body: &Expr,
+        line: usize,
+    ) -> Result<(Ir, Ty)> {
+        let Range {
+            values,
+            ty,
+            guard,
+            item,
+        } = range;
+        if values.size() > MAX_QUANTIFIER_VALUES {
             return Err(Error::at(
                 line,
                 format!("a quantifier may range over at most {MAX_QUANTIFIER_VALUES} values"),
@@ -4258,7 +4255,7 @@ impl<'a> Compiler<'a> {
         // Each quantifier is bounded, but nesting multiplies the work of
         // one evaluation, which happens in every state.
         let outer = self.quantified;
-        self.quantified = outer.saturating_mul(domain.size().max(1));
+        self.quantified = outer.saturating_mul(values.size().max(1));
         if self.quantified > MAX_NESTED_QUANTIFIER_VALUES {
             return Err(Error::at(
                 line,
@@ -4269,25 +4266,35 @@ impl<'a> Compiler<'a> {
             ));
         }
         let local = self.scope.len();
-        self.scope.push((variable.to_string(), Ty::of(&domain)));
+        let views = self.views.len();
+        if let Some(item) = item {
+            self.views.push((local, item, ty.clone()));
+        }
+        self.scope.push((variable.to_string(), ty));
         self.locals = self.locals.max(self.scope.len());
         let body = self.expr(body, line);
         self.scope.pop();
+        self.views.truncate(views);
         self.quantified = outer;
-        let (body, ty) = body?;
-        expect(&ty, &Ty::Bool, "the condition of a quantifier", line)?;
+        let (body, body_ty) = body?;
+        expect(&body_ty, &Ty::Bool, "the condition of a quantifier", line)?;
+        let body = match (guard, quantifier) {
+            (None, _) => body,
+            (Some(guard), Quantifier::Every) => implies(guard, body),
+            (Some(guard), Quantifier::Some | Quantifier::Count) => and(guard, body),
+        };
+        let ty = match quantifier {
+            Quantifier::Count => Ty::Int,
+            Quantifier::Every | Quantifier::Some => Ty::Bool,
+        };
         Ok((
             Ir::Quantified {
                 quantifier,
                 local,
-                values: domain.raws(),
+                values: values.raws(),
                 body: Box::new(body),
             },
-            if quantifier == Quantifier::Count {
-                Ty::Int
-            } else {
-                Ty::Bool
-            },
+            ty,
         ))
     }
 }
@@ -4298,6 +4305,10 @@ fn or(left: Ir, right: Ir) -> Ir {
 
 fn and(left: Ir, right: Ir) -> Ir {
     Ir::Binary(BinaryOperator::And, Box::new(left), Box::new(right))
+}
+
+fn implies(left: Ir, right: Ir) -> Ir {
+    Ir::Binary(BinaryOperator::Implies, Box::new(left), Box::new(right))
 }
 
 /// Whether `value` is `raw`, folded when `value` is a constant.
