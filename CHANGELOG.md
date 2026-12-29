@@ -12,6 +12,12 @@
 - In Rust, `Property::scope` says whose steps a property considers. It replaces
   `Property::actors` and `Property::actions`. Exhaustive matches must handle `PropertyKind::Step` and `Expr::Previous`.
 
+## 0.10.1 — 2026-12-28
+
+- The JavaScript runner and the page monitor reject an observed list or set
+  with a missing element, such as `new Array(1)`. The empty slot used to
+  match any expected value, so a broken implementation could pass.
+
 - The compiler limits expressions to 64 nested operands after expanding
   definitions. It reports an error for deeper chains of definitions or
   operators that could overflow the stack.
