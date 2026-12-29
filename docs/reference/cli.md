@@ -33,7 +33,10 @@ zin report <spec>
 zin diagram <spec> [scenario]
 zin explain [code]
 zin --version
+zin help [command]
 ```
+
+`zin <command> --help` prints the usage of that command alone.
 
 ## Exit codes
 

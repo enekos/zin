@@ -22,12 +22,26 @@ fn run(source: &str, args: &[&str]) -> Output {
 
 #[test]
 fn prove_never_silently_falls_back_to_bounded_checking() {
-    for args in [
-        vec!["prove", "-"],
-        vec!["prove", "-", "--backend", "other"],
-        vec!["prove", "-", "--backend", "lean", "--format", "json"],
+    // Invalid options are rejected before the CLI reads stdin. Piping a
+    // model here races the child's exit and can fail with BrokenPipe.
+    for (args, message) in [
+        (vec!["prove", "-"], "requires --backend lean"),
+        (
+            vec!["prove", "-", "--backend", "other"],
+            "requires --backend lean",
+        ),
+        (
+            vec!["prove", "-", "--backend", "lean", "--format", "json"],
+            "supports --format",
+        ),
     ] {
-        assert_eq!(run(TRANSFER, &args).status.code(), Some(2));
+        let out = Command::new(env!("CARGO_BIN_EXE_zin"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(2));
+        assert!(out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains(message));
     }
     let unsupported = run(
         include_str!("../examples/editor.zin"),

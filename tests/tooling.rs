@@ -766,3 +766,48 @@ fn init_never_writes_code_that_cannot_spell_the_model() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn every_command_explains_itself_with_help() {
+    for command in [
+        "check",
+        "prove",
+        "verify",
+        "refine",
+        "plan",
+        "observe",
+        "trace",
+        "linearize",
+        "audit",
+        "types",
+        "doctor",
+        "init",
+        "report",
+        "diagram",
+        "explain",
+    ] {
+        for help in [
+            vec![command, "--help"],
+            vec![command, "examples/account.zin", "-h"],
+            vec!["help", command],
+        ] {
+            let out = cli(&help);
+            assert_eq!(out.code, 0, "{help:?}: {}", out.stderr);
+            assert!(
+                out.stdout.starts_with(&format!("usage:\n  zin {command} ")),
+                "{help:?}: {}",
+                out.stdout
+            );
+            assert!(
+                !out.stdout.contains("zin plan") || command == "plan",
+                "{}",
+                out.stdout
+            );
+        }
+    }
+    let check = cli(&["check", "--help"]).stdout;
+    assert!(check.contains("--certificate FILE") && check.contains("--require-inductive"));
+    assert_eq!(cli(&["help", "nonsense"]).code, 2);
+    assert_eq!(cli(&["help", "check", "extra"]).code, 2);
+    assert!(cli(&["--help"]).stdout.contains("zin help [command]"));
+}

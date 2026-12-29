@@ -21,6 +21,9 @@
   the graph has no such state. They used to answer as if it had no steps and no
   values.
 
+- `zin <command> --help` (or `-h`, or `zin help <command>`) prints that
+  command's usage instead of `unknown option --help`.
+
 ## 0.10.1 — 2026-12-28
 
 - The JavaScript runner and the page monitor reject an observed list or set
