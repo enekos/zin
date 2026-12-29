@@ -206,6 +206,28 @@ fn the_search_gives_up_at_its_limit() {
     assert_eq!(error.kind, ErrorKind::Limit, "{error}");
 }
 
+#[test]
+fn uncertain_calls_still_to_come_do_not_multiply_the_search() {
+    // 100 uncertain calls one after another, then a call nothing explains.
+    let mut history = String::new();
+    for id in 0..100 {
+        history.push_str(&format!(
+            "{{\"call\":{id},\"action\":\"reset\"}}\n{{\"return\":{id},\"outcome\":\"unknown\"}}\n"
+        ));
+    }
+    let limit = 1000;
+    let passes =
+        check_history_reader(&model(COUNTER), history.as_bytes(), u64::MAX, limit).unwrap();
+    assert_eq!((passes.calls, passes.uncertain), (100, 100));
+
+    history
+        .push_str("{\"call\":100,\"action\":\"dec\"}\n{\"return\":100,\"outcome\":\"accepted\"}\n");
+    let error =
+        check_history_reader(&model(COUNTER), history.as_bytes(), u64::MAX, limit).unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Violation, "{error}");
+    assert!(error.message.contains("dec [call 100]"), "{error}");
+}
+
 // --- differential check against brute force --------------------------------
 
 struct Rng(u64);
