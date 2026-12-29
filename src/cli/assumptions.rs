@@ -1,6 +1,7 @@
-use super::{
-    Arguments, Output, error_json, known_text, load_spec, span_json, trace_json, verification_json,
-};
+use super::Output;
+use super::input::{Arguments, load_spec};
+use super::json::{error_json, span_json, trace_json, verification_json};
+use super::text::known_text;
 use crate::ast::Fairness;
 use crate::properties::assumptions::{
     Catalog, Clause, Finding, MAX_TRACE_STEPS, Progress, Report, Scope, Stop, audit,
@@ -14,11 +15,7 @@ const DEFAULT_BUDGET: usize = 256;
 pub(super) fn run(args: &[String]) -> Result<Output> {
     let args = Arguments::parse_with_flags(args, &["format", "max-subsets"], &["assumptions"])?;
     let path = args.one("specification file")?;
-    let json = match args.option("format") {
-        None | Some("text") => false,
-        Some("json") => true,
-        Some(other) => return Err(Error::usage(format!("unknown format '{other}'"))),
-    };
+    let json = args.json()?;
     let budget = match args.option("max-subsets") {
         None => DEFAULT_BUDGET,
         Some(n) => n
@@ -40,11 +37,7 @@ pub(super) fn run(args: &[String]) -> Result<Output> {
         } else {
             text(&spec, &verified, &report, budget)
         };
-        Ok(Output {
-            code: if report.complete() { 0 } else { 2 },
-            stdout,
-            stderr: String::new(),
-        })
+        Ok(Output::new(if report.complete() { 0 } else { 2 }, stdout))
     });
     match result {
         Err(err) if json => Ok(Output {
