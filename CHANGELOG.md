@@ -24,6 +24,11 @@
 - `zin <command> --help` (or `-h`, or `zin help <command>`) prints that
   command's usage instead of `unknown option --help`.
 
+- `zin linearize` needs far less memory when many calls never returned or
+  returned `unknown`: 2,000 such calls took 4.7 GB and now take 4 MB. It also
+  visits fewer states, so it can explain a wrong history on which it used to
+  reach `--search-limit`.
+
 ## 0.10.1 — 2026-12-28
 
 - The JavaScript runner and the page monitor reject an observed list or set

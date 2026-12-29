@@ -219,12 +219,12 @@ impl Calls {
             .is_some_and(|word| word & (1u64 << (index % 64)) != 0)
     }
 
-    fn without(&self, index: usize) -> Self {
-        let mut next = self.clone();
-        if let Some(word) = next.0.get_mut(index / 64) {
-            *word &= !(1u64 << (index % 64));
-        }
-        next
+    fn insert(&mut self, index: usize) {
+        self.0[index / 64] |= 1u64 << (index % 64);
+    }
+
+    fn remove(&mut self, index: usize) {
+        self.0[index / 64] &= !(1u64 << (index % 64));
     }
 
     fn is_empty(&self) -> bool {
@@ -236,23 +236,45 @@ impl Calls {
     }
 }
 
-/// How one search node moves on.
-enum Move {
-    /// The call takes effect here, moving the model to `next` (or leaving it,
-    /// when the specification refuses it).
-    Place { index: usize, next: Box<[i64]> },
-    /// The call never took effect.
-    Drop(usize),
+/// What the specification and the reported outcome say about a call taking
+/// effect in a state.
+enum Effect {
+    /// They agree: the model moves here, or stays when the call is refused.
+    Reaches(Box<[i64]>),
+    /// Refused and uncertain: the same as never taking effect.
+    Nothing,
+    /// The implementation reported the opposite of what the specification says.
+    Contradicts,
 }
 
-/// A search node: the calls still to place, the model state, and the calls
-/// placed so far with whether each took effect.
-type Node = (Calls, Box<[i64]>, Vec<(usize, bool)>);
+/// A node on the current branch of the search. The calls still to place and
+/// the calls placed so far are kept once for the whole branch. A copy in
+/// every node would take memory cubic in the number of uncertain calls.
+struct Node {
+    state: Box<[i64]>,
+    /// The calls placed next must have started before this.
+    horizon: usize,
+    /// The next move to try.
+    next: Move,
+}
+
+/// A way for the search to go on. Moves are tried in order of call, and for
+/// each call in the order given here.
+#[derive(Clone, Copy)]
+enum Move {
+    /// An uncertain call never took effect.
+    Drop(usize),
+    /// The call takes effect here.
+    Place(usize),
+}
+
+/// A call the search has decided on, and whether it took effect.
+type Placed = (usize, bool);
 
 /// The deepest point the search reached, for the report.
 #[derive(Default)]
 struct Deepest {
-    placed: Vec<(usize, bool)>,
+    placed: Vec<Placed>,
     state: Option<Box<[i64]>>,
     blocked: Vec<String>,
     final_mismatch: Option<String>,
@@ -295,46 +317,76 @@ impl Search<'_> {
             })
     }
 
-    fn moves(&mut self, remaining: &Calls, state: &[i64]) -> Result<(Vec<Move>, Vec<String>)> {
-        let horizon = self.horizon(remaining);
-        let mut moves = Vec::new();
+    fn effect(&mut self, index: usize, state: &[i64]) -> Result<Effect> {
+        let Operation { call, outcome, .. } = self.history.operations[index];
+        Ok(match (self.step(call, state)?, outcome) {
+            (Some(next), Outcome::Accepted | Outcome::Unknown) => Effect::Reaches(next),
+            (None, Outcome::Rejected) => Effect::Reaches(state.into()),
+            (None, Outcome::Unknown) => Effect::Nothing,
+            (Some(_), Outcome::Rejected) | (None, Outcome::Accepted) => Effect::Contradicts,
+        })
+    }
+
+    /// Why each call that could come next, but contradicts the
+    /// specification, cannot.
+    fn blocked(&mut self, remaining: &Calls, state: &[i64], horizon: usize) -> Result<Vec<String>> {
+        let history = self.history;
         let mut blocked = Vec::new();
-        let count = self.history.operations.len();
-        for index in remaining.members(count).collect::<Vec<_>>() {
-            let Some(op) = self.history.operations.get(index) else {
-                continue;
-            };
-            let (start, outcome, certain, call) = (op.start, op.outcome, op.certain(), op.call);
-            if !certain {
-                moves.push(Move::Drop(index));
-            }
-            if start > horizon {
+        for index in remaining.members(history.operations.len()) {
+            let op = &history.operations[index];
+            if op.start > horizon {
                 continue;
             }
-            let next = self.step(call, state)?;
-            match (next, outcome) {
-                (Some(next), Outcome::Accepted | Outcome::Unknown) => {
-                    moves.push(Move::Place { index, next });
-                }
-                (None, Outcome::Rejected) => moves.push(Move::Place {
-                    index,
-                    next: state.into(),
-                }),
-                // Refused and uncertain: the same as never taking effect.
-                (None, Outcome::Unknown) => {}
-                (Some(_), Outcome::Rejected) => blocked.push(format!(
-                    "{} [call {}]: the implementation rejected it, but the specification allows it",
-                    self.model.call_text(call),
-                    op_id(self.history, index)
-                )),
-                (None, Outcome::Accepted) => blocked.push(format!(
-                    "{} [call {}]: the implementation accepted it, but the specification rejects it",
-                    self.model.call_text(call),
-                    op_id(self.history, index)
-                )),
+            if let Effect::Contradicts = self.effect(index, state)? {
+                let reason = if op.outcome == Outcome::Rejected {
+                    "the implementation rejected it, but the specification allows it"
+                } else {
+                    "the implementation accepted it, but the specification rejects it"
+                };
+                blocked.push(format!(
+                    "{} [call {}]: {reason}",
+                    self.model.call_text(op.call),
+                    op.id
+                ));
             }
         }
-        Ok((moves, blocked))
+        Ok(blocked)
+    }
+
+    /// The node's next move that leads somewhere, and the state after it.
+    fn advance(
+        &mut self,
+        node: &mut Node,
+        remaining: &Calls,
+    ) -> Result<Option<(Placed, Box<[i64]>)>> {
+        let history = self.history;
+        loop {
+            let (Move::Drop(index) | Move::Place(index)) = node.next;
+            let Some(op) = history.operations.get(index) else {
+                return Ok(None);
+            };
+            // A call that starts past the horizon cannot be next, and dropping
+            // it can wait until it could be: dropping it now as well would
+            // visit every subset of the uncertain calls still to come.
+            if !remaining.contains(index) || op.start > node.horizon {
+                node.next = Move::Drop(index + 1);
+                continue;
+            }
+            match node.next {
+                Move::Drop(_) => {
+                    node.next = Move::Place(index);
+                    if !op.certain() {
+                        return Ok(Some(((index, false), node.state.clone())));
+                    }
+                }
+                Move::Place(_) => {
+                    node.next = Move::Drop(index + 1);
+                    if let Effect::Reaches(state) = self.effect(index, &node.state)? {
+                        return Ok(Some(((index, true), state)));
+                    }
+                }
+            }
+        }
     }
 
     fn final_holds(&mut self, state: &[i64]) -> Result<bool> {
@@ -354,53 +406,90 @@ impl Search<'_> {
         }
     }
 
-    /// Depth-first search; `path` holds the calls placed so far and whether
-    /// each took effect.
-    fn run(&mut self) -> Result<Option<Vec<(usize, bool)>>> {
-        let count = self.history.operations.len();
-        let mut stack: Vec<Node> =
-            vec![(Calls::all(count), self.model.initial.clone(), Vec::new())];
-        while let Some((remaining, state, path)) = stack.pop() {
-            if !self.seen.insert((remaining.clone(), state.clone())) {
-                continue;
-            }
-            if self.seen.len() > self.limit {
-                return Err(Error::of(
-                    ErrorKind::Limit,
-                    None,
-                    format!(
-                        "the search visited {} states without an answer; raise --search-limit",
-                        self.limit
-                    ),
-                ));
-            }
-            if remaining.is_empty() {
-                if self.final_holds(&state)? {
-                    return Ok(Some(path));
-                }
-                continue;
-            }
-            let (moves, blocked) = self.moves(&remaining, &state)?;
-            let effective = path.iter().filter(|(_, placed)| *placed).count();
-            if effective >= self.deepest.placed.iter().filter(|(_, p)| *p).count()
-                && !blocked.is_empty()
-            {
-                self.deepest.placed.clone_from(&path);
-                self.deepest.state = Some(state.clone());
-                self.deepest.blocked = blocked;
-            }
-            for movement in moves.into_iter().rev() {
-                let (index, next, placed) = match movement {
-                    Move::Place { index, next } => (index, next, true),
-                    Move::Drop(index) => (index, state.clone(), false),
-                };
-                let mut longer = path.clone();
-                longer.push((index, placed));
-                stack.push((remaining.without(index), next, longer));
-            }
+    /// Visits the state `path` leads to.
+    fn visit(&mut self, remaining: &Calls, state: Box<[i64]>, path: &[Placed]) -> Result<Visit> {
+        if !self.seen.insert((remaining.clone(), state.clone())) {
+            return Ok(Visit::Closed);
         }
-        Ok(None)
+        if self.seen.len() > self.limit {
+            return Err(Error::of(
+                ErrorKind::Limit,
+                None,
+                format!(
+                    "the search visited {} states without an answer; raise --search-limit",
+                    self.limit
+                ),
+            ));
+        }
+        if remaining.is_empty() {
+            return Ok(if self.final_holds(&state)? {
+                Visit::Explains
+            } else {
+                Visit::Closed
+            });
+        }
+        let horizon = self.horizon(remaining);
+        let blocked = self.blocked(remaining, &state, horizon)?;
+        if !blocked.is_empty() && effective(path) >= effective(&self.deepest.placed) {
+            self.deepest.placed = path.to_vec();
+            self.deepest.state = Some(state.clone());
+            self.deepest.blocked = blocked;
+        }
+        Ok(Visit::Open(Node {
+            state,
+            horizon,
+            next: Move::Drop(0),
+        }))
     }
+
+    /// Depth-first search for an order that agrees: every call, with whether
+    /// it took effect.
+    fn run(&mut self) -> Result<Option<Vec<Placed>>> {
+        let mut remaining = Calls::all(self.history.operations.len());
+        let mut path = Vec::new();
+        let mut branch = Vec::new();
+        let mut state = self.model.initial.clone();
+        loop {
+            match self.visit(&remaining, state, &path)? {
+                Visit::Explains => return Ok(Some(path)),
+                Visit::Open(node) => branch.push(node),
+                Visit::Closed => take_back(&mut path, &mut remaining),
+            }
+            state = loop {
+                let Some(node) = branch.last_mut() else {
+                    return Ok(None);
+                };
+                if let Some((placed, next)) = self.advance(node, &remaining)? {
+                    remaining.remove(placed.0);
+                    path.push(placed);
+                    break next;
+                }
+                branch.pop();
+                take_back(&mut path, &mut remaining);
+            };
+        }
+    }
+}
+
+/// What visiting a state of the search found.
+enum Visit {
+    /// Every call is placed and the final state agrees.
+    Explains,
+    /// Nothing more to find here.
+    Closed,
+    Open(Node),
+}
+
+/// Undoes the last move. The first state of the search has none.
+fn take_back(path: &mut Vec<Placed>, remaining: &mut Calls) {
+    if let Some((index, _)) = path.pop() {
+        remaining.insert(index);
+    }
+}
+
+/// How many of the calls took effect.
+fn effective(path: &[Placed]) -> usize {
+    path.iter().filter(|(_, placed)| *placed).count()
 }
 
 fn op_id(history: &History, index: usize) -> &str {
@@ -499,7 +588,7 @@ fn check_one(model: &Model, history: &History, search_limit: usize) -> Result<Ve
         }
         return Err(Error::of(ErrorKind::Violation, None, message));
     }
-    let placed: Vec<&(usize, bool)> = deepest.placed.iter().filter(|(_, p)| *p).collect();
+    let placed: Vec<&Placed> = deepest.placed.iter().filter(|(_, p)| *p).collect();
     let _ = write!(
         message,
         "\nlongest order that agrees ({} of {} calls):",
