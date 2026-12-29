@@ -53,3 +53,22 @@ test("records inside a set match whatever their key order", () => {
   assert.ok(same(expected, observed, { kind: "set" }));
   assert.ok(inPage({ inside: observed }, [{ inside: expected }], sets));
 });
+
+test("a missing array slot cannot stand in for an observed element", () => {
+  for (const kind of ["list", "set"]) {
+    const type = { kind };
+    assert.equal(same(["ping"], new Array(1), type), false);
+    assert.equal(same(["ping", "pong"], [, "pong"], type), false);
+    // Construct the hole inside the page. A JSON round trip would turn it into null.
+    const page = runInNewContext(script(() => ({ inside: new Array(1) }), [{ name: "inside", type }]), {
+      document: {},
+      MutationObserver: class {
+        observe() {}
+        disconnect() {}
+      },
+    });
+    assert.match(page.allow([{ inside: ["ping"] }]), /outside pre- and post-state/);
+  }
+  assert.equal(same([null], [undefined], { kind: "list" }), true);
+  assert.equal(same([null], new Array(1), { kind: "list" }), false);
+});
