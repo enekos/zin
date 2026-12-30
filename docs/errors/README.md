@@ -22,5 +22,7 @@ example.
 | [`component.type_conflict`](component.type_conflict.md) | Components declare the same type name with different definitions. |
 | [`component.parameter_conflict`](component.parameter_conflict.md) | A handler binds a parameter outside its shared signature. |
 | [`actor.unknown`](actor.unknown.md) | A property names an actor that takes no action. |
+| [`given.missing`](given.missing.md) | A given constant has a type and no value, or a value and no type. |
+| [`given.value`](given.value.md) | The value given for a constant is outside its type. |
 
 New codes may be added; a code is never reused for a different meaning.

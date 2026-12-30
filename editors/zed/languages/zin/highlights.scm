@@ -55,6 +55,9 @@
 (define_declaration
   name: (identifier) @constant)
 
+(given_declaration
+  name: (identifier) @constant)
+
 (field_declaration
   name: (identifier) @property)
 
@@ -224,6 +227,7 @@
   "is"
   "initially"
   "define"
+  "given"
   "as"
   "always"
   "never"

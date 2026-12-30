@@ -1,0 +1,26 @@
+# The rules of a door, written once. Which roles may open it is data: a site
+# file gives it and includes this one. Check a site, not this file:
+#
+#   zin check examples/given/berlin.zin    passes
+#   zin check examples/given/bilbao.zin    fails: guests are on its list
+
+system "Door"
+
+given may_open: set of Role
+given rank: map from Role to 0..2
+
+state
+  open: boolean initially false
+  last: Role or nothing initially nothing
+
+action push(who: Role)
+  only when who in may_open
+  open becomes true
+  last becomes who
+
+action close
+  open becomes false
+
+# Nobody without a rank opens the door, whatever the site's list says.
+always last is nothing or rank[last or else guest] > 0
+can reach open

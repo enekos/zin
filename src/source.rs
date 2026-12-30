@@ -387,13 +387,15 @@ impl Loader {
                 })?;
             } else {
                 if !started && !statement.is_empty() {
-                    if ["system", "component"]
+                    // A file of data holds types and given values and no heading.
+                    if ["system", "component", "given"]
                         .iter()
                         .all(|head| crate::parser::after_keyword(statement, head).is_none())
+                        && !crate::parser::starts_type(statement)
                     {
                         return Err(Error::at(
                             number,
-                            "a file must begin with include directives or a system or component heading",
+                            "a file must begin with include directives, a system or component heading, or the types and given values of a data file",
                         )
                         .located_at(document.statement(number)));
                     }

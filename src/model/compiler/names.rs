@@ -5,7 +5,7 @@ use crate::model::collections::{list_append, list_property, list_remove, set_siz
 use crate::model::compiler::declarations::MAX_SLOTS;
 use crate::model::compiler::{Compiler, Operand, Place, StepReads};
 use crate::model::eval::key_slot;
-use crate::model::ir::{Ir, KeyStep, and, choose, is_raw, not, or, parts, tuple};
+use crate::model::ir::{Ir, KeyStep, and, choose, is_raw, not, or, parts, select, tuple};
 use crate::model::types::{Ty, assignable, split_variant, unwrap};
 use crate::model::{Absence, Domain, FieldType, PartialRead, at};
 use crate::{Error, Result};
@@ -118,19 +118,22 @@ impl Compiler<'_> {
     }
 
     pub(super) fn read(&self, place: &Place, line: usize) -> Result<(Ir, Ty)> {
-        if self.constant_only {
-            return Err(Error::at(
-                line,
-                format!(
-                    "initial values must be constants, but this reads {}",
-                    place.label
-                ),
-            ));
-        }
         if place.every.is_some() {
             return Err(Error::at(
                 line,
                 "'[each]' names all entries at once, so it can only be assigned",
+            ));
+        }
+        if place.given {
+            let read = (0..place.kind.width())
+                .map(|position| self.given_value(place.offset + position, &place.steps))
+                .collect();
+            return Ok((tuple(read), Ty::of_kind(&place.kind)));
+        }
+        if self.constant_only {
+            return Err(Error::at(
+                line,
+                format!("{}, but this reads {}", self.constants, place.label),
             ));
         }
         let read = (0..place.kind.width())
@@ -196,12 +199,21 @@ impl Compiler<'_> {
             let (ir, ty) = result?;
             return Ok(Operand::Value(ir, ty));
         }
-        if let Some(place) = self.field(name) {
+        if let Some(place) = self.field(name).or_else(|| self.given(name)) {
             return Ok(Operand::Place(place));
         }
         if let Some(id) = self.symbol_ids.get(name).copied() {
             let (ir, ty) = self.symbol(id, line)?;
             return Ok(Operand::Value(ir, ty));
+        }
+        if self.spec.givens.contains_key(name) {
+            return Err(Error::at(
+                line,
+                format!(
+                    "{name} is given a value and no type, or its value is written below this line; declare 'given {name}: <type>' above the value that reads it"
+                ),
+            )
+            .coded(Code::GivenMissing));
         }
         Err(Error::at(
             line,
@@ -265,6 +277,38 @@ impl Compiler<'_> {
             .map(|(name, _)| name.as_str())
     }
 
+    /// The given value at `offset`, moved by the keys in `steps`: a constant
+    /// when every key is one, and otherwise a choice among the constants a
+    /// key can reach.
+    fn given_value(&self, offset: usize, steps: &[KeyStep]) -> Ir {
+        let Some((step, rest)) = steps.split_first() else {
+            return Ir::Const(self.given_values.get(offset).copied().unwrap_or(0));
+        };
+        let options = (0..step.keys.size())
+            .map(|position| {
+                self.given_value(
+                    offset.saturating_add(position.saturating_mul(step.stride)),
+                    rest,
+                )
+            })
+            .collect();
+        let what = format!("a key of {}", step.field);
+        select(step.key.clone(), &step.keys, options, what)
+    }
+
+    /// The given constant `name`, as a place that can be read and indexed.
+    pub(super) fn given(&self, name: &str) -> Option<Place> {
+        let (kind, offset) = self.givens.get(name)?;
+        Some(Place {
+            offset: *offset,
+            steps: Vec::new(),
+            every: None,
+            kind: kind.clone(),
+            label: name.to_owned(),
+            given: true,
+        })
+    }
+
     pub(super) fn field(&self, name: &str) -> Option<Place> {
         let field = self
             .field_ids
@@ -276,6 +320,7 @@ impl Compiler<'_> {
             every: None,
             kind: field.kind.clone(),
             label: field.name.clone(),
+            given: false,
         })
     }
 

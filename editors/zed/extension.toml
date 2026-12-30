@@ -8,5 +8,5 @@ repository = "https://github.com/enekos/zin"
 
 [grammars.zin]
 repository = "https://github.com/enekos/zin"
-rev = "69bb60e444230212c31688a8200851ed2ec4b587"
+rev = "f1508112a7b53a88a2678f3665f7a1c721de5f30"
 path = "editors/zed/tree-sitter"

@@ -63,6 +63,8 @@ codes! {
     ComponentTypeConflict = "component.type_conflict": "Components declare the same type name with different definitions.";
     ComponentParameterConflict = "component.parameter_conflict": "A handler binds a parameter outside its shared signature.";
     ActorUnknown = "actor.unknown": "A property names an actor that takes no action.";
+    GivenMissing = "given.missing": "A given constant has a type and no value, or a value and no type.";
+    GivenValue = "given.value": "The value given for a constant is outside its type.";
 }
 
 /// Every diagnostic code, in the order of `docs/errors/README.md`.

@@ -18,6 +18,9 @@ pub struct Spec {
     /// Whole-system call names mapped to this projection’s local actions.
     pub(crate) local_actions: BTreeMap<String, String>,
     pub definitions: BTreeMap<String, Condition>,
+    /// Constants by name: `given name: Type` asks for one, `given name is
+    /// value` supplies it.
+    pub givens: BTreeMap<String, Given>,
     pub types: Vec<TypeDecl>,
     pub state: Vec<Field>,
     pub initially: Vec<Assignment>,
@@ -64,6 +67,7 @@ impl Spec {
             component_specs: std::sync::Arc::new([]),
             local_actions: BTreeMap::new(),
             definitions: BTreeMap::new(),
+            givens: BTreeMap::new(),
             types: Vec::new(),
             state: Vec::new(),
             initially: Vec::new(),
@@ -117,6 +121,46 @@ pub struct TypeDecl {
     pub line: usize,
     /// The declared name.
     pub span: Span,
+}
+
+/// A constant the specification is given: a name with the type it must
+/// have and the value it has. The two halves may be written on one line or
+/// apart, typically the type beside the rules that read it and the value
+/// in a file of data.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Given {
+    /// `given name: Type`.
+    pub kind: Option<Field>,
+    /// `given name is value`. The condition holds any expression.
+    pub value: Option<Condition>,
+}
+
+impl Given {
+    /// Adds the halves of `other`, a second declaration of the same name.
+    ///
+    /// # Errors
+    ///
+    /// Returns the line of `other` when both give a value, or declare
+    /// types that differ. The same type may be asked for more than once.
+    pub(crate) fn merge(&mut self, other: Self) -> Result<(), usize> {
+        if let Some(kind) = other.kind {
+            if self
+                .kind
+                .as_ref()
+                .is_some_and(|mine| mine.kind != kind.kind)
+            {
+                return Err(kind.line);
+            }
+            self.kind.get_or_insert(kind);
+        }
+        if let Some(value) = other.value {
+            if self.value.is_some() {
+                return Err(value.line);
+            }
+            self.value = Some(value);
+        }
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

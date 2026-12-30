@@ -35,6 +35,7 @@ const SOFT_KEYWORDS = [
   "system",
   "share",
   "define",
+  "given",
   "include",
   "scenario",
   "explore",
@@ -93,6 +94,7 @@ module.exports = grammar({
         $.field_declaration,
         $.initializer,
         $.define_declaration,
+        $.given_declaration,
         $.property,
         $.restricted_property,
         $.step_property,
@@ -160,6 +162,17 @@ module.exports = grammar({
 
     define_declaration: ($) =>
       seq("define", field("name", $.identifier), "as", field("value", $._expression)),
+
+    // `given name: Type`, `given name is value`, or both on one line.
+    given_declaration: ($) =>
+      seq(
+        "given",
+        field("name", $.identifier),
+        choice(
+          seq(":", field("type", $._type), optional(seq("is", field("value", $._expression)))),
+          seq("is", field("value", $._expression)),
+        ),
+      ),
 
     // --- Properties ---------------------------------------------------------
 

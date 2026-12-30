@@ -198,3 +198,21 @@ action stop
   job becomes idle
 always job is idle or job.attempt >= 1 # fails: always job.attempt >= 1
 ```
+
+## Given constants
+
+```zin
+system "Door"
+type Role is one of guest, staff, admin
+given may_open: set of Role
+given may_open is set {staff, admin} # fails: given may_open is set {guest, staff}
+given rank: map from Role to 0..2 is map {each: 0, staff: 1, admin: 2}
+state
+  last: Role or nothing initially nothing
+action push(who: Role)
+  only when who in may_open and rank[who] > 0
+  last becomes who
+never last is guest
+can reach last is admin
+always every r in may_open satisfies (rank[r] > 0)
+```
