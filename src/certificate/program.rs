@@ -93,6 +93,12 @@ impl<'a> Lower<'a> {
                 } else if let Some(def) = self.spec.definitions.get(name) {
                     // A definition never captures the caller's parameters.
                     self.term(&def.expr, &[], def.line, depth + 1)?
+                } else if let Some(value) =
+                    self.spec.givens.get(name).and_then(|g| g.value.as_ref())
+                {
+                    // A given constant reads like a definition: its value,
+                    // which names no parameter and no state.
+                    self.term(&value.expr, &[], value.line, depth + 1)?
                 } else if let Some(i) = self.spec.state.iter().position(|f| f.name == *name) {
                     Term::Field(i)
                 } else {

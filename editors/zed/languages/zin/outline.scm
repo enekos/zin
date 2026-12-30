@@ -22,6 +22,10 @@
   "define" @context
   name: (identifier) @name) @item
 
+(given_declaration
+  "given" @context
+  name: (identifier) @name) @item
+
 (action_declaration
   "action" @context
   name: (identifier) @name) @item

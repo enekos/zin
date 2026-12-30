@@ -2,8 +2,9 @@
 use crate::ast::{Action, TypeDecl, TypeExpr, Value};
 use crate::explain::Code;
 use crate::model::compiler::{Compiler, check_duplicate_targets};
-use crate::model::eval::collect_writes;
-use crate::model::types::Ty;
+use crate::model::eval::{collect_writes, eval};
+use crate::model::ir::parts;
+use crate::model::types::{Ty, assignable, canonical, coerce};
 use crate::model::{Domain, FieldInfo, FieldType, Param, Slot, at, index32};
 use crate::{Error, Result};
 
@@ -462,6 +463,104 @@ impl Compiler<'_> {
             });
         }
         Ok(params)
+    }
+
+    /// Checks and evaluates every `given` constant. A value may read the
+    /// givens whose values are written above it, and no state.
+    pub(super) fn declare_givens(&mut self) -> Result<()> {
+        let spec = self.spec;
+        let mut order: Vec<_> = spec.givens.iter().collect();
+        order.sort_by_key(|(_, given)| given.value.as_ref().map_or(usize::MAX, |v| v.line));
+        for (name, given) in order {
+            // A value nothing asks for is data another specification reads.
+            let Some(field) = &given.kind else {
+                continue;
+            };
+            let Some(value) = &given.value else {
+                return Err(Error::at(
+                    field.line,
+                    format!(
+                        "{name} is given no value; write 'given {name} is <value>' here or in an included file"
+                    ),
+                )
+                .coded(Code::GivenMissing)
+                .spanned(field.span));
+            };
+            if self.field_ids.contains_key(name)
+                || self.symbol_ids.contains_key(name)
+                || self.types.contains_key(name)
+                || spec.definitions.contains_key(name)
+            {
+                return Err(Error::at(
+                    field.line,
+                    format!("given {name} conflicts with a field, type, definition or enum case"),
+                )
+                .spanned(field.span));
+            }
+            let kind = self
+                .resolve(&field.kind, field.line)
+                .map_err(|e| e.within(field.span))?;
+            let start = self.slots.len();
+            self.lay_out(&kind, name);
+            let slots = self.slots.split_off(start);
+            if self.given_values.len().saturating_add(slots.len()) > MAX_SLOTS {
+                return Err(Error::at(
+                    field.line,
+                    format!("given constants may hold at most {MAX_SLOTS} values"),
+                )
+                .spanned(field.span));
+            }
+            let want = Ty::of_kind(&kind);
+            self.constant_only = true;
+            self.constants = "a given value must be a constant";
+            let compiled = self.expr_as(&value.expr, Some(&want), value.line);
+            self.constant_only = false;
+            self.constants = "initial values must be constants";
+            let (ir, ty) = compiled.map_err(|e| e.within(value.span))?;
+            if !assignable(&ty, &kind) {
+                return Err(Error::at(
+                    value.line,
+                    format!(
+                        "{name} is {}, but it is given {}",
+                        self.describe_kind(&kind),
+                        self.describe_ty(&ty)
+                    ),
+                )
+                .coded(Code::TypeMismatch)
+                .spanned(value.span));
+            }
+            let mut locals = vec![0; self.locals.max(1)];
+            let offset = self.given_values.len();
+            for (part, slot) in canonical(coerce(parts(ir), &ty, &want), &kind)
+                .iter()
+                .zip(&slots)
+            {
+                let raw = eval(part, &[], &mut locals).map_err(|fault| {
+                    Error::at(
+                        value.line,
+                        format!("the value given for {name} faults: {fault}"),
+                    )
+                    .coded(Code::GivenValue)
+                    .spanned(value.span)
+                })?;
+                if slot.domain.position(raw).is_none() {
+                    return Err(Error::at(
+                        value.line,
+                        format!(
+                            "{} is given {}, but it must be {}",
+                            slot.label,
+                            self.raw_value(&slot.domain, raw),
+                            self.describe(&slot.domain)
+                        ),
+                    )
+                    .coded(Code::GivenValue)
+                    .spanned(value.span));
+                }
+                self.given_values.push(raw);
+            }
+            self.givens.insert(name.clone(), (kind, offset));
+        }
+        Ok(())
     }
 
     pub(super) fn initial_state(&mut self) -> Result<Box<[i64]>> {

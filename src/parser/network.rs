@@ -195,6 +195,8 @@ pub(super) fn parse(lines: Vec<Line>) -> Result<Spec> {
             .flatten()
             .map(|(local, wire)| (wire.clone(), local.clone()))
             .collect();
+        // Given constants belong to the system, and a component reads them.
+        part.givens.clone_from(&spec.givens);
         // The whole system has checked these and projects its worked scenarios below.
         part.properties.clear();
         part.terminal = None;

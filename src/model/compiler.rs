@@ -31,6 +31,9 @@ pub(super) struct Place {
     pub(super) every: Option<(usize, usize)>,
     pub(super) kind: FieldType,
     pub(super) label: String,
+    /// A given constant: `offset` counts into the given values, not the
+    /// state, so the place can be read but never assigned.
+    pub(super) given: bool,
 }
 
 impl Place {
@@ -62,6 +65,7 @@ impl Place {
             every: self.every,
             kind: kind.clone(),
             label: format!("{}.{name}", self.label),
+            given: self.given,
         })
     }
 }
@@ -80,6 +84,11 @@ pub(super) struct Compiler<'a> {
     pub(super) types: HashMap<String, FieldType>,
     pub(super) fields: Vec<FieldInfo>,
     pub(super) field_ids: HashMap<String, usize>,
+    /// Each given constant: its type and where its value starts in
+    /// `given_values`.
+    pub(super) givens: HashMap<String, (FieldType, usize)>,
+    /// The values of the given constants, one per slot of their types.
+    pub(super) given_values: Vec<i64>,
     pub(super) slots: Vec<Slot>,
     pub(super) scope: Vec<(String, Ty)>,
     pub(super) expanding: Vec<String>,
@@ -94,6 +103,8 @@ pub(super) struct Compiler<'a> {
     pub(super) views: Vec<(usize, Ir, Ty)>,
     pub(super) locals: usize,
     pub(super) constant_only: bool,
+    /// What `constant_only` is protecting, for the error a state read gets.
+    pub(super) constants: &'static str,
     /// Interchangeable values, which the specification may not name, and their type.
     pub(super) unnamed: HashMap<u32, String>,
     /// Every enumeration written in the specification, with its line.
@@ -129,6 +140,8 @@ impl<'a> Compiler<'a> {
             types: HashMap::new(),
             fields: Vec::new(),
             field_ids: HashMap::new(),
+            givens: HashMap::new(),
+            given_values: Vec::new(),
             slots: Vec::new(),
             scope: Vec::new(),
             expanding: Vec::new(),
@@ -139,6 +152,7 @@ impl<'a> Compiler<'a> {
             variants: Vec::new(),
             locals: 0,
             constant_only: false,
+            constants: "initial values must be constants",
             step: StepReads::One,
             unnamed: HashMap::new(),
             enums: Vec::new(),
@@ -170,6 +184,7 @@ impl<'a> Compiler<'a> {
                 .spanned(field.span));
             }
         }
+        self.declare_givens()?;
         for (name, condition) in &spec.definitions {
             if self.field_ids.contains_key(name) || self.symbol_ids.contains_key(name) {
                 return Err(Error::at(
@@ -263,6 +278,8 @@ impl<'a> Compiler<'a> {
             types: self.types,
             fields: model.fields.clone(),
             field_ids: self.field_ids,
+            givens: self.givens,
+            given_values: self.given_values,
             variants: self.variants,
             locals: model.locals,
             ..Compiler::new(spec)
@@ -389,7 +406,11 @@ impl<'a> Compiler<'a> {
                 let by = self.slots.len();
                 Ok(match result? {
                     Operand::Place(place) => Operand::Place(Place {
-                        offset: place.offset + by,
+                        offset: if place.given {
+                            place.offset
+                        } else {
+                            place.offset + by
+                        },
                         steps: place
                             .steps
                             .into_iter()
@@ -513,6 +534,13 @@ impl<'a> Compiler<'a> {
     /// The place an assignment writes.
     pub(super) fn target(&mut self, expr: &Expr, line: usize) -> Result<Place> {
         match self.operand(expr, None, line)? {
+            Operand::Place(place) if place.given => Err(Error::at(
+                line,
+                format!(
+                    "{} is given, so no step can change it; keep what changes in a state field",
+                    place.label
+                ),
+            )),
             Operand::Place(place) => Ok(place),
             Operand::Value(..) => Err(Error::at(
                 line,

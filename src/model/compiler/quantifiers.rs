@@ -101,7 +101,7 @@ impl Compiler<'_> {
         line: usize,
     ) -> Result<(Ir, Ty)> {
         if !self.types.contains_key(domain)
-            && let Some(place) = self.field(domain)
+            && let Some(place) = self.field(domain).or_else(|| self.given(domain))
         {
             if matches!(place.kind, FieldType::List { .. }) {
                 return self.over_list(quantifier, variable, &place, body, line);

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- `given name: Type` declares a constant and `given name is value` gives its
+  value: a number, an enum value, a set, a map, a record or a list that rules
+  read like a state field and no step can change. A file that holds only types
+  and given values needs no `system` heading, so data extracted from another
+  system can be included beside the rules written for it; it is part of the
+  fingerprint like any include. New codes: `given.missing`, `given.value`.
+  In Rust, `Spec::givens` holds them.
+
 - `each step ensures P` states a rule about change. P reads the state before
   the step through `previous` and the state after it otherwise.
   `each step of X ensures P` and `each step except X ensures P` restrict it to

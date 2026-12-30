@@ -1,7 +1,7 @@
 ---
 title: Diagnostics and fixes
 parent: Language
-nav_order: 9
+nav_order: 10
 ---
 
 # Diagnostics and fixes

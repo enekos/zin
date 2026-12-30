@@ -53,6 +53,6 @@ specification should be reviewable by someone who has never seen Zin.
 
 ## File anatomy
 
-A source file declares one system. It may include files that declare its components. A component owns its state and handles its part of each shared call.
+A source file declares one system. It may include files that declare its components, or files of [data](given.md) that hold types and given values. A component owns its state and handles its part of each shared call.
 
 The pages below cover each declaration in turn; [diagnostics](diagnostics.md#limits) lists the exploration limits.

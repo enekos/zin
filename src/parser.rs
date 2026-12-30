@@ -1,6 +1,6 @@
 use crate::ast::{
     Action, ActionCall, ActorFairness, Assignment, BinaryOperator, CallArguments, Condition, Expr,
-    Fairness, Field, Method, Property, PropertyKind, PropertyScope, Quantifier, Scenario,
+    Fairness, Field, Given, Method, Property, PropertyKind, PropertyScope, Quantifier, Scenario,
     ScenarioStep, Span, Spec, TypeDecl, TypeExpr, UnaryOperator, Value, is_reserved_word,
 };
 use crate::{Error, Result};
@@ -446,7 +446,28 @@ fn parse_top_level(spec: &mut Spec, line: &Line, seen: &mut Seen) -> Result<Sect
             "include needs a file: load the specification with parse_file or the zin command",
         ));
     }
-    if !seen.system {
+    if let Some(rest) = after_keyword(content, "given") {
+        let (name, given) = parse_given(rest, line)?;
+        let span = given
+            .kind
+            .as_ref()
+            .map(|kind| kind.span)
+            .or(given.value.as_ref().map(|value| value.span));
+        if let Err(at) = spec.givens.entry(name.clone()).or_default().merge(given) {
+            let error = Error::at(
+                at,
+                format!("{name} is given twice: one line may give its type and one its value"),
+            );
+            return Err(match span {
+                Some(span) => error.spanned(span),
+                None => error,
+            });
+        }
+        return Ok(Section::None);
+    }
+    // Types and given values may come first: a file of data is included
+    // ahead of the system that reads it.
+    if !seen.system && !starts_type(content) {
         return Err(Error::at(
             line.number,
             "the first declaration must be system \"...\"",
@@ -899,6 +920,55 @@ pub(crate) fn after_keyword<'a>(source: &'a str, keyword: &str) -> Option<&'a st
         return Some("");
     }
     rest.strip_prefix(char::is_whitespace).map(str::trim_start)
+}
+
+/// Whether `content` declares a type.
+pub(crate) fn starts_type(content: &str) -> bool {
+    ["type", "interchangeable type"]
+        .iter()
+        .any(|head| after_keyword(content, head).is_some())
+}
+
+/// `<name>: <type>`, `<name> is <value>` or `<name>: <type> is <value>`,
+/// after `given`.
+fn parse_given(rest: &str, line: &Line) -> Result<(String, Given)> {
+    let usage = || {
+        Error::at(
+            line.number,
+            "expected 'given <name>: <type>', 'given <name> is <value>' or both",
+        )
+    };
+    let (declaration, value) = match split_at_word(rest, "is") {
+        Some((declaration, value)) if !value.is_empty() => (declaration, Some(value)),
+        Some(_) => return Err(usage()),
+        None => (rest, None),
+    };
+    if declaration.is_empty() {
+        return Err(usage());
+    }
+    let (name, kind) = if declaration.contains(':') {
+        let field = parse_field(declaration, line.at(declaration))?;
+        (field.name.clone(), Some(field))
+    } else {
+        let mut names = Tokens::new(declaration, line.at(declaration))?;
+        let (name, span) = names.take_word()?;
+        names.finish()?;
+        if is_reserved_word(&name) {
+            return Err(Error::at(
+                line.number,
+                format!("{name} is reserved for expressions; choose another name"),
+            )
+            .spanned(span));
+        }
+        (name, None)
+    };
+    if kind.is_none() && value.is_none() {
+        return Err(usage());
+    }
+    let value = value
+        .map(|value| parse_condition(value, line.at(value)))
+        .transpose()?;
+    Ok((name, Given { kind, value }))
 }
 
 fn parse_standalone_name(source: &str, at: At) -> Result<String> {

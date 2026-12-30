@@ -1,0 +1,7 @@
+include "door.zin"
+
+# This site's list lets guests in, and the rules object: the check fails
+# with the call that opens the door.
+type Role is one of guest, staff, admin
+given may_open is set {guest, staff, admin}
+given rank is map {each: 0, staff: 1, admin: 2}

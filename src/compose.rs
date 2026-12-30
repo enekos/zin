@@ -59,6 +59,14 @@ pub(crate) fn compose(components: Vec<Spec>) -> Result<Spec> {
                 return Err(Error::new(format!("duplicate definition {name}")));
             }
         }
+        for (name, given) in component.givens {
+            if let Err(line) = spec.givens.entry(name.clone()).or_default().merge(given) {
+                return Err(Error::at(
+                    line,
+                    format!("{name} is given twice: one line may give its type and one its value"),
+                ));
+            }
+        }
         spec.state.extend(component.state);
         spec.initially.extend(component.initially);
         spec.properties.extend(component.properties);
